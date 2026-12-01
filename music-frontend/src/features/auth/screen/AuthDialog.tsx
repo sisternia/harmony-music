@@ -138,6 +138,7 @@ export default function AuthDialog({ open, onClose, logo, initialStep = 'login',
         const session: AuthUserSession = {
           user_id: res.user_id,
           email: res.email,
+          role: res.role ?? 'USER',
           access: res.access,
           refresh: res.refresh,
         };

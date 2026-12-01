@@ -2,7 +2,7 @@
 // MuseScore などの楽譜ソフトは要らない。印刷は A4 で描き直して別の窓からブラウザの印刷 (PDF にもできる) を使う
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { api, urls } from "../../features/studio/api";
+import { api, urls, type HandSize } from "../../features/studio/api";
 import { loadVerovioToolkit as loadToolkit, type Toolkit } from "../../features/studio/utils/verovio";
 import { useT } from "../../i18n";
 import { Icon } from "../ui/StudioIcon";
@@ -29,26 +29,43 @@ export function ScoreViewer({
   tid,
   version,
   title,
+  initialHandSize = "medium",
   onClose,
 }: {
   pid: string;
   tid: string;
   version: string | null | undefined;
   title: string;
+  initialHandSize?: HandSize;
   onClose: () => void;
 }) {
   const t = useT();
+  const [showFingering, setShowFingering] = useState(true);
+  const [handSize, setHandSize] = useState<HandSize>(initialHandSize);
   const xml = useQuery({
-    queryKey: ["score-xml", pid, tid, version],
-    queryFn: () => api.scoreXml(pid, tid),
+    queryKey: ["score-xml", pid, tid, version, showFingering, handSize],
+    queryFn: () => api.scoreXml(pid, tid, { fingering: showFingering, handSize }),
+    staleTime: Infinity,
+  });
+  const fingeringStats = useQuery({
+    queryKey: ["take-fingering", pid, tid, version, handSize],
+    queryFn: () => api.takeFingering(pid, tid, handSize),
     staleTime: Infinity,
   });
   const box = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState(3);
   const [width, setWidth] = useState(0);
-  const [pages, setPages] = useState<string[] | null>(null);
   const [redraw, setRedraw] = useState(0);
-  const [error, setError] = useState<string | null>(null);
+  const [renderState, setRenderState] = useState<{ key: string; pages: string[] | null; error: string | null }>({
+    key: "",
+    pages: null,
+    error: null,
+  });
+  const [printError, setPrintError] = useState<string | null>(null);
+  const renderKey =
+    xml.data && width ? `${xml.data.length}:${showFingering ? 1 : 0}:${handSize}:${width}:${zoom}:${redraw}` : "";
+  const pages = renderState.key === renderKey ? renderState.pages : null;
+  const error = printError ?? (renderState.key === renderKey ? renderState.error : null);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -66,26 +83,33 @@ export function ScoreViewer({
   }, []);
 
   useEffect(() => {
-    if (!xml.data || !width) return;
+    if (!xml.data || !width || !renderKey) return;
     let cancelled = false;
-    setPages(null);
-    setError(null);
     loadToolkit()
       .then((tk) => {
         if (cancelled) return;
         const scale = ZOOMS[zoom];
         // 画面の幅 (px) がそのまま 1 段の幅になるように、ページの幅を Verovio の単位に直す
         const pageWidth = Math.max(1000, Math.round(((width - 32) * 100) / scale));
-        setPages(render(tk, xml.data, { scale, pageWidth, pageHeight: 60000, adjustPageHeight: true }));
+        setRenderState({
+          key: renderKey,
+          pages: render(tk, xml.data, { scale, pageWidth, pageHeight: 60000, adjustPageHeight: true }),
+          error: null,
+        });
       })
-      .catch((e) => !cancelled && setError(e instanceof Error ? e.message : String(e)));
+      .catch((e) => {
+        if (!cancelled) {
+          setRenderState({ key: renderKey, pages: null, error: e instanceof Error ? e.message : String(e) });
+        }
+      });
     return () => {
       cancelled = true;
     };
-  }, [xml.data, width, zoom, redraw]);
+  }, [xml.data, width, zoom, redraw, renderKey]);
 
   const print = async () => {
     if (!xml.data) return;
+    setPrintError(null);
     // 窓は先に開く (await の後だとポップアップとして止められる)
     const w = window.open("", "_blank");
     if (!w) return;
@@ -108,7 +132,7 @@ export function ScoreViewer({
       w.setTimeout(() => w.print(), 300);
     } catch (e) {
       w.close();
-      setError(e instanceof Error ? e.message : String(e));
+      setPrintError(e instanceof Error ? e.message : String(e));
     } finally {
       setRedraw((n) => n + 1); // 印刷用の設定に変えたので、画面用の設定で描き直す
     }
@@ -119,7 +143,41 @@ export function ScoreViewer({
       <div className="score-bar">
         <Icon name="score" size={18} />
         <span className="score-title">{title}</span>
+        {fingeringStats.data && (
+          <span className="chip" title="Chấm độ khó 5 trục & Công thái học ngón tay Viterbi">
+            Độ khó {fingeringStats.data.difficulty.difficulty_score}/10 · Công thái học{" "}
+            {fingeringStats.data.fingering.ergonomic_score}/100
+          </span>
+        )}
         <div className="grow" />
+        <button
+          type="button"
+          className={`btn small ${showFingering ? "primary" : ""}`}
+          onClick={() => setShowFingering((v) => !v)}
+          title="Bật/tắt đánh số ngón tay tự động (1–5) bằng thuật toán Viterbi"
+        >
+          Ngón tay: {showFingering ? "Bật" : "Tắt"}
+        </button>
+        {showFingering && (
+          <div className="segmented small" role="group" aria-label="Cỡ bàn tay Viterbi">
+            {(
+              [
+                ["small", "Tay nhỏ"],
+                ["medium", "Tay vừa"],
+                ["large", "Tay lớn"],
+              ] as [HandSize, string][]
+            ).map(([sz, lbl]) => (
+              <button
+                key={sz}
+                type="button"
+                className={handSize === sz ? "on" : ""}
+                onClick={() => setHandSize(sz)}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+        )}
         <button className="icon-btn" onClick={() => setZoom(Math.max(0, zoom - 1))} disabled={zoom === 0} title={t.zoomOut}>
           <Icon name="zoomOut" size={17} />
         </button>
@@ -134,7 +192,11 @@ export function ScoreViewer({
         <button className="btn small" onClick={print} disabled={!pages} title={t.printHelp}>
           <Icon name="print" size={15} /> {t.print}
         </button>
-        <a className="btn small" href={urls.takeScore(pid, tid)} download>
+        <a
+          className="btn small"
+          href={urls.takeScore(pid, tid, { fingering: showFingering, handSize })}
+          download
+        >
           <Icon name="download" size={15} /> MusicXML
         </a>
         <button className="icon-btn" onClick={onClose} title={t.close}>

@@ -11,7 +11,10 @@ function isStudioWebRoute(path: string): boolean {
     path === "/" ||
     path === "/piano" ||
     path === "/projects" ||
-    path === "/collections" ||
+    path === "/profile" ||
+    path.startsWith("/profile/") ||
+    path === "/admin" ||
+    path.startsWith("/admin/") ||
     path === "/songscription" ||
     path.startsWith("/songscription/") ||
     path.startsWith("/p/")
@@ -28,7 +31,12 @@ export default function RootLayout() {
       : path === "/piano" ? "Piano"
       : path.startsWith("/songscription") ? "Songscription"
       : path === "/projects" ? "Projects"
-      : path === "/collections" ? "Collections"
+      : path === "/profile" || path.startsWith("/profile/") ? "Hồ sơ & Cài đặt"
+      : path === "/admin/users" ? "Quản trị · Người dùng"
+      : path === "/admin/jobs" ? "Quản trị · Tác vụ GPU"
+      : path === "/admin/content" ? "Quản trị · Nội dung"
+      : path === "/admin/account" ? "Quản trị · Tài khoản"
+      : path === "/admin" || path.startsWith("/admin/") ? "Quản trị"
       : path.startsWith("/p/") ? "Studio"
       : path === "/auth" ? "Login"
       : "Harmony Auralis";

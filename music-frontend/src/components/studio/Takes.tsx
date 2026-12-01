@@ -77,6 +77,20 @@ export function TakeCard(props: CardProps) {
               ✦ Smart Repaired{take.repair_score != null ? ` · ${take.repair_score}/100` : ""}
             </span>
           )}
+          {take.difficulty_level && (
+            <span className="chip repaired">
+              {
+                {
+                  beginner: "Nhập môn",
+                  intermediate: "Trung cấp",
+                  concert: "Biểu diễn",
+                  vocal_accompaniment: "Đệm hát",
+                }[take.difficulty_level]
+              }
+              {take.difficulty_score != null ? ` · ${take.difficulty_score}/10` : ""}
+              {take.ergonomic_score != null ? ` · Thoải mái ${take.ergonomic_score}` : ""}
+            </span>
+          )}
           {chips.length ? (
             chips.map((c) => (
               <span className="chip" key={c}>
@@ -153,14 +167,19 @@ type DetailProps = {
   scoreUrl: string;
   onScoreModel: (id: string) => void;
   onScore: () => void;
+  onInstantScore?: () => Promise<void>;
   onCancelScore: () => void;
   onOpenScore: () => void;
   onRepair?: () => void;
+  onArrange?: () => void;
+  onPracticePiano?: () => void;
+  onShare?: () => Promise<string | void>;
 };
 
 function ScoreSection(props: DetailProps) {
   const { take, config } = props;
   const t = useT();
+  const [buildingInstant, setBuildingInstant] = useState(false);
   const score = take.score;
   const active = score?.state === "queued" || score?.state === "running";
   const done = score?.state === "done";
@@ -208,24 +227,47 @@ function ScoreSection(props: DetailProps) {
           {done && (
             <>
               <button className="btn primary" onClick={props.onOpenScore}>
-                <Icon name="score" size={16} /> {t.openScore}
+                <Icon name="score" size={16} /> {t.openScore} (có ngón tay)
               </button>
-              <a className="btn" href={props.scoreUrl} download>
+              <a
+                className="btn"
+                href={props.scoreUrl}
+                download
+              >
                 <Icon name="download" size={16} /> MusicXML
               </a>
             </>
           )}
-          <button
-            className={`btn ${done ? "" : "primary"}`}
-            disabled={take.state !== "done" || !!blocked}
-            onClick={props.onScore}
-            title={blocked ?? t.scoreHelp}
-          >
-            {done ? t.remakeScore : t.makeScore}
-          </button>
+          {props.onInstantScore && (
+            <button
+              className={`btn ${done ? "" : "primary"}`}
+              disabled={take.state !== "done" || buildingInstant}
+              onClick={async () => {
+                setBuildingInstant(true);
+                try {
+                  await props.onInstantScore!();
+                } finally {
+                  setBuildingInstant(false);
+                }
+              }}
+              title="Tạo ngay bản nhạc hai khuông kèm số ngón tay gợi ý (1–5)"
+            >
+              {buildingInstant ? "Đang tạo Sheet…" : done ? "Cập nhật Sheet & ngón tay" : "Tạo Sheet & ngón tay"}
+            </button>
+          )}
+          {!blocked && (
+            <button
+              className="btn"
+              disabled={take.state !== "done"}
+              onClick={props.onScore}
+              title={t.scoreHelp}
+            >
+              {done ? t.remakeScore : `${t.makeScore} (AI GPU)`}
+            </button>
+          )}
         </div>
       )}
-      {blocked && !done && <div className="muted small">{blocked}</div>}
+      {blocked && !done && !props.onInstantScore && <div className="muted small">{blocked}</div>}
       {(score?.state === "error" || score?.state === "cancelled") && (
         <div className="error small">{score.state === "cancelled" ? t.stopped : score.error}</div>
       )}
@@ -243,6 +285,7 @@ export function TakeDetail(props: DetailProps) {
   const setName = (next: string) => setDraft({ key: takeKey, name: next, memo });
   const setMemo = (next: string) => setDraft({ key: takeKey, name, memo: next });
   const [rendering, setRendering] = useState(false);
+  const [shareState, setShareState] = useState<"idle" | "busy" | "copied">("idle");
   const defaults = config.defaults;
   const styleName = useStyleName();
   const done = take.state === "done";
@@ -270,6 +313,45 @@ export function TakeDetail(props: DetailProps) {
       </div>
 
       <div className="detail-actions">
+        {props.onPracticePiano && (
+          <button
+            className="btn primary"
+            disabled={!done}
+            onClick={props.onPracticePiano}
+            title="Mở bản phối này trên Đàn Piano 88 phím để xem nốt rơi và tập theo"
+          >
+            Tập trên Piano
+          </button>
+        )}
+        {props.onArrange && (
+          <button
+            className="btn"
+            disabled={!done}
+            onClick={props.onArrange}
+            title="Chuyển soạn 4 trình độ và gợi ý ngón tay"
+          >
+            4 Trình độ &amp; Ngón tay
+          </button>
+        )}
+        {props.onShare && (
+          <button
+            className="btn"
+            disabled={!done || shareState === "busy"}
+            onClick={async () => {
+              setShareState("busy");
+              try {
+                await props.onShare!();
+                setShareState("copied");
+                window.setTimeout(() => setShareState("idle"), 2800);
+              } catch {
+                setShareState("idle");
+              }
+            }}
+            title="Tạo liên kết công khai để mở và tập bản phối không cần đăng nhập"
+          >
+            {shareState === "copied" ? "Đã sao chép link" : shareState === "busy" ? "Đang tạo…" : "Chia sẻ"}
+          </button>
+        )}
         <a className={`btn ${done ? "" : "disabled"}`} href={done ? props.midiUrl : undefined} download>
           <Icon name="download" size={15} /> Tải MIDI
         </a>

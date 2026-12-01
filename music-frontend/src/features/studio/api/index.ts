@@ -1,4 +1,5 @@
-// API (cover_studio/app.py) の型と呼び出し
+// API (cover_studio/app.py) types & authenticated client
+import { loadAuthSession, refreshAuthSession } from "../../auth/api";
 
 export type Params = {
   channel: number;
@@ -41,11 +42,339 @@ export type Config = {
   defaults: Params;
   busy: boolean;
   api_version?: number;
+  auth_required?: boolean;
+  compute_backend?: string;
+};
+
+export type UsageJobLog = {
+  job_id: string;
+  user_id?: number | null;
+  user_email?: string;
+  job_kind: string;
+  project_id: string;
+  compute_backend: string;
+  status: string;
+  credits_charged: number;
+  credits_refunded: number;
+  duration_sec: number;
+  estimated_cost_usd: number;
+  created_at: string;
+  finished_at?: string | null;
+  error?: string | null;
+};
+
+export type MyStorageUsage = {
+  backend: "s3" | "local";
+  bucket: string | null;
+  folder: string;
+  total_files: number;
+  total_bytes: number;
+  total_mb: number;
+  quota_mb: number;
+  breakdown: {
+    audio_mb: number;
+    midi_mb: number;
+    score_mb: number;
+    other_mb: number;
+  };
+};
+
+export type UserUsageSummary = {
+  authenticated: boolean;
+  user: { user_id: number; email: string; role: string } | null;
+  wallet: {
+    user_id?: number;
+    email?: string;
+    plan: string;
+    credits_balance: number;
+    credits_used: number;
+  };
+  stats?: {
+    total_jobs: number;
+    total_gpu_sec: number;
+    total_cost_usd: number;
+  };
+  credit_costs: Record<string, number>;
+  recent_jobs: UsageJobLog[];
+};
+
+export type AdminPublicShareRecord = {
+  token: string;
+  project_id: string;
+  take_id: string;
+  owner_id?: number | null;
+  owner_email?: string;
+  title: string;
+  subtitle: string;
+  difficulty_level?: string | null;
+  difficulty_score?: number | null;
+  ergonomic_score?: number | null;
+  hand_size?: string;
+  views: number;
+  created_at: string;
+};
+
+export type AdminPracticeSessionRecord = PracticeSessionRecord & {
+  user_email?: string;
+};
+
+export type AdminUsageAnalytics = {
+  summary: {
+    total_jobs: number;
+    completed_jobs: number;
+    failed_jobs: number;
+    cancelled_jobs: number;
+    total_gpu_sec: number;
+    total_estimated_cost_usd: number;
+    avg_cost_per_completed_job_usd: number;
+    net_credits_consumed: number;
+    active_wallets: number;
+  };
+  rates_usd_per_hour: Record<string, number>;
+  credit_costs: Record<string, number>;
+  breakdown_by_kind: { job_kind: string; jobs: number; completed: number; total_sec: number; total_cost_usd: number }[];
+  breakdown_by_backend: { compute_backend: string; jobs: number; total_sec: number; total_cost_usd: number }[];
+  wallets: { user_id: number; email: string; plan: string; credits_balance: number; credits_used: number; updated_at: string }[];
+  recent_logs: UsageJobLog[];
+  practice_summary?: {
+    total_sessions: number;
+    avg_score: number;
+    total_practice_sec: number;
+    unique_learners: number;
+    recent_sessions: AdminPracticeSessionRecord[];
+  };
+  shares_summary?: {
+    total_shares: number;
+    total_views: number;
+  };
+  public_shares?: AdminPublicShareRecord[];
+};
+
+export type StudioJob = {
+  id: string;
+  kind: string;
+  project: string;
+  takes: string[];
+  state: "queued" | "running" | "done" | "error" | "cancelled";
+  progress: number | null;
+  message: string;
+  error: string | null;
+  log: string[];
+  created: string;
+  started: string | null;
+  finished: string | null;
+  owner_id: number | null;
+  compute_backend: string | null;
+  duration_sec: number;
+};
+
+export type PracticeWeakSpot = {
+  start: number;
+  end: number;
+  misses: number;
+  label: string;
+};
+
+export type PracticeSessionRecord = {
+  id: number;
+  user_id?: number | null;
+  project_id: string;
+  take_id: string;
+  song_title: string;
+  mode: "wait" | "flow";
+  practice_hand: "both" | "R" | "L";
+  speed: number;
+  score_total: number;
+  pitch_accuracy: number;
+  timing_accuracy: number;
+  avg_timing_ms: number;
+  hits: number;
+  misses: number;
+  extra_notes: number;
+  max_streak: number;
+  duration_sec: number;
+  weak_spots: PracticeWeakSpot[];
+  created_at: string;
+};
+
+export type PracticeHistoryResponse = {
+  summary: {
+    total_sessions: number;
+    best_score: number;
+    avg_score: number;
+    total_practice_sec: number;
+  };
+  sessions: PracticeSessionRecord[];
+};
+
+export type PublicShareRecord = {
+  token: string;
+  project_id: string;
+  take_id: string;
+  title: string;
+  subtitle: string;
+  difficulty_level?: string | null;
+  difficulty_score?: number | null;
+  ergonomic_score?: number | null;
+  hand_size?: string;
+  views: number;
+  created_at: string;
+};
+
+export type PublicShareBundle = {
+  share: {
+    token: string;
+    title: string;
+    subtitle: string;
+    author: string;
+    difficulty_level?: string | null;
+    difficulty_score?: number | null;
+    ergonomic_score?: number | null;
+    hand_size?: string;
+    views: number;
+    created_at: string;
+  };
+  cover: CoverView;
+  source?: {
+    beats: number[];
+    downbeats: number[];
+    chords: [number, string][];
+  };
+  musicxml?: string | null;
 };
 
 export type TakeState = "queued" | "running" | "done" | "error" | "cancelled";
 
 export type ContinueFrom = { take: string; seconds: number };
+
+export type HandSize = "small" | "medium" | "large";
+export type DifficultyLevel = "beginner" | "intermediate" | "concert" | "vocal_accompaniment";
+
+export type MusicalKeyInfo = {
+  tonic_pc: number;
+  mode: "major" | "minor";
+  label: string;
+  label_vi: string;
+  fifths: number;
+  white_key_shift: number;
+  confidence?: number;
+};
+
+export type PianoDifficultyMetrics = {
+  difficulty_score: number;
+  grade_label: string;
+  tier: string;
+  duration_sec: number;
+  note_count: number;
+  notes_per_sec: number;
+  avg_polyphony: number;
+  p95_polyphony: number;
+  max_polyphony: number;
+  max_rh_span: number;
+  max_lh_span: number;
+  avg_leap_semitones: number;
+  black_key_ratio: number;
+  axes: {
+    note_density: number;
+    polyphony: number;
+    hand_span: number;
+    hand_leaps: number;
+    black_keys: number;
+  };
+  fingering: {
+    hand_size: HandSize;
+    ergonomic_score: number;
+    avg_cost_per_slice: number;
+    hand_shifts: number;
+    awkward_crossings: number;
+    thumb_on_black: number;
+    left_hand_counts?: Record<string, number>;
+    right_hand_counts?: Record<string, number>;
+  };
+};
+
+// [onset, duration, pitch, velocity, hand ("L"|"R"), finger (1..5)]
+export type FingeredNoteTuple = [number, number, number, number, "L" | "R", number];
+
+export type AdaptiveArrangePreviewResponse = {
+  options: {
+    level: DifficultyLevel;
+    hand_size: HandSize;
+    auto_transpose_easy_key: boolean | null;
+    transpose_semitones: number;
+    include_fingering: boolean;
+  };
+  level_spec: {
+    id: DifficultyLevel;
+    label: string;
+    grade: string;
+    tagline: string;
+    default_auto_transpose: boolean;
+  };
+  detected_key: MusicalKeyInfo;
+  target_key: MusicalKeyInfo;
+  transpose_semitones: number;
+  beats: number[];
+  chords: [number, string][];
+  before: {
+    duration: number;
+    note_count: number;
+    notes: CoverNote[];
+    difficulty: PianoDifficultyMetrics;
+  };
+  after: {
+    duration: number;
+    note_count: number;
+    notes: CoverNote[];
+    fingered_notes: FingeredNoteTuple[];
+    difficulty: PianoDifficultyMetrics;
+  };
+  delta: {
+    note_delta_pct: number;
+    difficulty_delta: number;
+    ergonomic_delta: number;
+    max_span_before: number;
+    max_span_after: number;
+    awkward_crossings_delta: number;
+  };
+};
+
+export type AdaptiveArrangeApplyResponse = {
+  project: ProjectDetail;
+  created_take_id: string;
+  summary: {
+    level: DifficultyLevel;
+    detected_key: MusicalKeyInfo;
+    target_key: MusicalKeyInfo;
+    transpose_semitones: number;
+    note_count: number;
+    pedal_count: number;
+    duration: number;
+    difficulty: PianoDifficultyMetrics;
+    musicxml?: Record<string, unknown> | null;
+  };
+};
+
+export type TakeFingeringResponse = {
+  take_id: string;
+  hand_size: HandSize;
+  detected_key: MusicalKeyInfo;
+  difficulty: PianoDifficultyMetrics;
+  fingering: {
+    algorithm: string;
+    hand_size: HandSize;
+    note_count: number;
+    ergonomic_score: number;
+    total_cost: number;
+    avg_cost_per_slice: number;
+    hand_shifts: number;
+    awkward_crossings: number;
+    thumb_on_black: number;
+    max_rh_span: number;
+    max_lh_span: number;
+  };
+  notes: FingeredNoteTuple[];
+};
 
 export type TakeScore = {
   state: "queued" | "running" | "done" | "error" | "cancelled";
@@ -56,6 +385,9 @@ export type TakeScore = {
   job?: string;
   progress?: number | null;
   message?: string;
+  hand_size?: HandSize | null;
+  fingering_enabled?: boolean | null;
+  ergonomic_score?: number | null;
 };
 
 export type Take = {
@@ -82,6 +414,14 @@ export type Take = {
   message?: string;
   repaired_from?: string | null;
   repair_score?: number | null;
+  arranged_from?: string | null;
+  difficulty_level?: DifficultyLevel | null;
+  difficulty_score?: number | null;
+  grade_label?: string | null;
+  ergonomic_score?: number | null;
+  hand_size?: HandSize | null;
+  target_key?: string | null;
+  transpose_semitones?: number | null;
 };
 
 export type Transcribe = {
@@ -121,6 +461,8 @@ export type ProjectSummary = {
   id: string;
   title: string;
   created: string;
+  owner_id?: number | null;
+  owner_email?: string | null;
   audio: string | null;
   has_source: boolean;
   transcribe: Transcribe | null;
@@ -526,15 +868,76 @@ export function configureApiBase(base: string) {
 
 const apiUrl = (path: string) => `${apiBase}${path}`;
 
+function withAuthHeaders(init?: RequestInit, accessToken?: string | null): RequestInit {
+  const token = accessToken ?? loadAuthSession()?.access ?? null;
+  if (!token) return init ?? {};
+  const headers = new Headers(init?.headers);
+  if (!headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+  return { ...init, headers };
+}
+
+function appendMediaToken(url: string): string {
+  const token = loadAuthSession()?.access;
+  if (!token) return url;
+  const sep = url.includes("?") ? "&" : "?";
+  return `${url}${sep}token=${encodeURIComponent(token)}`;
+}
+
+async function fetchWithAutoRefresh(url: string, init?: RequestInit): Promise<Response> {
+  const session = loadAuthSession();
+  let res = await fetch(url, withAuthHeaders(init, session?.access));
+  if (res.status === 401 && session?.refresh) {
+    const refreshed = await refreshAuthSession();
+    if (refreshed?.access) {
+      res = await fetch(url, withAuthHeaders(init, refreshed.access));
+    }
+  }
+  return res;
+}
+
+function buildResolveMediaUrl(url: string): string {
+  const stripToken = Boolean(loadAuthSession()?.access);
+  try {
+    const parsed = new URL(url, typeof window !== "undefined" ? window.location.origin : "http://localhost");
+    if (stripToken) parsed.searchParams.delete("token");
+    parsed.searchParams.set("resolve", "1");
+    return parsed.toString();
+  } catch {
+    const sep = url.includes("?") ? "&" : "?";
+    return `${url}${sep}resolve=1`;
+  }
+}
+
+/**
+ * Fetch binary/text media (Original audio, MusicXML, MIDI) safely across Cloudflare R2.
+ * Resolves the R2 SigV4 presigned URL via JSON first, then fetches directly from R2 so
+ * the browser sends the real page Origin (avoiding WHATWG Fetch tainted `Origin: null`
+ * on cross-origin 307 redirects). Falls back transparently to 1-hop local responses.
+ */
+export async function fetchMedia(url: string, init?: RequestInit): Promise<Response> {
+  const res = await fetchWithAutoRefresh(buildResolveMediaUrl(url), init);
+  if (!res.ok) return res;
+  const ct = (res.headers.get("content-type") || "").toLowerCase();
+  if (ct.includes("application/json")) {
+    const payload = (await res.json()) as { url?: string | null };
+    if (payload.url) {
+      return fetch(payload.url, { signal: init?.signal });
+    }
+  }
+  return res;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(apiUrl(path), init);
+  const res = await fetchWithAutoRefresh(apiUrl(path), init);
   if (!res.ok) {
     let message = `${res.status} ${res.statusText}`;
     try {
       const body = await res.json();
       if (typeof body.detail === "string") message = body.detail;
     } catch {
-      // 本文が JSON でなければ状態の文字列のまま
+      // Non-JSON error body
     }
     throw new ApiError(res.status, message);
   }
@@ -603,8 +1006,46 @@ export const api = {
     request<{ project: ProjectDetail; reverted: boolean }>(`${p(pid)}/midi-repair/revert`, json("POST", body)),
   score: (pid: string, tid: string, model: string | null) =>
     request<ProjectDetail>(`${p(pid)}/takes/${tid}/score`, json("POST", { model })),
-  scoreXml: async (pid: string, tid: string) => {
-    const res = await fetch(urls.takeScore(pid, tid), { cache: "no-store" });
+  instantScore: (pid: string, tid: string, body?: { hand_size?: HandSize; include_fingering?: boolean }) =>
+    request<{ project: ProjectDetail; summary: Record<string, unknown>; detected_key: MusicalKeyInfo }>(
+      `${p(pid)}/takes/${tid}/instant-score`,
+      json("POST", body ?? { hand_size: "medium", include_fingering: true }),
+    ),
+  takeFingering: (pid: string, tid: string, handSize: HandSize = "medium") =>
+    request<TakeFingeringResponse>(`${p(pid)}/takes/${tid}/fingering?hand_size=${encodeURIComponent(handSize)}`),
+  previewAdaptiveDifficulty: (
+    pid: string,
+    body: {
+      target: "take" | "source";
+      take_id?: string | null;
+      level: DifficultyLevel;
+      hand_size: HandSize;
+      auto_transpose_easy_key?: boolean | null;
+      transpose_semitones?: number;
+      include_fingering?: boolean;
+    },
+  ) => request<AdaptiveArrangePreviewResponse>(`${p(pid)}/adaptive-difficulty/preview`, json("POST", body)),
+  applyAdaptiveDifficulty: (
+    pid: string,
+    body: {
+      target: "take" | "source";
+      take_id?: string | null;
+      level: DifficultyLevel;
+      hand_size: HandSize;
+      auto_transpose_easy_key?: boolean | null;
+      transpose_semitones?: number;
+      include_fingering?: boolean;
+      name?: string;
+    },
+  ) => request<AdaptiveArrangeApplyResponse>(`${p(pid)}/adaptive-difficulty/apply`, json("POST", body)),
+  scoreXml: async (pid: string, tid: string, opts?: { fingering?: boolean; handSize?: HandSize }) => {
+    const qs = new URLSearchParams();
+    if (opts?.fingering !== undefined) qs.set("fingering", opts.fingering ? "true" : "false");
+    if (opts?.handSize) qs.set("hand_size", opts.handSize);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    const res = await fetchMedia(apiUrl(`${p(pid)}/takes/${tid}/score.musicxml${suffix}`), {
+      cache: "no-store",
+    });
     if (!res.ok) throw new ApiError(res.status, `${res.status} ${res.statusText}`);
     return res.text();
   },
@@ -646,18 +1087,63 @@ export const api = {
     ),
   deleteSongscription: (sid: string) =>
     request<void>(`/api/songscriptions/${encodeURIComponent(sid)}`, { method: "DELETE" }),
+  jobs: () => request<StudioJob[]>("/api/jobs"),
   cancelJob: (jobId: string) => request<unknown>(`/api/jobs/${jobId}`, { method: "DELETE" }),
+  myUsage: () => request<UserUsageSummary>("/api/usage/me"),
+  myStorage: () => request<MyStorageUsage>("/api/storage/me"),
+  myShares: () => request<{ shares: AdminPublicShareRecord[] }>("/api/shares/me"),
+  adminUsage: () => request<AdminUsageAnalytics>("/api/admin/usage"),
+  adminTopupWallet: (userId: number, body: { add_credits: number; plan?: string; email?: string }) =>
+    request<UserUsageSummary["wallet"]>(`/api/admin/wallets/${userId}/credits`, json("POST", body)),
+  savePracticeSession: (body: {
+    project_id?: string;
+    take_id?: string;
+    song_title: string;
+    mode: "wait" | "flow";
+    practice_hand: "both" | "R" | "L";
+    speed: number;
+    score_total: number;
+    pitch_accuracy: number;
+    timing_accuracy: number;
+    avg_timing_ms: number;
+    hits: number;
+    misses: number;
+    extra_notes: number;
+    max_streak: number;
+    duration_sec: number;
+    weak_spots: PracticeWeakSpot[];
+  }) =>
+    request<{ session: PracticeSessionRecord; summary: PracticeHistoryResponse["summary"]; sessions: PracticeSessionRecord[] }>(
+      "/api/practice/sessions",
+      json("POST", body),
+    ),
+  practiceSessions: (projectId?: string) => {
+    const qs = projectId ? `?project_id=${encodeURIComponent(projectId)}` : "";
+    return request<PracticeHistoryResponse>(`/api/practice/sessions${qs}`);
+  },
+  createTakeShare: (pid: string, tid: string) =>
+    request<PublicShareRecord>(`${p(pid)}/takes/${encodeURIComponent(tid)}/share`, { method: "POST" }),
+  revokeShare: (token: string) =>
+    request<void>(`/api/shares/${encodeURIComponent(token)}`, { method: "DELETE" }),
+  getPublicShare: (token: string) =>
+    request<PublicShareBundle>(`/api/public/shares/${encodeURIComponent(token)}`),
 };
 
 export const urls = {
-  audio: (pid: string) => apiUrl(`${p(pid)}/audio`),
-  sourceMidi: (pid: string) => apiUrl(`${p(pid)}/source.mid`),
-  takeMidi: (pid: string, tid: string) => apiUrl(`${p(pid)}/takes/${tid}/cover.mid`),
-  takeScore: (pid: string, tid: string) => apiUrl(`${p(pid)}/takes/${tid}/score.musicxml`),
-  songscriptionAudio: (sid: string) => apiUrl(`/api/songscriptions/${encodeURIComponent(sid)}/audio`),
-  songscriptionVocalAudio: (sid: string) => apiUrl(`/api/songscriptions/${encodeURIComponent(sid)}/vocal-audio`),
+  audio: (pid: string) => appendMediaToken(apiUrl(`${p(pid)}/audio`)),
+  sourceMidi: (pid: string) => appendMediaToken(apiUrl(`${p(pid)}/source.mid`)),
+  takeMidi: (pid: string, tid: string) => appendMediaToken(apiUrl(`${p(pid)}/takes/${tid}/cover.mid`)),
+  takeScore: (pid: string, tid: string, opts?: { fingering?: boolean; handSize?: HandSize }) => {
+    const qs = new URLSearchParams();
+    if (opts?.fingering !== undefined) qs.set("fingering", opts.fingering ? "true" : "false");
+    if (opts?.handSize) qs.set("hand_size", opts.handSize);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return appendMediaToken(apiUrl(`${p(pid)}/takes/${tid}/score.musicxml${suffix}`));
+  },
+  songscriptionAudio: (sid: string) => appendMediaToken(apiUrl(`/api/songscriptions/${encodeURIComponent(sid)}/audio`)),
+  songscriptionVocalAudio: (sid: string) => appendMediaToken(apiUrl(`/api/songscriptions/${encodeURIComponent(sid)}/vocal-audio`)),
   songscriptionInstrumentalAudio: (sid: string) =>
-    apiUrl(`/api/songscriptions/${encodeURIComponent(sid)}/instrumental-audio?v=bsr`),
+    appendMediaToken(apiUrl(`/api/songscriptions/${encodeURIComponent(sid)}/instrumental-audio?v=bsr`)),
   songscriptionStreamAudio: (sid: string, streamId: string) =>
-    apiUrl(`/api/songscriptions/${encodeURIComponent(sid)}/streams/${encodeURIComponent(streamId)}/audio`),
+    appendMediaToken(apiUrl(`/api/songscriptions/${encodeURIComponent(sid)}/streams/${encodeURIComponent(streamId)}/audio`)),
 };

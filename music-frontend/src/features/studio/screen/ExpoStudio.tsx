@@ -1,8 +1,9 @@
-import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter, type Href } from "expo-router";
-import { StrictMode, useState } from "react";
+import { StrictMode, useEffect, useState } from "react";
 import "../../../styles/theme.css";
 import { API_VERSION, api, configureApiBase } from "../api";
+import { loadAuthSession, subscribeAuthSession, type AuthUserSession } from "../../auth/api";
 import { useT } from "../../../i18n";
 import { NewSongDialog } from "../../../components/studio/NewSong";
 import { Library } from "./Library";
@@ -12,14 +13,47 @@ import "../../../styles/global.css";
 
 function App({ path }: { path: string }) {
   const router = useRouter();
+  const qc = useQueryClient();
   const navigate = (to: string) => router.push(to as Href);
   const t = useT();
   const [newSong, setNewSong] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [authUser, setAuthUser] = useState<AuthUserSession | null>(() => loadAuthSession());
+
+  useEffect(() => {
+    return subscribeAuthSession(() => {
+      setAuthUser(loadAuthSession());
+      void qc.invalidateQueries({ queryKey: ["projects"] });
+      void qc.invalidateQueries({ queryKey: ["songscriptions"] });
+      void qc.invalidateQueries({ queryKey: ["styles"] });
+      void qc.invalidateQueries({ queryKey: ["usage-me"] });
+      void qc.invalidateQueries({ queryKey: ["account-me"] });
+      void qc.invalidateQueries({ queryKey: ["practice-sessions-me"] });
+      void qc.invalidateQueries({ queryKey: ["admin-usage"] });
+      void qc.invalidateQueries({ queryKey: ["admin-accounts"] });
+      void qc.invalidateQueries({ queryKey: ["admin-jobs"] });
+      void qc.invalidateQueries({ queryKey: ["admin-projects"] });
+    });
+  }, [qc]);
+
+  const isAdminSession = (authUser?.role || "").toUpperCase() === "ADMIN";
+  const isAdminPath = path === "/admin" || path.startsWith("/admin/");
+
+  useEffect(() => {
+    if (isAdminSession && !isAdminPath) {
+      router.replace("/admin" as Href);
+    }
+  }, [isAdminSession, isAdminPath, router]);
+
   const config = useQuery({ queryKey: ["config"], queryFn: api.config, refetchInterval: 5000 });
-  const match = path.match(/^\/p\/([^/]+)\/?$/);
+  const match = !isAdminSession ? path.match(/^\/p\/([^/]+)\/?$/) : null;
   const pid = match ? decodeURIComponent(match[1]) : null;
-  const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects, enabled: Boolean(pid), refetchInterval: query => query.state.data?.some(project => project.busy) ? 2000 : false });
+  const projects = useQuery({
+    queryKey: ["projects"],
+    queryFn: api.projects,
+    enabled: Boolean(pid) && !isAdminSession,
+    refetchInterval: query => query.state.data?.some(project => project.busy) ? 2000 : false,
+  });
 
   return (
     <div className={`app ${pid ? `auralis-workspace cover-home project-app ${sidebarCollapsed ? "sidebar-collapsed" : ""}` : ""}`}>
@@ -51,7 +85,7 @@ function App({ path }: { path: string }) {
           />
         </div>
       </main>
-      {newSong && config.data && (
+      {!isAdminSession && newSong && config.data && (
         <NewSongDialog
           config={config.data}
           onClose={() => setNewSong(false)}

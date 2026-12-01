@@ -10,7 +10,6 @@ import {
   type ProjectDetail,
   type Take,
 } from "../api";
-import { Icon } from "../../../components/ui/StudioIcon";
 import { takeLabel } from "../../../components/studio/CreatePanel";
 import { usePlayerState } from "../../../components/piano/PlayerBar";
 import { useT } from "../../../i18n";
@@ -18,7 +17,7 @@ import { formatTime } from "../utils/params";
 import type { Player } from "../utils/player";
 import "../styles/smart-midi-repair.css";
 
-type PresetId = "gentle" | "concert" | "playable" | "score" | "custom";
+type PresetId = "off" | "gentle" | "concert" | "playable" | "score" | "custom";
 type AuditionMode = "after" | "before";
 type SideTab = "controls" | "issues";
 
@@ -26,6 +25,12 @@ type ManualState = {
   deletes: number[];
   keeps: number[];
   updates: Record<number, MidiRepairManualUpdate>;
+};
+
+type FocusTarget = {
+  time: number;
+  pitch?: number | null;
+  nonce: number;
 };
 
 const EMPTY_MANUAL: ManualState = { deletes: [], keeps: [], updates: {} };
@@ -55,6 +60,31 @@ function spanLabel(semitones: number): string {
   return map[semitones] ?? `${semitones} nửa cung`;
 }
 
+function snapToBeatGrid(timeSec: number, beats: number[] | undefined, subdiv = 4): number {
+  const t = Math.max(0, timeSec);
+  if (!beats || beats.length < 2) {
+    const step = 0.0625;
+    return Math.max(0, Math.round(t / step) * step);
+  }
+  let lo = 0;
+  let hi = beats.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (beats[mid] < t) lo = mid + 1;
+    else hi = mid;
+  }
+  const idx = Math.max(1, Math.min(beats.length - 1, lo));
+  const b0 = beats[idx - 1];
+  const b1 = beats[idx];
+  const beatDur = b1 - b0;
+  if (beatDur < 0.15 || beatDur > 2.5) {
+    return Math.max(0, Math.round(t / 0.0625) * 0.0625);
+  }
+  const step = beatDur / subdiv;
+  const snapped = b0 + Math.round((t - b0) / step) * step;
+  return Math.max(0, Number(snapped.toFixed(3)));
+}
+
 const DEFAULT_OPTIONS: MidiRepairOptions = {
   remove_ghost_notes: true,
   min_duration_ms: 35,
@@ -79,7 +109,19 @@ const DEFAULT_OPTIONS: MidiRepairOptions = {
   repedal_on_chord: true,
 };
 
-const PRESETS: Record<Exclude<PresetId, "custom">, { label: string; tip: string; options: MidiRepairOptions }> = {
+const ALL_OFF_OPTIONS: MidiRepairOptions = {
+  ...DEFAULT_OPTIONS,
+  remove_ghost_notes: false,
+  fix_overlaps: false,
+  clamp_piano_range: false,
+  fix_hand_span: false,
+  smart_quantize: false,
+  quantize_strength: 0,
+  normalize_velocity: false,
+  clean_pedals: false,
+};
+
+const PRESETS: Record<Exclude<PresetId, "custom" | "off">, { label: string; tip: string; options: MidiRepairOptions }> = {
   gentle: {
     label: "Nhẹ",
     tip: "Chỉ lọc nốt rác & trùng phím",
@@ -96,7 +138,7 @@ const PRESETS: Record<Exclude<PresetId, "custom">, { label: string; tip: string;
   },
   concert: {
     label: "Biểu diễn",
-    tip: "Cân bằng toàn diện",
+    tip: "Tự sửa toàn diện cả 7 nhóm lỗi",
     options: { ...DEFAULT_OPTIONS },
   },
   playable: {
@@ -126,7 +168,7 @@ const PRESETS: Record<Exclude<PresetId, "custom">, { label: string; tip: string;
       max_hand_span: 14,
       max_polyphony: 8,
       smart_quantize: true,
-      quantize_strength: 0.82,
+      quantize_strength: 0.85,
       grid_subdivision: "16th",
       melody_boost: 6,
       max_pedal_sec: 3.5,
@@ -191,12 +233,13 @@ export function SmartMidiRepair({
   const [presetId, setPresetId] = useState<PresetId>("concert");
   const [options, setOptions] = useState<MidiRepairOptions>(() => ({ ...PRESETS.concert.options }));
   const [auditionMode, setAuditionMode] = useState<AuditionMode>("after");
-  const [sideTab, setSideTab] = useState<SideTab>("controls");
+  const [sideTab, setSideTab] = useState<SideTab>("issues");
   const [expandedCard, setExpandedCard] = useState<string | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
 
-  const [focusedIssueTime, setFocusedIssueTime] = useState<number | null>(null);
+  const [focusTarget, setFocusTarget] = useState<FocusTarget | null>(null);
+  const focusNonceRef = useRef(0);
   const [selectedNoteIdx, setSelectedNoteIdx] = useState<number | null>(null);
 
   const [manual, setManual] = useState<ManualState>(EMPTY_MANUAL);
@@ -228,7 +271,7 @@ export function SmartMidiRepair({
     setManual(EMPTY_MANUAL);
     setManualHistory([]);
     setSelectedNoteIdx(null);
-    setFocusedIssueTime(null);
+    setFocusTarget(null);
   }, []);
 
   const hasValidTarget =
@@ -258,7 +301,7 @@ export function SmartMidiRepair({
       } finally {
         if (seq === reqSeqRef.current) setLoading(false);
       }
-    }, 120);
+    }, 100);
     return () => window.clearTimeout(timer);
   }, [pid, hasValidTarget, effectiveTarget, effectiveTakeId, options, manual.deletes, manual.keeps, manualUpdateList]);
 
@@ -271,7 +314,7 @@ export function SmartMidiRepair({
     (pitch: number, velocity = 84) => {
       const clamped = Math.max(MIN_PITCH, Math.min(MAX_PITCH, pitch));
       if (player.startManualNote(-900 - clamped, clamped, velocity)) {
-        window.setTimeout(() => player.stopManualNote(-900 - clamped), 220);
+        window.setTimeout(() => player.stopManualNote(-900 - clamped), 200);
       }
     },
     [player],
@@ -316,8 +359,13 @@ export function SmartMidiRepair({
 
   const handlePatchSelectedNote = useCallback(
     (note: MidiRepairDiffNote, patch: Partial<Omit<MidiRepairManualUpdate, "idx">>, audition = false) => {
-      const nextPitch = patch.pitch != null ? Math.max(MIN_PITCH, Math.min(MAX_PITCH, patch.pitch)) : note.pitch;
-      const nextDur = patch.duration != null ? Math.max(0.05, Math.min(8.0, Number(patch.duration.toFixed(3)))) : note.duration;
+      const nextOnset = patch.onset != null ? Math.max(0, Number(patch.onset.toFixed(3))) : note.onset;
+      const nextPitch =
+        patch.pitch != null ? Math.max(MIN_PITCH, Math.min(MAX_PITCH, Math.round(patch.pitch))) : note.pitch;
+      const nextDur =
+        patch.duration != null ? Math.max(0.04, Math.min(8.0, Number(patch.duration.toFixed(3)))) : note.duration;
+      const nextVel =
+        patch.velocity != null ? Math.max(1, Math.min(127, Math.round(patch.velocity))) : note.velocity;
       commitManual(cur => ({
         deletes: cur.deletes.filter(id => id !== note.idx),
         keeps: cur.keeps.includes(note.idx) ? cur.keeps : [...cur.keeps, note.idx],
@@ -326,12 +374,14 @@ export function SmartMidiRepair({
           [note.idx]: {
             ...(cur.updates[note.idx] ?? { idx: note.idx }),
             idx: note.idx,
+            onset: nextOnset,
             pitch: nextPitch,
             duration: nextDur,
+            velocity: nextVel,
           },
         },
       }));
-      if (audition) previewTone(nextPitch, note.velocity);
+      if (audition) previewTone(nextPitch, nextVel);
     },
     [commitManual, previewTone],
   );
@@ -355,15 +405,30 @@ export function SmartMidiRepair({
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && manualHistory.length > 0) {
         e.preventDefault();
         undoManual();
+      } else if (selectedNote && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+        e.preventDefault();
+        const delta = (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 12 : 1);
+        handlePatchSelectedNote(selectedNote, { pitch: selectedNote.pitch + delta }, true);
+      } else if (selectedNote && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+        e.preventDefault();
+        const step = e.shiftKey ? 0.125 : 0.03;
+        const delta = e.key === "ArrowRight" ? step : -step;
+        handlePatchSelectedNote(selectedNote, { onset: Math.max(0, selectedNote.onset + delta) }, false);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selectedNote, handleToggleNoteDelete, manualHistory.length, undoManual]);
+  }, [selectedNote, handleToggleNoteDelete, handlePatchSelectedNote, manualHistory.length, undoManual]);
 
   const applyPreset = (id: Exclude<PresetId, "custom">) => {
     setPresetId(id);
+    if (id === "off") {
+      setOptions({ ...ALL_OFF_OPTIONS });
+      setAuditionMode("before");
+      return;
+    }
     setOptions({ ...PRESETS[id].options });
+    setAuditionMode("after");
   };
 
   const patchOptions = (patch: Partial<MidiRepairOptions>) => {
@@ -371,8 +436,76 @@ export function SmartMidiRepair({
     setOptions(prev => ({ ...prev, ...patch }));
   };
 
+  const handleAutoFixAll = () => {
+    setPresetId("playable");
+    setOptions({
+      ...PRESETS.concert.options,
+      remove_ghost_notes: true,
+      fix_overlaps: true,
+      clamp_piano_range: true,
+      fix_hand_span: true,
+      smart_quantize: true,
+      quantize_strength: Math.max(0.7, options.quantize_strength || 0.7),
+      normalize_velocity: true,
+      clean_pedals: true,
+      repedal_on_chord: true,
+    });
+    setAuditionMode("after");
+  };
+
+  const handleQuickFixIssue = (issue: MidiRepairIssue) => {
+    const note =
+      issue.note_idx != null && activePreview
+        ? activePreview.diff.notes.find(n => n.idx === issue.note_idx) ?? null
+        : null;
+
+    if (issue.type === "ghost_notes" && note) {
+      if (!options.remove_ghost_notes) patchOptions({ remove_ghost_notes: true });
+      handleToggleNoteDelete(note);
+      return;
+    }
+    if (issue.type === "out_of_range" && note) {
+      let p = note.pitch;
+      while (p < MIN_PITCH) p += 12;
+      while (p > MAX_PITCH) p -= 12;
+      handlePatchSelectedNote(note, { pitch: p }, true);
+      return;
+    }
+    if (issue.type === "timing_jitter" && note) {
+      const snapped = snapToBeatGrid(note.onset, activePreview?.beats, 4);
+      handlePatchSelectedNote(note, { onset: snapped }, false);
+      return;
+    }
+    if (issue.type === "velocity_spikes" && note) {
+      const clampedVel = Math.max(46, Math.min(104, note.velocity));
+      handlePatchSelectedNote(note, { velocity: clampedVel }, true);
+      return;
+    }
+    if (issue.type === "overlapping_notes") {
+      if (!options.fix_overlaps) {
+        patchOptions({ fix_overlaps: true });
+      } else if (note) {
+        handlePatchSelectedNote(note, { duration: Math.max(0.05, note.duration * 0.78) }, false);
+      }
+      return;
+    }
+    if (issue.type === "hand_span") {
+      if (!options.fix_hand_span) {
+        patchOptions({ fix_hand_span: true });
+      } else if (note) {
+        const folded = note.pitch >= options.split_pitch ? note.pitch - 12 : note.pitch + 12;
+        handlePatchSelectedNote(note, { pitch: folded }, true);
+      }
+      return;
+    }
+    if (issue.type === "pedal_glitches") {
+      patchOptions({ clean_pedals: true, repedal_on_chord: true });
+    }
+  };
+
   const handleJumpToIssue = (issue: MidiRepairIssue) => {
-    setFocusedIssueTime(issue.time);
+    focusNonceRef.current += 1;
+    setFocusTarget({ time: issue.time, pitch: issue.pitch, nonce: focusNonceRef.current });
     if (issue.note_idx != null) setSelectedNoteIdx(issue.note_idx);
     const start = Math.max(0, issue.time - 0.8);
     const end = Math.min(player.duration || issue.time + 2.4, issue.time + 2.2);
@@ -408,12 +541,12 @@ export function SmartMidiRepair({
         setTarget("take");
         setTargetTakeId(res.created_take_id);
         resetManualEdits();
-        flashToast("Đã lưu thành Take mới!", true);
+        flashToast("Đã lưu bản MIDI đã sửa thành Take mới!", true);
       } else {
         resetManualEdits();
         const fresh = await api.previewMidiRepair(pid, { target: effectiveTarget, take_id: effectiveTakeId, options });
         setPreview(fresh);
-        flashToast("Đã ghi đè trực tiếp (đã sao lưu bản gốc để khôi phục).");
+        flashToast("Đã ghi đè trực tiếp (có bản sao lưu gốc để khôi phục).");
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -446,11 +579,12 @@ export function SmartMidiRepair({
   const diff = activePreview?.diff;
   const scoreDelta = before && after ? after.scores.overall - before.scores.overall : 0;
   const manualEditCount = manual.deletes.length + manual.keeps.length + manualUpdateList.length;
+  const remainingIssues = useMemo(() => after?.issues ?? [], [after]);
+  const fixedIssueCount = Math.max(0, (before?.total_issues ?? 0) - (after?.total_issues ?? 0));
 
   if (!hasSource && doneTakes.length === 0) {
     return (
       <div className="smr-empty-state">
-        <div className="smr-empty-badge" aria-hidden="true">✦</div>
         <h2>Chưa có MIDI để sửa</h2>
         <p>Hãy hoàn tất trích xuất MIDI hoặc tạo ít nhất một Take piano cover.</p>
         <button type="button" className="btn primary" onClick={onSwitchToPiano}>
@@ -519,8 +653,8 @@ export function SmartMidiRepair({
           </div>
 
           <div className="smr-diff-legend" aria-label="Chú giải màu">
-            <span><i className="dot mod" /> Sửa ({diff?.modified_count ?? 0})</span>
-            <span><i className="dot rem" /> Xóa ({diff?.removed_count ?? 0})</span>
+            <span><i className="dot mod" /> Đã sửa ({diff?.modified_count ?? 0})</span>
+            <span><i className="dot rem" /> Đã xóa ({diff?.removed_count ?? 0})</span>
           </div>
 
           {manualEditCount > 0 && (
@@ -530,7 +664,7 @@ export function SmartMidiRepair({
               disabled={!manualHistory.length}
               onClick={undoManual}
             >
-              ↶ Hoàn tác ({manualEditCount})
+              Hoàn tác ({manualEditCount})
             </button>
           )}
           {loading && <span className="spinner small" aria-label="Đang cập nhật…" />}
@@ -543,7 +677,6 @@ export function SmartMidiRepair({
             disabled={!activePreview || applying !== null}
             onClick={() => void handleApply("new_take")}
           >
-            <Icon name="sparkle" size={14} />
             {applying === "new_take" ? "Đang lưu…" : "Lưu thành Take mới"}
           </button>
 
@@ -567,6 +700,16 @@ export function SmartMidiRepair({
                 >
                   Ghi đè trực tiếp (tự sao lưu gốc)
                 </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    applyPreset("off");
+                  }}
+                >
+                  Tắt sửa tự động (chỉ sửa thủ công)
+                </button>
                 {activePreview?.has_backup && (
                   <button
                     type="button"
@@ -574,7 +717,7 @@ export function SmartMidiRepair({
                     disabled={applying !== null}
                     onClick={() => void handleRevert()}
                   >
-                    ↺ Khôi phục bản MIDI gốc
+                    Khôi phục bản MIDI gốc
                   </button>
                 )}
                 {manualEditCount > 0 && (
@@ -594,7 +737,7 @@ export function SmartMidiRepair({
         </div>
       )}
 
-      {/* Clean 2-Column Split: Direct-Edit Full Piano Roll Left | Minimal 5-Toggle Panel Right */}
+      {/* Clean 2-Column Split: DAW Drag/Resize Piano Roll Left | Auto-Repair & Issue Fixer Right */}
       <div className="smr-layout">
         <div className="smr-stage-col">
           <div className="smr-roll-card">
@@ -602,7 +745,7 @@ export function SmartMidiRepair({
               player={player}
               preview={activePreview}
               auditionMode={auditionMode}
-              focusTime={focusedIssueTime}
+              focusTarget={focusTarget}
               selectedNoteIdx={selectedNoteIdx}
               onSelectNote={note => {
                 if (!note) {
@@ -612,54 +755,30 @@ export function SmartMidiRepair({
                 setSelectedNoteIdx(note.idx);
                 previewTone(note.pitch, note.velocity);
               }}
+              onPreviewTone={previewTone}
+              onCommitNotePatch={(note, patch) => handlePatchSelectedNote(note, patch, false)}
             />
 
-            {/* Minimal Selected-Note Bar (appears ONLY when a note is clicked) */}
+            {/* Slim Selected-Note Bar (drag note to move/transpose, drag edge to resize) */}
             {selectedNote && (
               <div className="smr-note-editor" role="region" aria-label="Chỉnh nốt đang chọn">
                 <div className="smr-note-id">
                   <strong>{noteName(selectedNote.pitch)}</strong>
-                  <span className="mono">{formatTime(selectedNote.onset)}</span>
-                </div>
-
-                <div className="smr-note-controls">
-                  <div className="smr-stepper">
-                    <span>Cao độ</span>
-                    <button
-                      type="button"
-                      onClick={() => handlePatchSelectedNote(selectedNote, { pitch: selectedNote.pitch - 1 }, true)}
-                    >
-                      −
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handlePatchSelectedNote(selectedNote, { pitch: selectedNote.pitch + 1 }, true)}
-                    >
-                      +
-                    </button>
-                  </div>
-
-                  <div className="smr-stepper">
-                    <span>Độ dài</span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handlePatchSelectedNote(selectedNote, { duration: Math.max(0.05, selectedNote.duration - 0.08) })
-                      }
-                    >
-                      −
-                    </button>
-                    <span className="mono smr-stepper-val">{Math.round(selectedNote.duration * 1000)}ms</span>
-                    <button
-                      type="button"
-                      onClick={() => handlePatchSelectedNote(selectedNote, { duration: selectedNote.duration + 0.08 })}
-                    >
-                      +
-                    </button>
-                  </div>
+                  <span className="mono">{formatTime(selectedNote.onset)} · {Math.round(selectedNote.duration * 1000)}ms</span>
+                  <span className="smr-note-hint">Kéo nốt để đổi cao độ · Kéo mép để đổi độ dài</span>
                 </div>
 
                 <div className="smr-note-actions">
+                  <button
+                    type="button"
+                    className="smr-snap-note-btn"
+                    onClick={() => {
+                      const snapped = snapToBeatGrid(selectedNote.onset, activePreview?.beats, 4);
+                      handlePatchSelectedNote(selectedNote, { onset: snapped }, false);
+                    }}
+                  >
+                    Căn nhịp
+                  </button>
                   <button
                     type="button"
                     className={`btn small ${
@@ -670,8 +789,8 @@ export function SmartMidiRepair({
                     onClick={() => handleToggleNoteDelete(selectedNote)}
                   >
                     {selectedNote.status === "removed" || selectedNote.status === "manual_deleted"
-                      ? "↺ Khôi phục"
-                      : "× Xóa nốt"}
+                      ? "Khôi phục"
+                      : "Xóa nốt"}
                   </button>
                   <button
                     type="button"
@@ -687,7 +806,7 @@ export function SmartMidiRepair({
           </div>
         </div>
 
-        {/* Right Sidebar: 1-Line Score + 4 Presets + 5 Clean ON/OFF Toggles */}
+        {/* Right Sidebar: Score + Issues with Quick-Fix + Auto-Repair Toggles */}
         <aside className="smr-panel-col" aria-label="Tùy chỉnh sửa MIDI">
           <div className="smr-health-strip">
             <div className="smr-score-headline">
@@ -706,28 +825,28 @@ export function SmartMidiRepair({
             <button
               type="button"
               role="tab"
-              aria-selected={sideTab === "controls"}
-              className={sideTab === "controls" ? "active" : ""}
-              onClick={() => setSideTab("controls")}
-            >
-              Sửa tự động
-            </button>
-            <button
-              type="button"
-              role="tab"
               aria-selected={sideTab === "issues"}
               className={sideTab === "issues" ? "active" : ""}
               onClick={() => setSideTab("issues")}
             >
               <span>Lỗi</span>
-              <span className="smr-tab-count">{before?.total_issues ?? 0}</span>
+              <span className="smr-tab-count">{after?.total_issues ?? 0}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={sideTab === "controls"}
+              className={sideTab === "controls" ? "active" : ""}
+              onClick={() => setSideTab("controls")}
+            >
+              Cấu hình tự sửa
             </button>
           </div>
 
           {sideTab === "controls" ? (
             <div className="smr-tab-body">
               <div className="smr-preset-row" role="group" aria-label="Cấu hình nhanh">
-                {(Object.keys(PRESETS) as Exclude<PresetId, "custom">[]).map(id => (
+                {(Object.keys(PRESETS) as Exclude<PresetId, "custom" | "off">[]).map(id => (
                   <button
                     key={id}
                     type="button"
@@ -886,30 +1005,58 @@ export function SmartMidiRepair({
             </div>
           ) : (
             <div className="smr-tab-body">
+              <div className="smr-issues-head">
+                <span className="smr-fixed-summary">
+                  Đã tự sửa <b>{fixedIssueCount}</b> / {before?.total_issues ?? 0} lỗi
+                </span>
+                {remainingIssues.length > 0 && (
+                  <button
+                    type="button"
+                    className="smr-autofix-btn"
+                    disabled={!activePreview}
+                    onClick={handleAutoFixAll}
+                  >
+                    Tự sửa tất cả
+                  </button>
+                )}
+              </div>
+
               <div className="smr-issues-list">
-                {(before?.issues ?? []).length === 0 ? (
-                  <div className="smr-issues-clean">✓ Không phát hiện lỗi đáng kể!</div>
+                {remainingIssues.length === 0 ? (
+                  <div className="smr-issues-clean">
+                    Không còn lỗi nào. Nhấn &ldquo;Lưu thành Take mới&rdquo; để hoàn tất.
+                  </div>
                 ) : (
-                  (before?.issues ?? []).slice(0, 100).map(issue => (
-                    <button
-                      key={issue.id}
-                      type="button"
-                      className={`smr-issue-row ${
-                        focusedIssueTime !== null && Math.abs(focusedIssueTime - issue.time) < 0.02 ? "active" : ""
-                      }`}
-                      onClick={() => handleJumpToIssue(issue)}
-                    >
-                      <span className={`smr-sev-dot sev-${issue.severity}`} aria-hidden="true" />
-                      <div className="smr-issue-body">
-                        <div className="smr-issue-top">
-                          <span className="smr-issue-time mono">{formatTime(issue.time)}</span>
-                          <span className="smr-issue-type">{ISSUE_SHORT[issue.type]}</span>
-                        </div>
-                        <span className="smr-issue-label">{issue.label}</span>
+                  remainingIssues.slice(0, 120).map(issue => {
+                    const active = focusTarget !== null && Math.abs(focusTarget.time - issue.time) < 0.02;
+                    return (
+                      <div key={issue.id} className={`smr-issue-row ${active ? "active" : ""}`}>
+                        <button
+                          type="button"
+                          className="smr-issue-main"
+                          onClick={() => handleJumpToIssue(issue)}
+                          title="Nhấp để phóng to tới nốt lỗi"
+                        >
+                          <span className={`smr-sev-dot sev-${issue.severity}`} aria-hidden="true" />
+                          <div className="smr-issue-body">
+                            <div className="smr-issue-top">
+                              <span className="smr-issue-time mono">{formatTime(issue.time)}</span>
+                              <span className="smr-issue-type">{ISSUE_SHORT[issue.type]}</span>
+                            </div>
+                            <span className="smr-issue-label">{issue.label}</span>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          className="smr-issue-fix-btn"
+                          onClick={() => handleQuickFixIssue(issue)}
+                          title="Sửa lỗi này"
+                        >
+                          Sửa
+                        </button>
                       </div>
-                      <span className="smr-issue-jump">▶</span>
-                    </button>
-                  ))
+                    );
+                  })
                 )}
               </div>
             </div>
@@ -998,37 +1145,58 @@ function ComfortableSlider({
   );
 }
 
-/** Direct-Manipulation Piano Roll: click note = select/edit, click empty = seek, drag empty = loop */
+type NoteDragState = {
+  mode: "move" | "resize-right" | "resize-left";
+  note: MidiRepairDiffNote;
+  startX: number;
+  startY: number;
+  origOnset: number;
+  origDur: number;
+  origPitch: number;
+  curOnset: number;
+  curDur: number;
+  curPitch: number;
+  moved: boolean;
+};
+
+/** DAW-style Piano Roll: Drag note to move/transpose, drag left/right edges to resize, zoom X & Y cleanly */
 function RepairPianoRoll({
   player,
   preview,
   auditionMode,
-  focusTime,
+  focusTarget,
   selectedNoteIdx,
   onSelectNote,
+  onPreviewTone,
+  onCommitNotePatch,
 }: {
   player: Player;
   preview: MidiRepairPreviewResponse | null;
   auditionMode: AuditionMode;
-  focusTime: number | null;
+  focusTarget: FocusTarget | null;
   selectedNoteIdx: number | null;
   onSelectNote: (note: MidiRepairDiffNote | null) => void;
+  onPreviewTone: (pitch: number, velocity?: number) => void;
+  onCommitNotePatch: (note: MidiRepairDiffNote, patch: Partial<Omit<MidiRepairManualUpdate, "idx">>) => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const keyboardRef = useRef<HTMLCanvasElement>(null);
   const view = useRef({ start: 0, seconds: 8 });
-  const drag = useRef<{ x: number; t: number; moved: boolean } | null>(null);
-  const geomRef = useRef({ lo: 48, hi: 76, top: CHORD_H, rowH: 16 });
+  const bgDrag = useRef<{ x: number; t: number; moved: boolean } | null>(null);
+  const noteDrag = useRef<NoteDragState | null>(null);
+  const geomRef = useRef({ lo: 48, hi: 79, top: CHORD_H, rowH: 14 });
   const heldPointers = useRef(new Map<number, number>());
 
-  const [zoom, setZoom] = useState(10);
-  const [pitchSpan, setPitchSpan] = useState(88);
+  const [zoom, setZoom] = useState(8);
+  const [pitchSpan, setPitchSpan] = useState(32);
   const [pitchOffset, setPitchOffset] = useState(0);
+  const [snapEnabled, setSnapEnabled] = useState(true);
   const [hoveredIdx, setHoveredIdx] = useState<number>(-1);
 
   const requestedZoom = useRef(zoom);
   const requestedSpan = useRef(pitchSpan);
-  const dataRef = useRef({ preview, auditionMode, focusTime, hoveredIdx, selectedNoteIdx });
+  const snapRef = useRef(snapEnabled);
+  const dataRef = useRef({ preview, auditionMode, focusTime: focusTarget?.time ?? null, hoveredIdx, selectedNoteIdx });
 
   useEffect(() => {
     requestedZoom.current = zoom;
@@ -1037,17 +1205,13 @@ function RepairPianoRoll({
     requestedSpan.current = pitchSpan;
   }, [pitchSpan]);
   useEffect(() => {
-    dataRef.current = { preview, auditionMode, focusTime, hoveredIdx, selectedNoteIdx };
-  }, [preview, auditionMode, focusTime, hoveredIdx, selectedNoteIdx]);
-
+    snapRef.current = snapEnabled;
+  }, [snapEnabled]);
   useEffect(() => {
-    if (focusTime == null) return;
-    const dur = preview?.after.duration || player.duration || 30;
-    const sec = view.current.seconds;
-    view.current.start = Math.max(0, Math.min(focusTime - sec * 0.3, Math.max(0, dur - sec)));
-  }, [focusTime, preview?.after.duration, player.duration]);
+    dataRef.current = { preview, auditionMode, focusTime: focusTarget?.time ?? null, hoveredIdx, selectedNoteIdx };
+  }, [preview, auditionMode, focusTarget, hoveredIdx, selectedNoteIdx]);
 
-  const computeRange = useCallback((p: MidiRepairPreviewResponse | null, spanReq: number, offset: number) => {
+  const computeBaseCenter = useCallback((p: MidiRepairPreviewResponse | null) => {
     let lo = MAX_PITCH;
     let hi = MIN_PITCH;
     for (const n of p?.diff.notes ?? []) {
@@ -1056,16 +1220,42 @@ function RepairPianoRoll({
         hi = Math.max(hi, n.pitch);
       }
     }
-    if (hi < lo) {
-      lo = 48;
-      hi = 76;
-    }
-    const span = Math.max(16, Math.min(88, spanReq));
-    const center = Math.max(MIN_PITCH + (span - 1) / 2, Math.min(MAX_PITCH - (span - 1) / 2, (lo + hi) / 2 + offset));
-    const rLo = Math.max(MIN_PITCH, Math.floor(center - (span - 1) / 2));
-    const rHi = Math.min(MAX_PITCH, rLo + span - 1);
-    return { lo: Math.max(MIN_PITCH, rHi - span + 1), hi: rHi };
+    if (hi < lo) return 62;
+    return (lo + hi) / 2;
   }, []);
+
+  const computeRange = useCallback(
+    (p: MidiRepairPreviewResponse | null, spanReq: number, offset: number) => {
+      const baseCenter = computeBaseCenter(p);
+      const span = Math.max(16, Math.min(88, spanReq));
+      const center = Math.max(
+        MIN_PITCH + (span - 1) / 2,
+        Math.min(MAX_PITCH - (span - 1) / 2, baseCenter + offset),
+      );
+      const rLo = Math.max(MIN_PITCH, Math.floor(center - (span - 1) / 2));
+      const rHi = Math.min(MAX_PITCH, rLo + span - 1);
+      return { lo: Math.max(MIN_PITCH, rHi - span + 1), hi: rHi };
+    },
+    [computeBaseCenter],
+  );
+
+  // When jumping to an issue, zoom in comfortably and center the vertical keyboard on that pitch
+  useEffect(() => {
+    if (!focusTarget) return;
+    const dur = preview?.after.duration || player.duration || 30;
+    const nextSec = Math.min(6, Math.max(3, dur));
+    view.current.seconds = nextSec;
+    view.current.start = Math.max(0, Math.min(focusTarget.time - nextSec * 0.3, Math.max(0, dur - nextSec)));
+    const timer = window.setTimeout(() => {
+      setZoom(Math.round(nextSec));
+      if (focusTarget.pitch != null && focusTarget.pitch >= MIN_PITCH && focusTarget.pitch <= MAX_PITCH) {
+        setPitchSpan(28);
+        const baseCenter = computeBaseCenter(preview);
+        setPitchOffset(Math.max(-44, Math.min(44, Math.round(focusTarget.pitch - baseCenter))));
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [focusTarget, preview, player.duration, computeBaseCenter]);
 
   const timeAt = useCallback(
     (clientX: number) => {
@@ -1076,29 +1266,46 @@ function RepairPianoRoll({
     [player],
   );
 
-  const findNoteAt = useCallback((clientX: number, clientY: number): MidiRepairDiffNote | null => {
-    const { preview: p } = dataRef.current;
-    const canvas = canvasRef.current;
-    if (!p || !canvas) return null;
-    const rect = canvas.getBoundingClientRect();
-    const x = clientX - rect.left;
-    const y = clientY - rect.top;
-    const { lo, hi, top, rowH } = geomRef.current;
-    const pitch = hi - Math.floor((y - top) / rowH);
-    if (pitch < lo || pitch > hi) return null;
-    const tSec = view.current.start + (x / rect.width) * view.current.seconds;
-    const tol = Math.max(0.035, (view.current.seconds / rect.width) * 6);
+  const hitTestNote = useCallback(
+    (clientX: number, clientY: number): { note: MidiRepairDiffNote; edge: "left" | "right" | "body" } | null => {
+      const { preview: p } = dataRef.current;
+      const canvas = canvasRef.current;
+      if (!p || !canvas) return null;
+      const rect = canvas.getBoundingClientRect();
+      const x = clientX - rect.left;
+      const y = clientY - rect.top;
+      const { lo, hi, top, rowH } = geomRef.current;
+      if (y < top || y > rect.height - PEDAL_H) return null;
 
-    let best: MidiRepairDiffNote | null = null;
-    for (const n of p.diff.notes) {
-      if (n.pitch !== pitch) continue;
-      if (tSec >= n.onset - tol && tSec <= n.onset + Math.max(0.08, n.duration) + tol) {
-        best = n;
-        if (n.status !== "kept") return n;
+      const t0 = view.current.start;
+      const spanSec = view.current.seconds;
+      const xOf = (sec: number) => ((sec - t0) / spanSec) * rect.width;
+      const yOf = (pitch: number) => top + (hi - pitch) * rowH;
+
+      let best: { note: MidiRepairDiffNote; edge: "left" | "right" | "body"; dist: number } | null = null;
+      const yPad = rowH < 10 ? 3 : 1.5;
+
+      for (const n of p.diff.notes) {
+        if (n.pitch < lo || n.pitch > hi) continue;
+        const ny = yOf(n.pitch);
+        if (y < ny - yPad || y > ny + rowH + yPad) continue;
+
+        const x0 = xOf(n.onset);
+        const nw = Math.max(8, (n.duration / spanSec) * rect.width);
+        const x1 = x0 + nw;
+        if (x < x0 - 4 || x > x1 + 5) continue;
+
+        const edge: "left" | "right" | "body" =
+          x >= x1 - 7 ? "right" : nw >= 18 && x <= x0 + 6 ? "left" : "body";
+        const dist = Math.abs(y - (ny + rowH / 2)) + (n.status === "kept" ? 0.5 : 0);
+        if (!best || dist < best.dist) {
+          best = { note: n, edge, dist };
+        }
       }
-    }
-    return best;
-  }, []);
+      return best ? { note: best.note, edge: best.edge } : null;
+    },
+    [],
+  );
 
   useEffect(() => {
     const canvas = canvasRef.current!;
@@ -1119,6 +1326,8 @@ function RepairPianoRoll({
         "--accent",
         "--accent-2",
         "--accent-soft",
+        "--on-accent",
+        "--panel",
         "--warning",
         "--danger",
         "--playhead",
@@ -1131,6 +1340,7 @@ function RepairPianoRoll({
     const draw = () => {
       raf = requestAnimationFrame(draw);
       const { preview: p, auditionMode: am, focusTime: ft, hoveredIdx: hIdx, selectedNoteIdx: sIdx } = dataRef.current;
+      const activeDrag = noteDrag.current;
       const dpr = window.devicePixelRatio || 1;
       const w = canvas.clientWidth;
       const h = canvas.clientHeight;
@@ -1151,8 +1361,8 @@ function RepairPianoRoll({
       const dur = p?.after.duration || player.duration || 16;
       const pos = player.position();
       const v = view.current;
-      v.seconds = dur > 0 ? Math.min(requestedZoom.current, Math.max(3, dur)) : requestedZoom.current;
-      if (player.playing && (pos > v.start + v.seconds * 0.86 || pos < v.start)) {
+      v.seconds = dur > 0 ? Math.min(requestedZoom.current, Math.max(2, dur)) : requestedZoom.current;
+      if (player.playing && !activeDrag && (pos > v.start + v.seconds * 0.86 || pos < v.start)) {
         v.start = pos - v.seconds * 0.12;
       }
       v.start = Math.max(0, Math.min(v.start, Math.max(0, dur - v.seconds)));
@@ -1175,6 +1385,7 @@ function RepairPianoRoll({
         if (pos < n[4]) activePitches.add(n[2]);
       }
       for (const pitch of heldPointers.current.values()) activePitches.add(pitch);
+      if (activeDrag) activePitches.add(activeDrag.curPitch);
 
       for (let pitch = lo; pitch <= hi; pitch++) {
         if (BLACK_PITCH_CLASSES.includes(pitch % 12)) continue;
@@ -1183,9 +1394,9 @@ function RepairPianoRoll({
         keyCtx.fillRect(0, y, kw, rowH);
         keyCtx.strokeStyle = palette["--roll-grid"];
         keyCtx.strokeRect(0.5, y + 0.5, kw - 1, Math.max(0, rowH - 1));
-        if ((pitch % 12 === 0 && rowH >= 3) || rowH >= 15) {
+        if ((pitch % 12 === 0 && rowH >= 3) || rowH >= 13) {
           keyCtx.fillStyle = activePitches.has(pitch) ? palette["--accent"] : palette["--roll-text"];
-          keyCtx.font = `600 ${rowH >= 8 ? 10 : 9}px ${CANVAS_FONT}`;
+          keyCtx.font = `600 ${rowH >= 10 ? 10 : 9}px ${CANVAS_FONT}`;
           keyCtx.textBaseline = "middle";
           keyCtx.fillText(noteName(pitch), 6, y + rowH / 2);
         }
@@ -1202,6 +1413,14 @@ function RepairPianoRoll({
       ctx.fillStyle = palette["--roll-black-key"];
       for (let pitch = lo; pitch <= hi; pitch++) {
         if (BLACK_PITCH_CLASSES.includes(pitch % 12)) ctx.fillRect(0, yOf(pitch), w, rowH);
+      }
+
+      // Highlight active pitch lane while dragging a note
+      if (activeDrag && activeDrag.curPitch >= lo && activeDrag.curPitch <= hi) {
+        ctx.fillStyle = palette["--accent-soft"];
+        ctx.globalAlpha = 0.45;
+        ctx.fillRect(0, yOf(activeDrag.curPitch), w, rowH);
+        ctx.globalAlpha = 1;
       }
 
       ctx.fillStyle = palette["--roll-grid"];
@@ -1224,20 +1443,24 @@ function RepairPianoRoll({
 
       if (p) {
         for (const n of p.diff.notes) {
-          const isRemoved = n.status === "removed" || n.status === "manual_deleted";
-          if (n.onset > t1 || n.onset + n.duration < t0) continue;
-          if (n.pitch < lo || n.pitch > hi) continue;
+          const isBeingDragged = activeDrag?.note.idx === n.idx;
+          const onset = isBeingDragged ? activeDrag.curOnset : n.onset;
+          const duration = isBeingDragged ? activeDrag.curDur : n.duration;
+          const pitch = isBeingDragged ? activeDrag.curPitch : n.pitch;
+          const isRemoved = !isBeingDragged && (n.status === "removed" || n.status === "manual_deleted");
+          if (onset > t1 || onset + duration < t0) continue;
+          if (pitch < lo || pitch > hi) continue;
 
-          const x = xOf(n.onset);
-          const nw = Math.max(6, (n.duration / v.seconds) * w);
-          const y = yOf(n.pitch) + 1;
+          const x = xOf(onset);
+          const nw = Math.max(8, (duration / v.seconds) * w);
+          const y = yOf(pitch) + 1;
           const nh = Math.max(4, rowH - 2);
-          const isSelected = n.idx === sIdx;
+          const isSelected = n.idx === sIdx || isBeingDragged;
           const isHovered = n.idx === hIdx;
 
           if (isRemoved) {
             ctx.save();
-            ctx.globalAlpha = isSelected || isHovered ? 0.9 : 0.45;
+            ctx.globalAlpha = isSelected || isHovered ? 0.9 : 0.42;
             ctx.fillStyle = palette["--danger"];
             ctx.beginPath();
             ctx.roundRect(x, y, nw, nh, 3);
@@ -1247,15 +1470,15 @@ function RepairPianoRoll({
             ctx.lineWidth = 1.4;
             ctx.stroke();
             ctx.restore();
-          } else if (n.status === "modified") {
-            ctx.globalAlpha = isSelected || isHovered ? 1 : 0.55 + 0.45 * (n.velocity / 127);
-            ctx.fillStyle = palette["--warning"];
+          } else if (n.status === "modified" || isBeingDragged) {
+            ctx.globalAlpha = isSelected || isHovered ? 1 : 0.62 + 0.38 * (n.velocity / 127);
+            ctx.fillStyle = isBeingDragged ? palette["--accent"] : palette["--warning"];
             ctx.beginPath();
             ctx.roundRect(x, y, nw, nh, 3);
             ctx.fill();
             ctx.globalAlpha = 1;
           } else {
-            ctx.globalAlpha = isSelected || isHovered ? 1 : 0.45 + 0.55 * (n.velocity / 127);
+            ctx.globalAlpha = isSelected || isHovered ? 1 : 0.5 + 0.5 * (n.velocity / 127);
             ctx.fillStyle = am === "after" ? palette["--accent"] : palette["--accent-2"];
             ctx.beginPath();
             ctx.roundRect(x, y, nw, nh, 3);
@@ -1263,19 +1486,46 @@ function RepairPianoRoll({
             ctx.globalAlpha = 1;
           }
 
-          if (isSelected) {
-            ctx.strokeStyle = palette["--playhead"];
-            ctx.lineWidth = 2.2;
+          if (isSelected || isHovered) {
+            ctx.strokeStyle = isSelected ? palette["--playhead"] : palette["--roll-text"];
+            ctx.lineWidth = isSelected ? 2 : 1.2;
             ctx.beginPath();
-            ctx.roundRect(x - 1, y - 1, nw + 2, nh + 2, 4);
+            ctx.roundRect(x - 0.5, y - 0.5, nw + 1, nh + 1, 3.5);
             ctx.stroke();
-          } else if (isHovered) {
-            ctx.strokeStyle = palette["--roll-text"];
-            ctx.lineWidth = 1.4;
-            ctx.beginPath();
-            ctx.roundRect(x - 0.5, y - 0.5, nw + 1, nh + 1, 3);
-            ctx.stroke();
+
+            // Subtle resize grip tick on right edge so user clearly sees drag-to-resize affordance
+            if (nw >= 14 && nh >= 7) {
+              ctx.fillStyle = palette["--on-accent"];
+              ctx.fillRect(x + nw - 3.5, y + 2.5, 1.5, Math.max(2, nh - 5));
+            }
           }
+
+          // Show pitch label inside note bar when zoomed in tall enough
+          if (nh >= 11 && nw >= 24 && !isRemoved) {
+            ctx.fillStyle = palette["--on-accent"];
+            ctx.font = `600 9px ${CANVAS_FONT}`;
+            ctx.textBaseline = "middle";
+            ctx.fillText(noteName(pitch), x + 4, y + nh / 2 + 0.5);
+          }
+        }
+
+        // Live drag pill right above note being dragged/resized
+        if (activeDrag && activeDrag.moved) {
+          const lx = Math.max(8, Math.min(w - 154, xOf(activeDrag.curOnset)));
+          const ly = Math.max(top + 6, yOf(activeDrag.curPitch) - 24);
+          const text = `${noteName(activeDrag.curPitch)} · ${formatTime(activeDrag.curOnset)} · ${Math.round(activeDrag.curDur * 1000)}ms`;
+          ctx.font = `700 11px ${CANVAS_FONT}`;
+          const tw = ctx.measureText(text).width;
+          ctx.fillStyle = palette["--panel"];
+          ctx.strokeStyle = palette["--accent"];
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.roundRect(lx, ly, tw + 14, 20, 6);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = palette["--accent"];
+          ctx.textBaseline = "middle";
+          ctx.fillText(text, lx + 7, ly + 10);
         }
 
         const pedals = am === "before" ? p.before.pedals : p.after.pedals;
@@ -1350,13 +1600,16 @@ function RepairPianoRoll({
     const onWheel = (e: WheelEvent) => {
       const dur = dataRef.current.preview?.after.duration || player.duration || 30;
       const v = view.current;
-      if (e.shiftKey && !e.ctrlKey && !e.metaKey) {
+      if (e.altKey) {
         e.preventDefault();
-        setPitchOffset(o => Math.max(-40, Math.min(40, o - Math.sign(e.deltaY) * 3)));
+        setPitchSpan(s => Math.max(16, Math.min(88, Math.round(s * Math.exp(e.deltaY * 0.002)))));
+      } else if (e.shiftKey && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        setPitchOffset(o => Math.max(-44, Math.min(44, o - Math.sign(e.deltaY) * 3)));
       } else if (e.ctrlKey || e.metaKey) {
         e.preventDefault();
         const t = timeAt(e.clientX);
-        const next = Math.min(Math.max(4, dur), Math.max(3, v.seconds * Math.exp(e.deltaY * 0.002)));
+        const next = Math.min(Math.max(4, dur), Math.max(2, v.seconds * Math.exp(e.deltaY * 0.002)));
         v.start = Math.max(0, Math.min(t - ((t - v.start) * next) / v.seconds, Math.max(0, dur - next)));
         v.seconds = next;
         setZoom(Math.round(next));
@@ -1404,17 +1657,71 @@ function RepairPianoRoll({
           ref={canvasRef}
           className="smr-roll-canvas"
           onPointerDown={e => {
-            const hit = findNoteAt(e.clientX, e.clientY);
+            const hit = hitTestNote(e.clientX, e.clientY);
             if (hit) {
-              onSelectNote(hit);
+              onSelectNote(hit.note);
+              e.currentTarget.setPointerCapture(e.pointerId);
+              const mode: NoteDragState["mode"] =
+                hit.edge === "right" ? "resize-right" : hit.edge === "left" ? "resize-left" : "move";
+              noteDrag.current = {
+                mode,
+                note: hit.note,
+                startX: e.clientX,
+                startY: e.clientY,
+                origOnset: hit.note.onset,
+                origDur: hit.note.duration,
+                origPitch: hit.note.pitch,
+                curOnset: hit.note.onset,
+                curDur: hit.note.duration,
+                curPitch: hit.note.pitch,
+                moved: false,
+              };
+              e.currentTarget.style.cursor = mode === "move" ? "grabbing" : "ew-resize";
               return;
             }
             onSelectNote(null);
             e.currentTarget.setPointerCapture(e.pointerId);
-            drag.current = { x: e.clientX, t: timeAt(e.clientX), moved: false };
+            bgDrag.current = { x: e.clientX, t: timeAt(e.clientX), moved: false };
           }}
           onPointerMove={e => {
-            const d = drag.current;
+            const nd = noteDrag.current;
+            if (nd) {
+              const rect = e.currentTarget.getBoundingClientRect();
+              const dx = e.clientX - nd.startX;
+              const dy = e.clientY - nd.startY;
+              if (Math.abs(dx) > 3 || Math.abs(dy) > 3) nd.moved = true;
+              if (!nd.moved) return;
+
+              const dt = (dx / Math.max(1, rect.width)) * view.current.seconds;
+              const beats = dataRef.current.preview?.beats;
+              const useSnap = snapRef.current && !e.altKey;
+
+              if (nd.mode === "move") {
+                const rawOnset = Math.max(0, nd.origOnset + dt);
+                nd.curOnset = useSnap ? snapToBeatGrid(rawOnset, beats, 4) : Number(rawOnset.toFixed(3));
+                const dPitch = -Math.round(dy / Math.max(4, geomRef.current.rowH));
+                const nextPitch = Math.max(MIN_PITCH, Math.min(MAX_PITCH, nd.origPitch + dPitch));
+                if (nextPitch !== nd.curPitch) {
+                  nd.curPitch = nextPitch;
+                  onPreviewTone(nextPitch, nd.note.velocity);
+                }
+              } else if (nd.mode === "resize-right") {
+                const rawEnd = Math.max(nd.origOnset + 0.05, nd.origOnset + nd.origDur + dt);
+                const snappedEnd = useSnap ? Math.max(nd.origOnset + 0.05, snapToBeatGrid(rawEnd, beats, 4)) : rawEnd;
+                nd.curDur = Math.max(0.05, Math.min(8.0, Number((snappedEnd - nd.origOnset).toFixed(3))));
+              } else {
+                const fixedEnd = nd.origOnset + nd.origDur;
+                const rawStart = Math.max(0, Math.min(fixedEnd - 0.05, nd.origOnset + dt));
+                const snappedStart = useSnap
+                  ? Math.max(0, Math.min(fixedEnd - 0.05, snapToBeatGrid(rawStart, beats, 4)))
+                  : rawStart;
+                nd.curOnset = Number(snappedStart.toFixed(3));
+                nd.curDur = Math.max(0.05, Number((fixedEnd - nd.curOnset).toFixed(3)));
+              }
+              return;
+            }
+
+            const d = bgDrag.current;
             if (d) {
               if (Math.abs(e.clientX - d.x) > 5) d.moved = true;
               if (d.moved) {
@@ -1423,11 +1730,31 @@ function RepairPianoRoll({
               }
               return;
             }
-            setHoveredIdx(findNoteAt(e.clientX, e.clientY)?.idx ?? -1);
+
+            const hit = hitTestNote(e.clientX, e.clientY);
+            setHoveredIdx(hit?.note.idx ?? -1);
+            e.currentTarget.style.cursor = !hit
+              ? "default"
+              : hit.edge === "body"
+                ? "grab"
+                : "ew-resize";
           }}
           onPointerUp={e => {
-            const d = drag.current;
-            drag.current = null;
+            const nd = noteDrag.current;
+            noteDrag.current = null;
+            if (nd) {
+              e.currentTarget.style.cursor = "grab";
+              if (nd.moved) {
+                onCommitNotePatch(nd.note, {
+                  onset: nd.curOnset,
+                  duration: nd.curDur,
+                  pitch: nd.curPitch,
+                });
+              }
+              return;
+            }
+            const d = bgDrag.current;
+            bgDrag.current = null;
             if (!d) return;
             if (!d.moved) {
               player.seek(timeAt(e.clientX));
@@ -1437,7 +1764,13 @@ function RepairPianoRoll({
               player.seek(player.loop[0]);
             }
           }}
-          onPointerLeave={() => setHoveredIdx(-1)}
+          onPointerCancel={() => {
+            noteDrag.current = null;
+            bgDrag.current = null;
+          }}
+          onPointerLeave={() => {
+            if (!noteDrag.current) setHoveredIdx(-1);
+          }}
         />
       </div>
 
@@ -1447,27 +1780,39 @@ function RepairPianoRoll({
             Bỏ vòng lặp ({formatTime(player.loop[0])}–{formatTime(player.loop[1])})
           </button>
         ) : (
-          <span className="smr-foot-tip">Nhấp nốt để sửa · Kéo nền trống để lặp</span>
+          <span className="smr-foot-tip">
+            Kéo nốt để sửa · Kéo mép để đổi độ dài · Ctrl/Alt + cuộn để phóng to
+          </span>
         )}
         <div className="smr-zoom-btns">
-          <button type="button" onClick={() => setZoom(z => Math.max(3, Math.round(z * 0.72)))} title="Phóng to">
-            +
+          <button
+            type="button"
+            className={snapEnabled ? "on" : ""}
+            aria-pressed={snapEnabled}
+            onClick={() => setSnapEnabled(v => !v)}
+            title="Tự bám lưới nhịp khi kéo nốt (giữ Alt để kéo tự do)"
+          >
+            Bám lưới
           </button>
-          <span className="mono">{zoom}s</span>
-          <button type="button" onClick={() => setZoom(z => Math.min(45, Math.round(z * 1.35)))} title="Thu nhỏ">
+          <span className="smr-zoom-sep" aria-hidden="true" />
+          <button type="button" onClick={() => setZoom(z => Math.min(40, Math.round(z * 1.35)))} title="Thu nhỏ">
             −
+          </button>
+          <span className="mono smr-zoom-val">{zoom}s</span>
+          <button type="button" onClick={() => setZoom(z => Math.max(2, Math.round(z * 0.72)))} title="Phóng to">
+            +
           </button>
           <button
             type="button"
-            className={pitchSpan === 88 ? "on" : ""}
-            aria-pressed={pitchSpan === 88}
+            className={pitchSpan < 88 ? "on" : ""}
+            aria-pressed={pitchSpan < 88}
             onClick={() => {
-              setPitchSpan(s => (s === 88 ? 28 : 88));
+              setPitchSpan(s => (s < 88 ? 88 : 32));
               setPitchOffset(0);
             }}
-            title="Chuyển giữa toàn bộ 88 phím (A0–C8) và phóng to nốt để chỉnh tay"
+            title="Chuyển giữa phóng to nốt dễ kéo thả (32 phím) và xem toàn bộ 88 phím"
           >
-            88 phím
+            {pitchSpan < 88 ? "Toàn đàn" : "Phóng to nốt"}
           </button>
         </div>
       </div>

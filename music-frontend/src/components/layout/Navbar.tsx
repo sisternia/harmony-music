@@ -1,7 +1,9 @@
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
-import { clearAuthSession, loadAuthSession, subscribeAuthSession, type AuthUserSession } from "@/features/auth/api";
-import type { ProjectSummary } from "@/features/studio/api";
+import { loadAuthSession, subscribeAuthSession, type AuthUserSession } from "@/features/auth/api";
+import { api, type ProjectSummary } from "@/features/studio/api";
+import { useLang } from "@/i18n";
 import { playNavbarFeedback } from "./navbar-feedback";
 
 type WorkspaceNavbarProps = {
@@ -21,54 +23,149 @@ function SongscriptionMark() {
   return <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2" /><path d="M8 8h8M8 12h5M8 16h4M16.5 11.5v5" /><circle cx="15.1" cy="16.8" r="1.5" fill="currentColor" stroke="none" /></svg>;
 }
 
+function OverviewMark() {
+  return <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="8" rx="1.5" /><rect x="14" y="3" width="7" height="5" rx="1.5" /><rect x="14" y="12" width="7" height="9" rx="1.5" /><rect x="3" y="15" width="7" height="6" rx="1.5" /></svg>;
+}
+
+function UsersMark() {
+  return <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5" /><path d="M3 19c0-3 2.7-5 6-5s6 2 6 5" /><path d="M16 5.5a3 3 0 0 1 0 5.5" /><path d="M18.5 14.3c1.6.7 2.5 2 2.5 4.2" /></svg>;
+}
+
+function JobsMark() {
+  return <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="2" /><path d="M8 10h8M8 14h5" /></svg>;
+}
+
+function ContentMark() {
+  return <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 6a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6z" /></svg>;
+}
+
 export default function Navbar({ path, navigate, collapsed, onToggle, onAuth, projects }: WorkspaceNavbarProps) {
+  const [lang] = useLang();
   const projectList = Array.isArray(projects) ? projects : [];
   const isProject = path === "/projects" || path.startsWith("/p/");
   const isSongscription = path === "/songscription" || path.startsWith("/songscription/");
+  const isProfileRoute = path === "/profile" || path.startsWith("/profile/") || path === "/admin/account";
   const [authUser, setAuthUser] = useState<AuthUserSession | null>(() => loadAuthSession());
 
   useEffect(() => {
     return subscribeAuthSession(() => setAuthUser(loadAuthSession()));
   }, []);
 
+  const usageQuery = useQuery({
+    queryKey: ["usage-me", authUser?.user_id ?? "guest"],
+    queryFn: api.myUsage,
+    staleTime: 15_000,
+    retry: false,
+  });
+
+  const isAdmin =
+    (authUser?.role || usageQuery.data?.user?.role || "").toUpperCase() === "ADMIN";
+
   const handleProfileClick = () => {
-    if (authUser) {
-      if (confirm(`Đăng xuất khỏi tài khoản ${authUser.email}?`)) {
-        clearAuthSession();
-      }
+    if (!authUser) {
+      onAuth();
       return;
     }
-    onAuth();
+    navigate(isAdmin ? "/admin/account" : "/profile");
   };
 
   const avatarChar = authUser?.email ? authUser.email.trim()[0].toUpperCase() : "A";
+  const creditsBalance = usageQuery.data?.wallet?.credits_balance;
+  const planName = usageQuery.data?.wallet?.plan;
+
+  const isAdminOverview = path === "/admin" || path === "/admin/";
+  const isAdminUsers = path === "/admin/users";
+  const isAdminJobs = path === "/admin/jobs";
+  const isAdminContent = path === "/admin/content";
 
   return <aside className="studio-sidebar" onClickCapture={playNavbarFeedback}>
     <div className="studio-brand">
       <img src="/images/harmony-auralis-logo.png" alt="Harmony Auralis" />
       <button type="button" onClick={onToggle} aria-label={collapsed ? "Mở thanh bên" : "Thu gọn thanh bên"} aria-expanded={!collapsed}>◫</button>
     </div>
-    <nav className="studio-navigation" aria-label="Không gian âm nhạc">
-      <button className={path === "/" ? "active" : ""} aria-current={path === "/" ? "page" : undefined} onClick={() => navigate("/")}><b>＋</b><span>New transcription</span></button>
-      <button className={path === "/piano" ? "active" : ""} aria-current={path === "/piano" ? "page" : undefined} onClick={() => navigate("/piano")}><b><PianoMark /></b><span>Piano</span></button>
-      <button className={isSongscription ? "active" : ""} aria-current={isSongscription ? "page" : undefined} onClick={() => navigate("/songscription")}><b><SongscriptionMark /></b><span>Songscription</span></button>
-      <div className="studio-nav-divider" />
-      <button className={isProject ? "active" : ""} aria-current={isProject ? "page" : undefined} onClick={() => navigate("/projects")}><b>♫</b><span>Projects</span><em>{projectList.length}</em></button>
-      <button className={path === "/collections" ? "active" : ""} aria-current={path === "/collections" ? "page" : undefined} onClick={() => navigate("/collections")}><b>▥</b><span>Collections</span></button>
-    </nav>
-    <div className="studio-recent">
-      <div className="studio-section-label">RECENT PROJECTS</div>
-      {projectList.slice(0, 5).map(project => <button key={project.id} onClick={() => navigate(`/p/${encodeURIComponent(project.id)}`)} title={project.title}><i>♫</i><span>{project.title}</span></button>)}
-      {!projectList.length && <p>Bản nhạc của bạn sẽ xuất hiện ở đây.</p>}
-    </div>
+
+    {isAdmin ? (
+      <>
+        {!collapsed && <div className="studio-section-label">QUẢN TRỊ HỆ THỐNG</div>}
+        <nav className="studio-navigation" aria-label="Quản trị hệ thống">
+          <button
+            className={isAdminOverview ? "active" : ""}
+            aria-current={isAdminOverview ? "page" : undefined}
+            onClick={() => navigate("/admin")}
+          >
+            <b><OverviewMark /></b>
+            <span>Tổng quan</span>
+          </button>
+          <button
+            className={isAdminUsers ? "active" : ""}
+            aria-current={isAdminUsers ? "page" : undefined}
+            onClick={() => navigate("/admin/users")}
+          >
+            <b><UsersMark /></b>
+            <span>Người dùng</span>
+          </button>
+          <button
+            className={isAdminJobs ? "active" : ""}
+            aria-current={isAdminJobs ? "page" : undefined}
+            onClick={() => navigate("/admin/jobs")}
+          >
+            <b><JobsMark /></b>
+            <span>Tác vụ GPU</span>
+          </button>
+          <button
+            className={isAdminContent ? "active" : ""}
+            aria-current={isAdminContent ? "page" : undefined}
+            onClick={() => navigate("/admin/content")}
+          >
+            <b><ContentMark /></b>
+            <span>Nội dung &amp; Chia sẻ</span>
+          </button>
+        </nav>
+      </>
+    ) : (
+      <>
+        <nav className="studio-navigation" aria-label="Không gian âm nhạc">
+          <button className={path === "/" ? "active" : ""} aria-current={path === "/" ? "page" : undefined} onClick={() => navigate("/")}><b>＋</b><span>{lang === "en" ? "New transcription" : "Tạo bản nhạc mới"}</span></button>
+          <button className={path === "/piano" ? "active" : ""} aria-current={path === "/piano" ? "page" : undefined} onClick={() => navigate("/piano")}><b><PianoMark /></b><span>Piano</span></button>
+          <button className={isSongscription ? "active" : ""} aria-current={isSongscription ? "page" : undefined} onClick={() => navigate("/songscription")}><b><SongscriptionMark /></b><span>Songscription</span></button>
+          <div className="studio-nav-divider" />
+          <button className={isProject ? "active" : ""} aria-current={isProject ? "page" : undefined} onClick={() => navigate("/projects")}><b>♫</b><span>{lang === "en" ? "Projects" : "Dự án"}</span><em>{projectList.length}</em></button>
+        </nav>
+        <div className="studio-recent">
+          <div className="studio-section-label">{lang === "en" ? "RECENT PROJECTS" : "DỰ ÁN GẦN ĐÂY"}</div>
+          {projectList.slice(0, 5).map(project => <button key={project.id} onClick={() => navigate(`/p/${encodeURIComponent(project.id)}`)} title={project.title}><i>♫</i><span>{project.title}</span></button>)}
+          {!projectList.length && <p>Bản nhạc của bạn sẽ xuất hiện ở đây.</p>}
+        </div>
+      </>
+    )}
+
     <div className="studio-sidebar-bottom">
-      <button className="studio-profile" onClick={handleProfileClick} title={authUser ? `${authUser.email} (Bấm để đăng xuất)` : "Đăng nhập / Đăng ký"}>
+      <button
+        className={`studio-profile ${isProfileRoute ? "active" : ""}`}
+        aria-current={isProfileRoute ? "page" : undefined}
+        onClick={handleProfileClick}
+        title={
+          authUser
+            ? isAdmin
+              ? `${authUser.email} · Tài khoản Quản trị & Cài đặt`
+              : `${authUser.email} · Hồ sơ, Credit & Cài đặt`
+            : "Đăng nhập / Đăng ký"
+        }
+      >
         <span className="studio-avatar">{avatarChar}</span>
         <span>
-          {authUser ? authUser.email.split("@")[0] : "Đăng nhập"}
-          <small>{authUser ? "Đã đăng nhập · Đăng xuất" : "Tạo tài khoản miễn phí"}</small>
+          {authUser ? authUser.email.split("@")[0] : (lang === "en" ? "Sign in" : "Đăng nhập")}
+          <small>
+            {authUser
+              ? isAdmin
+                ? "Quản trị viên"
+                : creditsBalance != null
+                  ? `${creditsBalance} credit`
+                  : (planName || "Hồ sơ & Cài đặt")
+              : (lang === "en" ? "Create free account" : "Tạo tài khoản miễn phí")}
+          </small>
         </span>
-        <b>{authUser ? "⎋" : "⌄"}</b>
+        <b>{authUser ? "⚙" : "⌄"}</b>
       </button>
     </div>
   </aside>;

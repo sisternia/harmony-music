@@ -7,12 +7,28 @@ export type PlaybackAudio = {
   audioTime: () => number;
   scheduleNote: (note: string, duration: number, time: number, velocity: number) => void;
   allOff: () => void;
+  getAudioStream?: () => MediaStream | null;
 };
 
-export function usePianoPlayback(song: PianoSong, audio: PlaybackAudio) {
+export type PlaybackOptions = {
+  /** Hold clock & scheduling cleanly when AI Coach Wait Mode awaits player input */
+  waitPaused?: boolean;
+  /** Mute a specific hand ('both' | 'R' | 'L') so the player hears themselves while backing hand auto-plays */
+  muteHand?: 'none' | 'both' | 'R' | 'L';
+  /** Optional A-B loop range for focused Smart Drill practice */
+  loopRange?: { start: number; end: number } | null;
+  /** Optional initial playback speed multiplier (e.g. 0.75, 0.85, 1) */
+  initialSpeed?: number;
+};
+
+export function usePianoPlayback(song: PianoSong, audio: PlaybackAudio, options?: PlaybackOptions) {
+  const waitPaused = Boolean(options?.waitPaused);
+  const muteHand = options?.muteHand ?? 'none';
+  const loopStart = options?.loopRange?.start ?? null;
+  const loopEnd = options?.loopRange?.end ?? null;
   const [playing, setPlaying] = useState(false);
   const [position, setPosition] = useState(0);
-  const [speed, setSpeed] = useState(1);
+  const [speed, setSpeed] = useState(options?.initialSpeed ?? 1);
   const [seekVersion, setSeekVersion] = useState(0);
   const [error, setError] = useState('');
   const cursor = useRef(0);
@@ -35,8 +51,13 @@ export function usePianoPlayback(song: PianoSong, audio: PlaybackAudio) {
     return () => { mounted.current = false; };
   }, []);
 
+  const waitPausedRef = useRef(waitPaused);
   useEffect(() => {
-    if (!playing) return;
+    waitPausedRef.current = waitPaused;
+  }, [waitPaused]);
+
+  useEffect(() => {
+    if (!playing || waitPaused) return;
     const offset = readTime();
     const anchor = audioTime() + 0.04;
     running.current = { offset, anchor, speed };
@@ -49,9 +70,20 @@ export function usePianoPlayback(song: PianoSong, audio: PlaybackAudio) {
       const horizon = offset + (now + 0.12 - anchor) * speed;
       while (next < upcoming.length && upcoming[next].start <= horizon) {
         const note = upcoming[next++];
+        const muted = muteHand === 'both' || (muteHand !== 'none' && note.hand === muteHand);
+        if (muted) continue;
         const start = Math.max(offset, note.start);
+        const velGain = muteHand === 'none' ? 1 : 0.72;
         scheduleNote(midiNoteName(note.pitch), (note.end - start) / speed,
-          Math.max(now, anchor + (start - offset) / speed), note.velocity / 127);
+          Math.max(now, anchor + (start - offset) / speed), (note.velocity / 127) * velGain);
+      }
+      if (loopStart !== null && loopEnd !== null && loopEnd > loopStart + 0.5 && cursor.current >= loopEnd) {
+        allOff();
+        running.current = null;
+        cursor.current = loopStart;
+        setPosition(loopStart);
+        setSeekVersion(v => v + 1);
+        return;
       }
       if (cursor.current >= song.duration) {
         setPlaying(false);
@@ -60,8 +92,13 @@ export function usePianoPlayback(song: PianoSong, audio: PlaybackAudio) {
     };
     tick();
     const timer = setInterval(tick, 25);
-    return () => { clearInterval(timer); readTime(); running.current = null; allOff(); };
-  }, [playing, position, speed, seekVersion, song.duration, notes, audioTime, scheduleNote, allOff, readTime]);
+    return () => {
+      clearInterval(timer);
+      readTime();
+      running.current = null;
+      if (!waitPausedRef.current) allOff();
+    };
+  }, [playing, waitPaused, muteHand, loopStart, loopEnd, position, speed, seekVersion, song.duration, notes, audioTime, scheduleNote, allOff, readTime]);
 
   const pause = useCallback(() => {
     requested.current++;

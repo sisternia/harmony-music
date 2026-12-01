@@ -6,12 +6,20 @@ import { useWindowDimensions } from 'react-native';
 import Icon from '../components/PianoControlIcon';
 import VolumeControl from '../../../../components/ui/VolumeControl';
 import { usePianoAudio } from '../hooks/usePianoAudio';
+import { useWebMidi } from '../hooks/useWebMidi';
 import '../styles/piano.css';
 import PianoStaff from '../components/PianoStaff';
 import PianoImport from '../components/PianoImport';
 import PianoSongPlayer from '../components/PianoSongPlayer';
 import RisingWaterfall, { type RisingWaterfallHandle } from '../components/RisingWaterfall';
 import { configurePianoApi, type PianoSong } from '../utils/transcription';
+import {
+  consumePendingPianoLaunch,
+  loadProjectIntoPianoSong,
+  loadSharedIntoPianoSong,
+  PIANO_LAUNCH_EVENT,
+  type PianoLaunchRequest,
+} from '../utils/projectMidiSong';
 import '../styles/transcription.css';
 import '../styles/mobile.css';
 import { pianoPublicAsset } from '../utils/public-assets';
@@ -56,10 +64,11 @@ const KEYBOARD_MAP: Record<string, string> = {
   'KeyP': 'D#5', 'Semicolon': 'E5', 'Quote': 'F5',
 };
 
-const PianoKey = React.memo(function PianoKey({ note, pressed, hand, velocity, onPlay, onStop }: {
+const PianoKey = React.memo(function PianoKey({ note, pressed, hand, targetHand, velocity, onPlay, onStop }: {
   note: string;
   pressed: boolean;
   hand?: 'L' | 'R';
+  targetHand?: 'L' | 'R';
   velocity: number;
   onPlay: (note: string) => void;
   onStop: (note: string) => void;
@@ -69,6 +78,7 @@ const PianoKey = React.memo(function PianoKey({ note, pressed, hand, velocity, o
     <button
       data-note={note}
       data-hand={pressed && hand ? hand : undefined}
+      data-target={!pressed && targetHand ? targetHand : undefined}
       className={pressed ? 'pressed' : ''}
       style={{ '--velocity-stop': `${velocityLevel * 100}%` } as React.CSSProperties}
       onPointerDown={event => {
@@ -109,21 +119,81 @@ export default function PianoKeyboard({ apiUrl, nativeHost = false, initialSong 
   const { pressNote, releaseNote, setGlobalVolume } = pianoAudio;
   const [importOpen, setImportOpen] = useState(false);
   const [song, setSong] = useState<PianoSong | null>(initialSong);
+  const [launchError, setLaunchError] = useState('');
+  const [launchLoading, setLaunchLoading] = useState(false);
   const [midiTransportTarget, setMidiTransportTarget] = useState<HTMLDivElement | null>(null);
   const [playbackKeys, setPlaybackKeys] = useState<Set<string>>(new Set());
   const [playbackVelocities, setPlaybackVelocities] = useState<Record<string, number>>({});
   const [playbackHands, setPlaybackHands] = useState<Record<string, 'L' | 'R'>>({});
+  const [expectedKeys, setExpectedKeys] = useState<Record<string, 'L' | 'R'>>({});
   const [pressedKeys, setPressedKeys] = useState<Set<string>>(new Set());
   const pressedKeysRef = useRef<Set<string>>(new Set());
   const risingRef = useRef<RisingWaterfallHandle | null>(null);
+  const userNoteListenerRef = useRef<((note: string) => void) | null>(null);
+  const registerUserNoteListener = useCallback((cb: ((note: string) => void) | null) => {
+    userNoteListenerRef.current = cb;
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadLaunch = async (req: PianoLaunchRequest) => {
+      await Promise.resolve();
+      if (cancelled) return;
+      setLaunchLoading(true);
+      setLaunchError('');
+      try {
+        const loaded = req.shareToken
+          ? await loadSharedIntoPianoSong(req.shareToken)
+          : req.projectId
+            ? await loadProjectIntoPianoSong(req.projectId, req.takeId)
+            : null;
+        if (!loaded || cancelled) return;
+        pianoAudio.allOff();
+        setPlaybackKeys(new Set());
+        setPlaybackHands({});
+        setExpectedKeys({});
+        setSong({ ...loaded, notes: [...loaded.notes].sort((a, b) => a.start - b.start) });
+      } catch (reason) {
+        if (!cancelled) {
+          setLaunchError(reason instanceof Error ? reason.message : 'Không thể mở bản nhạc trên đàn Piano.');
+        }
+      } finally {
+        if (!cancelled) setLaunchLoading(false);
+      }
+    };
+    const pending = consumePendingPianoLaunch();
+    if (pending) void loadLaunch(pending);
+    const onLaunch = (event: Event) => {
+      const custom = event as CustomEvent<PianoLaunchRequest>;
+      if (custom.detail?.projectId || custom.detail?.shareToken) void loadLaunch(custom.detail);
+    };
+    window.addEventListener(PIANO_LAUNCH_EVENT, onLaunch);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(PIANO_LAUNCH_EVENT, onLaunch);
+    };
+  }, [pianoAudio]);
 
   const [volume, setVolume] = useState(80);
   const volumeRef = useRef(80);
   const [velocityState, setVelocityState] = useState(0);
   const [noteVelocities, setNoteVelocities] = useState<Record<string, number>>({});
   const [showMidiScore, setShowMidiScore] = useState(false);
+  const [midiPopoverOpen, setMidiPopoverOpen] = useState(false);
+  const midiPopoverRef = useRef<HTMLDivElement>(null);
   const [staffState, setStaffState] = useState(1); // 0: hidden, 1: treble, 2: both
   const [labelStateIndex, setLabelStateIndex] = useState(1); // 0: '', 1: 'letters', 2: 'letters numbers'
+
+  useEffect(() => {
+    if (!midiPopoverOpen) return;
+    const onDown = (event: MouseEvent) => {
+      if (midiPopoverRef.current && !midiPopoverRef.current.contains(event.target as Node)) {
+        setMidiPopoverOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [midiPopoverOpen]);
 
   useEffect(() => {
     volumeRef.current = volume;
@@ -153,15 +223,45 @@ export default function PianoKeyboard({ apiUrl, nativeHost = false, initialSong 
   }, [volume, setGlobalVolume]);
 
   const keysByTouchesRef = useRef<Record<number, string>>({});
+  const [recording, setRecording] = useState(false);
+  const [replaying, setReplaying] = useState(false);
+  const [recordedCount, setRecordedCount] = useState(0);
+  const recordingRef = useRef(false);
+  const recordStartRef = useRef(0);
+  const recordedEventsRef = useRef<{ note: string; type: 'on' | 'off'; atMs: number; velocity: number }[]>([]);
+  const replayTimersRef = useRef<number[]>([]);
 
-  const playNote = useCallback((note: string) => {
+  const stopReplay = useCallback(() => {
+    for (const timer of replayTimersRef.current) window.clearTimeout(timer);
+    replayTimersRef.current = [];
+    pianoAudio.allOff();
+    setPlaybackKeys(new Set());
+    setPlaybackVelocities({});
+    setReplaying(false);
+  }, [pianoAudio]);
+
+  useEffect(() => () => {
+    for (const timer of replayTimersRef.current) window.clearTimeout(timer);
+    replayTimersRef.current = [];
+  }, []);
+
+  const playNote = useCallback((note: string, customVelocity?: number) => {
     if (pressedKeysRef.current.has(note)) return;
-    const vel = volumeRef.current / 100;
+    const vel = customVelocity ?? volumeRef.current / 100;
     void pressNote(note, vel);
     pressedKeysRef.current.add(note);
     setPressedKeys(new Set(pressedKeysRef.current));
     setNoteVelocities(prev => (prev[note] === vel ? prev : { ...prev, [note]: vel }));
     risingRef.current?.pushPress(note);
+    userNoteListenerRef.current?.(note);
+    if (recordingRef.current) {
+      recordedEventsRef.current.push({
+        note,
+        type: 'on',
+        atMs: Math.max(0, performance.now() - recordStartRef.current),
+        velocity: vel,
+      });
+    }
   }, [pressNote]);
 
   const stopNote = useCallback((note: string) => {
@@ -170,7 +270,82 @@ export default function PianoKeyboard({ apiUrl, nativeHost = false, initialSong 
     pressedKeysRef.current.delete(note);
     setPressedKeys(new Set(pressedKeysRef.current));
     risingRef.current?.pushRelease(note);
+    if (recordingRef.current) {
+      recordedEventsRef.current.push({
+        note,
+        type: 'off',
+        atMs: Math.max(0, performance.now() - recordStartRef.current),
+        velocity: 0,
+      });
+    }
   }, [releaseNote]);
+
+  const webMidi = useWebMidi({
+    onNoteOn: (note, vel) => playNote(note, vel),
+    onNoteOff: note => stopNote(note),
+  });
+
+  const toggleRecording = useCallback(() => {
+    if (recordingRef.current) {
+      const endMs = Math.max(0, performance.now() - recordStartRef.current);
+      for (const held of pressedKeysRef.current) {
+        recordedEventsRef.current.push({ note: held, type: 'off', atMs: endMs, velocity: 0 });
+      }
+      recordingRef.current = false;
+      setRecording(false);
+      setRecordedCount(recordedEventsRef.current.filter(item => item.type === 'on').length);
+      return;
+    }
+    stopReplay();
+    recordedEventsRef.current = [];
+    recordStartRef.current = performance.now();
+    recordingRef.current = true;
+    setRecordedCount(0);
+    setRecording(true);
+  }, [stopReplay]);
+
+  const toggleReplay = useCallback(() => {
+    if (replaying) {
+      stopReplay();
+      return;
+    }
+    const events = recordedEventsRef.current;
+    if (!events.length || recordingRef.current) return;
+    stopReplay();
+    setReplaying(true);
+    const active = new Set<string>();
+    const vels: Record<string, number> = {};
+    const timers: number[] = [];
+    const baseAt = events[0].atMs;
+    let maxDelay = 0;
+
+    for (const ev of events) {
+      const delay = Math.max(0, ev.atMs - baseAt);
+      if (delay > maxDelay) maxDelay = delay;
+      timers.push(window.setTimeout(() => {
+        if (ev.type === 'on') {
+          void pressNote(ev.note, ev.velocity);
+          active.add(ev.note);
+          vels[ev.note] = ev.velocity;
+          risingRef.current?.pushPress(ev.note);
+        } else {
+          releaseNote(ev.note);
+          active.delete(ev.note);
+          risingRef.current?.pushRelease(ev.note);
+        }
+        setPlaybackKeys(new Set(active));
+        setPlaybackVelocities({ ...vels });
+      }, delay));
+    }
+    timers.push(window.setTimeout(() => {
+      active.clear();
+      setPlaybackKeys(new Set());
+      setPlaybackVelocities({});
+      setReplaying(false);
+      replayTimersRef.current = [];
+    }, maxDelay + 180));
+    replayTimersRef.current = timers;
+  }, [pressNote, releaseNote, replaying, stopReplay]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -285,6 +460,12 @@ export default function PianoKeyboard({ apiUrl, nativeHost = false, initialSong 
         <div className="chat-sidebar"></div>
         <div className="main-content">
           <div className="info-row">
+            {(launchLoading || launchError) && (
+              <div className="piano-launch-banner" role={launchError ? 'alert' : 'status'}>
+                {launchLoading ? 'Đang nạp bản phối vào đàn Piano…' : launchError}
+                {launchError && <button type="button" onClick={() => setLaunchError('')}>×</button>}
+              </div>
+            )}
             <RisingWaterfall enabled={!song && velocityState > 0} controllerRef={risingRef} />
             {song ? <PianoSongPlayer
               key={song.id}
@@ -292,12 +473,16 @@ export default function PianoKeyboard({ apiUrl, nativeHost = false, initialSong 
               audio={pianoAudio}
               midiTransportTarget={midiTransportTarget}
               showMidiScore={showMidiScore}
+              midiDevices={webMidi.devices}
+              onReconnectMidi={() => void webMidi.reconnect()}
+              registerUserNoteListener={registerUserNoteListener}
+              onExpectedKeysChange={setExpectedKeys}
               startInEdition={startInEdition}
               onEditionChange={onEditionChange}
               onNewTranscription={onNewTranscription || (() => setImportOpen(true))}
               onSongChange={updated => { onProjectUpdate?.(updated, song.id); setSong(updated); }}
               onActiveNotes={handleActiveNotes}
-              onClose={() => { setSong(null); setPlaybackKeys(new Set()); setPlaybackHands({}); }}
+              onClose={() => { setSong(null); setPlaybackKeys(new Set()); setPlaybackHands({}); setExpectedKeys({}); }}
             /> : <div className="staff-paper" hidden={staffState === 0}>
               <PianoStaff pressedKeys={pressedKeys} showBass={staffState === 2} />
               <div className="chord-info">
@@ -327,6 +512,7 @@ export default function PianoKeyboard({ apiUrl, nativeHost = false, initialSong 
                   note={k.note}
                   pressed={pressedKeys.has(k.note) || playbackKeys.has(k.note)}
                   hand={song?.midiRoll && !pressedKeys.has(k.note) ? playbackHands[k.note] : undefined}
+                  targetHand={expectedKeys[k.note]}
                   velocity={playbackVelocities[k.note] ?? noteVelocities[k.note] ?? 0}
                   onPlay={playNote}
                   onStop={stopNote}
@@ -340,6 +526,7 @@ export default function PianoKeyboard({ apiUrl, nativeHost = false, initialSong 
                   note={k.note}
                   pressed={pressedKeys.has(k.note) || playbackKeys.has(k.note)}
                   hand={song?.midiRoll && !pressedKeys.has(k.note) ? playbackHands[k.note] : undefined}
+                  targetHand={expectedKeys[k.note]}
                   velocity={playbackVelocities[k.note] ?? noteVelocities[k.note] ?? 0}
                   onPlay={playNote}
                   onStop={stopNote}
@@ -363,6 +550,60 @@ export default function PianoKeyboard({ apiUrl, nativeHost = false, initialSong 
                   label="Điều chỉnh âm lượng Piano"
                   sliderLabel="Âm lượng Piano"
                 />
+                <div className="piano-midi-btn-wrap" ref={midiPopoverRef}>
+                  <button
+                    id="toggle-web-midi"
+                    type="button"
+                    className={getButtonStateClass(webMidi.connected || midiPopoverOpen)}
+                    aria-pressed={webMidi.connected}
+                    aria-expanded={midiPopoverOpen}
+                    aria-label="Kết nối đàn thật qua Web MIDI"
+                    title={
+                      webMidi.connected
+                        ? `Web MIDI đã kết nối: ${webMidi.devices.join(', ')}`
+                        : 'Kết nối đàn Piano điện / MIDI Controller qua USB (Web MIDI)'
+                    }
+                    onClick={() => {
+                      setMidiPopoverOpen(open => !open);
+                      void webMidi.reconnect();
+                    }}
+                  >
+                    <Icon icon="mdi-midi-port" />
+                    {webMidi.connected && <span className="piano-midi-dot" aria-hidden="true" />}
+                  </button>
+                  {midiPopoverOpen && (
+                    <div className="piano-midi-popover" role="dialog" aria-label="Thiết bị Web MIDI">
+                      <div className="piano-midi-popover-head">
+                        <strong>Web MIDI</strong>
+                        <span className={`piano-midi-badge ${webMidi.connected ? 'ok' : ''}`}>
+                          {webMidi.connected
+                            ? 'Đã kết nối'
+                            : webMidi.status === 'unsupported'
+                              ? 'Không hỗ trợ'
+                              : webMidi.status === 'denied'
+                                ? 'Bị chặn quyền'
+                                : 'Chưa có thiết bị'}
+                        </span>
+                      </div>
+                      {webMidi.connected ? (
+                        <ul className="piano-midi-device-list">
+                          {webMidi.devices.map((dev, i) => <li key={`${dev}-${i}`}>{dev}</li>)}
+                        </ul>
+                      ) : (
+                        <p className="piano-midi-popover-desc">
+                          Cắm đàn Piano điện / MIDI qua USB để đàn trực tiếp. Khi chưa cắm đàn, bạn có thể dùng phím <b>A–L</b> (C4–D5) hoặc chuột.
+                        </p>
+                      )}
+                      <button
+                        type="button"
+                        className="piano-midi-rescan"
+                        onClick={() => void webMidi.reconnect()}
+                      >
+                        ↻ Quét lại thiết bị MIDI
+                      </button>
+                    </div>
+                  )}
+                </div>
                 {song?.midiRoll && (
                   <button
                     id="toggle-midi-score"
@@ -381,19 +622,19 @@ export default function PianoKeyboard({ apiUrl, nativeHost = false, initialSong 
 
             {!song?.midiRoll && <div>
               <div>
-                <button id="toggle-score" title="show staff" aria-label="toggle show staff" onClick={() => setStaffState(prev => (prev + 1) % 3)} className={getButtonStateClass(staffState)}>
+                <button id="toggle-score" title="Hiện / đổi chế độ khuông nhạc" aria-label="Hiện khuông nhạc" onClick={() => setStaffState(prev => (prev + 1) % 3)} className={getButtonStateClass(staffState)}>
                   <Icon icon="mdi-music-clef-treble" />
                 </button>
-                <button id="toggle-qwerty" hidden title="show keyboard mapping" aria-label="toggle show keyboard mapping">
+                <button id="toggle-qwerty" hidden title="Hiện phím tắt bàn phím máy tính" aria-label="Hiện phím tắt">
                   <Icon icon="mdi-keyboard-outline" />
                 </button>
-                <button id="toggle-labels" title="show note labels" aria-label="toggle show note labels" onClick={() => setLabelStateIndex(prev => (prev + 1) % 3)} className={getButtonStateClass(labelStateIndex)}>
+                <button id="toggle-labels" title="Hiện tên nốt trên phím đàn" aria-label="Hiện tên nốt" onClick={() => setLabelStateIndex(prev => (prev + 1) % 3)} className={getButtonStateClass(labelStateIndex)}>
                   <Icon icon="mdi-label-outline" />
                 </button>
                 <button
                   id="toggle-velocity"
-                  title={['Velocity off', 'Velocity · full key', 'Velocity · notched key'][velocityState]}
-                  aria-label="Show velocity level"
+                  title={['Tắt hiển thị lực nhấn', 'Lực nhấn · toàn phím', 'Lực nhấn · có vạch'][velocityState]}
+                  aria-label="Hiển thị lực nhấn phím"
                   aria-pressed={velocityState > 0}
                   onClick={() => setVelocityState(current => (current + 1) % 3)}
                   className={getButtonStateClass(velocityState)}
@@ -405,10 +646,31 @@ export default function PianoKeyboard({ apiUrl, nativeHost = false, initialSong 
 
             {song?.midiRoll ? <div className="piano-midi-transport-slot" ref={setMidiTransportTarget} /> : <div id="recorder-app">
               <div>
-                <button>
+                <button
+                  type="button"
+                  onClick={toggleRecording}
+                  className={getButtonStateClass(recording)}
+                  aria-pressed={recording}
+                  aria-label={recording ? 'Dừng ghi âm đàn' : 'Bắt đầu ghi âm đoạn đàn'}
+                  title={recording ? 'Đang ghi âm… Bấm để dừng' : 'Ghi âm đoạn vừa đàn trên phím'}
+                >
                   <Icon icon="mdi-record" />
                 </button>
-                <button>
+                <button
+                  type="button"
+                  onClick={toggleReplay}
+                  disabled={recording || recordedCount === 0}
+                  className={getButtonStateClass(replaying)}
+                  aria-pressed={replaying}
+                  aria-label={replaying ? 'Dừng phát lại' : 'Phát lại đoạn vừa ghi'}
+                  title={
+                    recordedCount === 0
+                      ? 'Hãy bấm Ghi âm và đàn vài nốt trước'
+                      : replaying
+                        ? 'Đang phát lại… Bấm để dừng'
+                        : `Phát lại đoạn vừa ghi (${recordedCount} nốt)`
+                  }
+                >
                   <Icon icon="mdi-play" />
                 </button>
               </div>

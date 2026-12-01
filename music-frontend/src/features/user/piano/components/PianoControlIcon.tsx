@@ -30,6 +30,16 @@ export default function PianoControlIcon({ icon }: { icon: string }) {
         <path d="M8.2 7.2v5.6M5.4 10h5.6M16.2 9.8v4.8M13.8 12.2h4.8" strokeWidth="1.65" />
       </>;
       break;
+    case 'mdi-midi-port':
+      content = <>
+        <circle cx="12" cy="12" r="9" />
+        <circle cx="8" cy="12.5" r="1.1" fill="currentColor" stroke="none" />
+        <circle cx="16" cy="12.5" r="1.1" fill="currentColor" stroke="none" />
+        <circle cx="9.2" cy="9.2" r="1.1" fill="currentColor" stroke="none" />
+        <circle cx="14.8" cy="9.2" r="1.1" fill="currentColor" stroke="none" />
+        <circle cx="12" cy="8" r="1.1" fill="currentColor" stroke="none" />
+      </>;
+      break;
     case 'mdi-record':
       content = <circle cx="12" cy="12" r="7" fill="currentColor" stroke="none" />;
       break;

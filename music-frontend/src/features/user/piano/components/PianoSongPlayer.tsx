@@ -1,14 +1,40 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { api, type PracticeHistoryResponse } from '../../../studio/api';
+import { loadUserPreferences } from '../../profile/preferences';
 import { midiNoteName, songAsset, type PianoSong } from '../utils/transcription';
 import { usePianoPlayback, visibleNoteRange, type PlaybackAudio } from '../hooks/usePianoPlayback';
+import {
+  usePianoCoach,
+  type CoachMode,
+  type CoachSummary,
+  type LoopRange,
+  type PracticeHand,
+  type WeakSpot,
+} from '../hooks/usePianoCoach';
 import { useScoreEditor } from '../hooks/useScoreEditor';
 import ScorePalette from './ScorePalette';
 import MidiWaterfall from './MidiWaterfall';
 import MidiSheetScore from './MidiSheetScore';
+import { CoachReportModal, VideoExportModal } from './PianoCoachModals';
 import { PIANO_EDITION_ENABLED } from '../utils/features';
 
-type Props = { song: PianoSong; audio: PlaybackAudio; midiTransportTarget?: HTMLElement | null; showMidiScore?: boolean; onActiveNotes: (notes: Set<string>, velocities: Record<string, number>, hands: Record<string, 'L' | 'R'>) => void; onClose: () => void; onSongChange: (song: PianoSong) => void; onNewTranscription?: () => void; startInEdition?: boolean; onEditionChange?: (edition: boolean) => void };
+type Props = {
+  song: PianoSong;
+  audio: PlaybackAudio;
+  midiTransportTarget?: HTMLElement | null;
+  showMidiScore?: boolean;
+  midiDevices?: string[];
+  onReconnectMidi?: () => void;
+  registerUserNoteListener?: (cb: ((note: string) => void) | null) => void;
+  onExpectedKeysChange?: (keys: Record<string, 'L' | 'R'>) => void;
+  onActiveNotes: (notes: Set<string>, velocities: Record<string, number>, hands: Record<string, 'L' | 'R'>) => void;
+  onClose: () => void;
+  onSongChange: (song: PianoSong) => void;
+  onNewTranscription?: () => void;
+  startInEdition?: boolean;
+  onEditionChange?: (edition: boolean) => void;
+};
 
 function clock(value: number) {
   return `${Math.floor(value / 60)}:${String(Math.floor(value % 60)).padStart(2, '0')}`;
@@ -28,9 +54,174 @@ export function safeScoreSvg(value: string) {
   return new XMLSerializer().serializeToString(root);
 }
 
-export default function PianoSongPlayer({ song, audio, midiTransportTarget, showMidiScore = false, onActiveNotes, onClose, onSongChange, onNewTranscription, startInEdition = false, onEditionChange }: Props) {
-  const playback = usePianoPlayback(song, audio);
+export default function PianoSongPlayer({
+  song,
+  audio,
+  midiTransportTarget,
+  showMidiScore = false,
+  midiDevices = [],
+  onReconnectMidi,
+  registerUserNoteListener,
+  onExpectedKeysChange,
+  onActiveNotes,
+  onSongChange,
+  onNewTranscription,
+  startInEdition = false,
+  onEditionChange,
+}: Props) {
+  const [coachMode, setCoachMode] = useState<CoachMode>('listen');
+  const [practiceHand, setPracticeHand] = useState<PracticeHand>('R');
+  const [loopRange, setLoopRange] = useState<LoopRange>(null);
+  const [pendingLoopA, setPendingLoopA] = useState<number | null>(null);
+  const [waitPausedState, setWaitPausedState] = useState(false);
+
+  const muteHand = coachMode === 'listen' ? 'none' : practiceHand;
+  const playback = usePianoPlayback(song, audio, {
+    waitPaused: coachMode === 'wait' && waitPausedState,
+    muteHand,
+    loopRange,
+    initialSpeed: loadUserPreferences().defaultCoachSpeed,
+  });
   const { playing, readTime, position, speed, error, play, pause, stop, seek, changeSpeed } = playback;
+
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportSummary, setReportSummary] = useState<CoachSummary | null>(null);
+  const [practiceHistory, setPracticeHistory] = useState<PracticeHistoryResponse | null>(null);
+  const [savingPractice, setSavingPractice] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [isFreePlan, setIsFreePlan] = useState(true);
+  const [shareMsg, setShareMsg] = useState('');
+  const [sharing, setSharing] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    void api
+      .myUsage()
+      .then(u => {
+        if (!alive) return;
+        const plan = u.wallet?.plan ?? 'free';
+        setIsFreePlan(plan === 'free' || plan === 'guest');
+      })
+      .catch(() => {
+        if (alive) setIsFreePlan(true);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const persistAndShowReport = useCallback(
+    (summary: CoachSummary) => {
+      pause();
+      setReportSummary(summary);
+      setReportOpen(true);
+      setSavingPractice(true);
+      void api
+        .savePracticeSession({
+          project_id: song.projectId ?? '',
+          take_id: song.takeId ?? '',
+          song_title: song.title,
+          mode: summary.mode,
+          practice_hand: summary.practiceHand,
+          speed: summary.speed,
+          score_total: summary.scoreTotal,
+          pitch_accuracy: summary.pitchAccuracy,
+          timing_accuracy: summary.timingAccuracy,
+          avg_timing_ms: summary.avgTimingMs,
+          hits: summary.hits,
+          misses: summary.misses,
+          extra_notes: summary.extraNotes,
+          max_streak: summary.maxStreak,
+          duration_sec: summary.durationSec,
+          weak_spots: summary.weakSpots,
+        })
+        .then(res => {
+          setPracticeHistory({ summary: res.summary, sessions: res.sessions });
+        })
+        .catch(() => {
+          void api
+            .practiceSessions(song.projectId ?? undefined)
+            .then(setPracticeHistory)
+            .catch(() => {});
+        })
+        .finally(() => setSavingPractice(false));
+    },
+    [pause, song.projectId, song.takeId, song.title],
+  );
+
+  const coach = usePianoCoach({
+    song,
+    mode: coachMode,
+    practiceHand,
+    speed,
+    playing,
+    readTime,
+    position,
+    loopRange,
+    waiting: waitPausedState,
+    setWaiting: setWaitPausedState,
+    onSeek: seek,
+    onComplete: persistAndShowReport,
+  });
+
+  useEffect(() => {
+    onExpectedKeysChange?.(coachMode === 'wait' ? coach.expectedKeys : {});
+  }, [coachMode, coach.expectedKeys, onExpectedKeysChange]);
+
+  useEffect(() => {
+    if (!registerUserNoteListener) return;
+    registerUserNoteListener(coachMode === 'listen' ? null : coach.handleUserNoteOn);
+    return () => registerUserNoteListener(null);
+  }, [registerUserNoteListener, coachMode, coach.handleUserNoteOn]);
+
+  const switchCoachMode = (next: CoachMode) => {
+    pause();
+    setCoachMode(next);
+    if (next !== 'listen') {
+      coach.resetSession(loopRange?.start ?? position);
+    }
+  };
+
+  const handleDrillSpot = (spot: WeakSpot) => {
+    const start = Math.max(0, Math.round((spot.start - 1) * 10) / 10);
+    const end = Math.min(song.duration, Math.round((spot.end + 1) * 10) / 10);
+    setReportOpen(false);
+    setLoopRange({ start, end });
+    setPendingLoopA(null);
+    changeSpeed(0.75);
+    if (coachMode === 'listen') setCoachMode('wait');
+    seek(start);
+    coach.resetSession(start);
+    void play();
+  };
+
+  const handleShare = async () => {
+    if (sharing) return;
+    setShareMsg('');
+    if (song.shareMeta?.token) {
+      const shareUrl = `${window.location.origin}/piano?share=${encodeURIComponent(song.shareMeta.token)}`;
+      await navigator.clipboard?.writeText(shareUrl).catch(() => {});
+      setShareMsg('Đã sao chép link chia sẻ!');
+      window.setTimeout(() => setShareMsg(''), 3000);
+      return;
+    }
+    if (!song.projectId || !song.takeId || song.takeId === 'source') return;
+    setSharing(true);
+    try {
+      const rec = await api.createTakeShare(song.projectId, song.takeId);
+      const shareUrl = `${window.location.origin}/piano?share=${encodeURIComponent(rec.token)}`;
+      await navigator.clipboard?.writeText(shareUrl).catch(() => {});
+      setShareMsg(`Đã tạo & sao chép link chia sẻ!`);
+      window.setTimeout(() => setShareMsg(''), 3500);
+    } catch (err) {
+      setShareMsg(err instanceof Error ? err.message : 'Không tạo được link chia sẻ.');
+      window.setTimeout(() => setShareMsg(''), 3500);
+    } finally {
+      setSharing(false);
+    }
+  };
+
+  const canShare = Boolean(song.shareMeta?.token || (song.projectId && song.takeId && song.takeId !== 'source'));
   const [mode, setMode] = useState<'reading' | 'edition'>(!song.midiRoll && PIANO_EDITION_ENABLED && startInEdition ? 'edition' : 'reading');
   const [zoom, setZoom] = useState(100);
   const [downloadsOpen, setDownloadsOpen] = useState(false);
@@ -186,12 +377,228 @@ export default function PianoSongPlayer({ song, audio, midiTransportTarget, show
   return (
     <div className={`piano-song-player ${mode === 'edition' ? 'score-edition' : 'score-reading'}`}>
       <div className="piano-song-heading">
-        <div className="score-title-block"><h2>{song.title}</h2><small>Piano · ♩ {Math.round(song.bpm)} · {song.meter}</small></div>
-        <div className="score-header-actions">{mode === 'edition' && <><span className="score-save-status">{editor.busy ? '◌ Đang lưu…' : '✓ Đã lưu'}</span><button disabled={!editor.canUndo || editor.busy} onClick={editor.undo} title="Undo · Ctrl+Z" aria-label="Undo">↶</button><button disabled={!editor.canRedo || editor.busy} onClick={editor.redo} title="Redo · Ctrl+Shift+Z" aria-label="Redo">↷</button></>}{downloads.length > 0 && <div className="score-download-wrap"><button className="score-download" onClick={() => setDownloadsOpen(value => !value)}>↓ Download</button>{downloadsOpen && <div className="score-download-menu">{downloads.map(([kind, name]) => <a key={kind} href={songAsset(song, name)} target="_blank" rel="noreferrer" onClick={() => setDownloadsOpen(false)}>{kind.toUpperCase()} ↓</a>)}</div>}</div>}<button onClick={() => { pause(); onNewTranscription?.(); }} title="New transcription">↻ <span>New transcription</span></button></div>
-        {PIANO_EDITION_ENABLED && <div className="score-mode-switch" role="tablist" aria-label="Chế độ bản nhạc"><button role="tab" aria-selected={mode === 'reading'} onClick={() => { setMode('reading'); onEditionChange?.(false); }}>Reading</button><button role="tab" aria-selected={mode === 'edition'} onClick={() => { pause(); setFollow(false); setMode('edition'); onEditionChange?.(true); }}>Edition</button></div>}
+        <div className="score-title-block">
+          <h2>{song.title}</h2>
+          <div className="piano-meta-row">
+            <small>Piano · ♩ {Math.round(song.bpm)} · {song.meter}</small>
+            {song.shareMeta && (
+              <span className="piano-share-badge">
+                Chia sẻ bởi {song.shareMeta.author} · {song.shareMeta.views} lượt xem
+              </span>
+            )}
+          </div>
+        </div>
+
+        {song.midiRoll && (
+          <div className="coach-mode-tabs" role="tablist" aria-label="Chế độ luyện tập Piano">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={coachMode === 'listen'}
+              className={coachMode === 'listen' ? 'on' : ''}
+              onClick={() => switchCoachMode('listen')}
+            >
+              Nghe mẫu
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={coachMode === 'wait'}
+              className={coachMode === 'wait' ? 'on' : ''}
+              onClick={() => switchCoachMode('wait')}
+              title="Đàn tự dừng chờ đến khi bạn bấm đúng phím hoặc hợp âm tiếp theo"
+            >
+              Chờ bấm đúng
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={coachMode === 'flow'}
+              className={coachMode === 'flow' ? 'on' : ''}
+              onClick={() => switchCoachMode('flow')}
+              title="Đàn chạy liên tục và chấm điểm chính xác cao độ cùng nhịp"
+            >
+              Chấm điểm
+            </button>
+          </div>
+        )}
+
+        <div className="score-header-actions">
+          {mode === 'edition' && (
+            <>
+              <span className="score-save-status">{editor.busy ? 'Đang lưu…' : 'Đã lưu'}</span>
+              <button disabled={!editor.canUndo || editor.busy} onClick={editor.undo} title="Undo · Ctrl+Z" aria-label="Undo">↶</button>
+              <button disabled={!editor.canRedo || editor.busy} onClick={editor.redo} title="Redo · Ctrl+Shift+Z" aria-label="Redo">↷</button>
+            </>
+          )}
+          {downloads.length > 0 && (
+            <div className="score-download-wrap">
+              <button className="score-download" onClick={() => setDownloadsOpen(value => !value)}>Tải về</button>
+              {downloadsOpen && (
+                <div className="score-download-menu">
+                  {downloads.map(([kind, name]) => (
+                    <a key={kind} href={songAsset(song, name)} target="_blank" rel="noreferrer" onClick={() => setDownloadsOpen(false)}>
+                      {kind.toUpperCase()}
+                    </a>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+          {song.midiRoll && (
+            <button
+              type="button"
+              className="piano-action-btn"
+              onClick={() => { pause(); setExportOpen(true); }}
+              title="Xuất video cover 9:16 TikTok hoặc 16:9 YouTube kèm tiếng đàn Piano"
+            >
+              Xuất video
+            </button>
+          )}
+          {canShare && (
+            <button
+              type="button"
+              className="piano-action-btn"
+              disabled={sharing}
+              onClick={() => void handleShare()}
+              title="Tạo liên kết công khai để chia sẻ bản phối không cần đăng nhập"
+            >
+              {sharing ? 'Đang tạo…' : 'Chia sẻ'}
+            </button>
+          )}
+          <button
+            type="button"
+            className="piano-action-btn"
+            onClick={() => { pause(); onNewTranscription?.(); }}
+            title="Chọn hoặc nhập bản nhạc khác"
+          >
+            Đổi bài
+          </button>
+        </div>
+        {PIANO_EDITION_ENABLED && (
+          <div className="score-mode-switch" role="tablist" aria-label="Chế độ bản nhạc">
+            <button role="tab" aria-selected={mode === 'reading'} onClick={() => { setMode('reading'); onEditionChange?.(false); }}>Reading</button>
+            <button role="tab" aria-selected={mode === 'edition'} onClick={() => { pause(); setFollow(false); setMode('edition'); onEditionChange?.(true); }}>Edition</button>
+          </div>
+        )}
       </div>
+
+      {shareMsg && <div className="piano-toast-strip" role="status">{shareMsg}</div>}
+
+      {song.midiRoll && coachMode !== 'listen' && (
+        <div className="piano-coach-strip">
+          <div className="coach-strip-group">
+            <span className="coach-strip-label">Tập tay:</span>
+            <div className="coach-mini-seg">
+              {([
+                ['R', 'Tay phải'],
+                ['L', 'Tay trái'],
+                ['both', '2 tay'],
+              ] as const).map(([val, lbl]) => (
+                <button
+                  key={val}
+                  type="button"
+                  className={practiceHand === val ? 'on' : ''}
+                  onClick={() => {
+                    setPracticeHand(val);
+                    coach.resetSession(loopRange?.start ?? position);
+                  }}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="coach-strip-group">
+            <span className="coach-strip-label">Vòng lặp A–B:</span>
+            {loopRange ? (
+              <>
+                <span className="coach-loop-pill">
+                  {clock(loopRange.start)} – {clock(loopRange.end)}
+                </span>
+                <button
+                  type="button"
+                  className="coach-chip-btn"
+                  onClick={() => { setLoopRange(null); setPendingLoopA(null); }}
+                >
+                  ✕ Tắt lặp
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className={`coach-chip-btn ${pendingLoopA !== null ? 'on' : ''}`}
+                  onClick={() => setPendingLoopA(readTime())}
+                >
+                  {pendingLoopA !== null ? `A: ${clock(pendingLoopA)}` : 'Đặt A'}
+                </button>
+                <button
+                  type="button"
+                  className="coach-chip-btn"
+                  disabled={pendingLoopA === null}
+                  onClick={() => {
+                    if (pendingLoopA === null) return;
+                    const now = readTime();
+                    const a = Math.min(pendingLoopA, now);
+                    const b = Math.max(pendingLoopA, now);
+                    if (b - a >= 1) {
+                      setLoopRange({ start: a, end: b });
+                      setPendingLoopA(null);
+                      seek(a);
+                    }
+                  }}
+                >
+                  Đặt B
+                </button>
+              </>
+            )}
+          </div>
+
+          <div className="coach-strip-group">
+            <button
+              type="button"
+              className={`coach-midi-pill ${midiDevices.length > 0 ? 'connected' : ''}`}
+              onClick={onReconnectMidi}
+              title="Cắm đàn Piano điện/MIDI qua USB rồi bấm để quét lại thiết bị"
+            >
+              {midiDevices.length > 0 ? `MIDI: ${midiDevices[0]}` : 'Phím A–L / Cắm Web MIDI'}
+            </button>
+          </div>
+
+          <div className="coach-strip-right">
+            <span className="coach-live-score">
+              Điểm <b>{coach.liveStats.score}</b> · {coach.liveStats.accuracy}% · Chuỗi {coach.liveStats.streak}
+            </span>
+            <button
+              type="button"
+              className="coach-finish-btn"
+              onClick={() => persistAndShowReport(coach.computeSummary())}
+            >
+              Kết thúc &amp; chấm điểm
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="score-work-area">
-      {song.midiRoll ? (showMidiScore ? <MidiSheetScore song={song} readTime={readTime} playing={playing} position={position} onSeek={seek} /> : <MidiWaterfall song={song} readTime={readTime} playing={playing} position={position} />) : <>
+      {song.midiRoll ? (
+        showMidiScore ? (
+          <MidiSheetScore song={song} readTime={readTime} playing={playing} position={position} onSeek={seek} />
+        ) : (
+          <MidiWaterfall
+            song={song}
+            readTime={readTime}
+            playing={playing}
+            position={position}
+            waiting={coachMode === 'wait' && coach.waiting}
+            expectedKeys={coachMode === 'wait' ? coach.expectedKeys : undefined}
+            practiceHand={coachMode === 'listen' ? 'both' : practiceHand}
+            feedback={coachMode === 'listen' ? null : coach.feedback}
+          />
+        )
+      ) : <>
       {mode === 'edition' && <ScorePalette editor={editor} />}
       <div className="score-sheet-column">
       <div className="piano-score-navigation">
@@ -260,6 +667,29 @@ export default function PianoSongPlayer({ song, audio, midiTransportTarget, show
       </div>)}
       {error && <div className="piano-player-error" role="alert">{error}</div>}
       </>}
+      <CoachReportModal
+        open={reportOpen}
+        summary={reportSummary}
+        history={practiceHistory}
+        saving={savingPractice}
+        onClose={() => setReportOpen(false)}
+        onRetry={() => {
+          setReportOpen(false);
+          const start = loopRange?.start ?? 0;
+          seek(start);
+          coach.resetSession(start);
+          void play();
+        }}
+        onDrillSpot={handleDrillSpot}
+      />
+      <VideoExportModal
+        open={exportOpen}
+        song={song}
+        audio={audio}
+        loopRange={loopRange}
+        isFreePlan={isFreePlan}
+        onClose={() => setExportOpen(false)}
+      />
     </div>
   );
 }

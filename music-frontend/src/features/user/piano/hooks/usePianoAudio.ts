@@ -87,6 +87,7 @@ function playFallbackSynthNote(
 type SharedPianoEngine = {
   context: AudioContext;
   output: GainNode;
+  mediaDest: MediaStreamAudioDestinationNode | null;
   piano: Smplr;
   samplesLoaded: boolean;
 };
@@ -105,6 +106,14 @@ function getSharedPianoEngine(): SharedPianoEngine | null {
   const output = context.createGain();
   output.connect(context.destination);
 
+  let mediaDest: MediaStreamAudioDestinationNode | null = null;
+  try {
+    mediaDest = context.createMediaStreamDestination();
+    output.connect(mediaDest);
+  } catch {
+    mediaDest = null;
+  }
+
   // Load 1 core velocity layer (MF: vel 85..100 -> 5x fewer sample downloads & decodes)
   // with nearest-note fallback so SplendidGrandPiano loads in ~1-2s instead of 15-30s.
   const piano = SplendidGrandPiano(context, {
@@ -119,6 +128,7 @@ function getSharedPianoEngine(): SharedPianoEngine | null {
   const engine: SharedPianoEngine = {
     context,
     output,
+    mediaDest,
     piano,
     samplesLoaded: false,
   };
@@ -198,6 +208,11 @@ export function usePianoAudio() {
     startVoice(note, velocity, time, duration);
   }, [startVoice]);
 
+  const getAudioStream = useCallback(() => {
+    const engine = getSharedPianoEngine();
+    return engine?.mediaDest?.stream ?? null;
+  }, []);
+
   // Immediately ready (0ms) thanks to instant Web Audio synth + background SplendidGrandPiano upgrade
-  return { isReady: true, pressNote, releaseNote, allOff, setGlobalVolume, preparePlayback, audioTime, scheduleNote };
+  return { isReady: true, pressNote, releaseNote, allOff, setGlobalVolume, preparePlayback, audioTime, scheduleNote, getAudioStream };
 }

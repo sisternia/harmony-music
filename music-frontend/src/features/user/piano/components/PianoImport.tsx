@@ -1,16 +1,24 @@
 import { useEffect, useRef, useState } from 'react';
-import { pianoRequest, type PianoSong, type TranscriptionJob } from '../utils/transcription';
+import { type PianoSong } from '../utils/transcription';
 import { parseMidi } from '../utils/parseMidi';
 import { sourceProjectMidi, takeProjectMidi } from '../utils/projectMidiSong';
 import { api, type ProjectDetail, type ProjectSummary } from '../../../studio/api';
 
 type Props = { open: boolean; embedded?: boolean; onClose: () => void; onImported: (song: PianoSong) => void };
 
+type ActiveImportJob = {
+  projectId: string;
+  jobId?: string;
+  status: string;
+  progress: number;
+  message: string;
+};
+
 export default function PianoImport({ open, embedded = false, onClose, onImported }: Props) {
   const [mode, setMode] = useState<'audio' | 'midi'>('audio');
   const [file, setFile] = useState<File | null>(null);
   const [youtube, setYoutube] = useState('');
-  const [job, setJob] = useState<TranscriptionJob | null>(null);
+  const [job, setJob] = useState<ActiveImportJob | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [midiBusy, setMidiBusy] = useState(false);
@@ -24,7 +32,7 @@ export default function PianoImport({ open, embedded = false, onClose, onImporte
   const imported = useRef(onImported);
   const close = useRef(onClose);
   useEffect(() => { imported.current = onImported; close.current = onClose; }, [onImported, onClose]);
-  const busy = submitting || !!job && !['completed', 'failed', 'cancelled'].includes(job.status);
+  const busy = submitting || (!!job && !['completed', 'failed', 'cancelled'].includes(job.status));
 
   useEffect(() => {
     if (!open) return;
@@ -67,7 +75,9 @@ export default function PianoImport({ open, embedded = false, onClose, onImporte
         const [cover, source, musicXml] = await Promise.all([
           api.takeView(projectDetail.id, take.id),
           projectDetail.source ? api.sourceView(projectDetail.id).catch(() => null) : Promise.resolve(null),
-          take.score?.state === 'done' ? api.scoreXml(projectDetail.id, take.id).catch(() => undefined) : Promise.resolve(undefined),
+          take.score?.state === 'done'
+            ? api.scoreXml(projectDetail.id, take.id, { fingering: true, handSize: take.hand_size ?? 'medium' }).catch(() => undefined)
+            : Promise.resolve(undefined),
         ]);
         song = takeProjectMidi(`${projectDetail.title} · ${take.name || `Take ${take.number}`}`, cover, source, musicXml);
       }
@@ -78,35 +88,65 @@ export default function PianoImport({ open, embedded = false, onClose, onImporte
     } finally { setMidiBusy(false); }
   };
 
+  // Poll Cover Studio FastAPI (:8100) until audio transcription completes, then load MIDI into Piano
   useEffect(() => {
-    if (!job?.id || ['completed', 'failed', 'cancelled'].includes(job.status)) return;
-    const controller = new AbortController();
+    if (!job?.projectId || ['completed', 'failed', 'cancelled'].includes(job.status)) return;
+    let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
       try {
-        const state = await pianoRequest<TranscriptionJob>(`/jobs/${job.id}`, { signal: controller.signal });
-        if (state.status === 'completed') {
-          const result = await pianoRequest<Omit<PianoSong, 'id'>>(`/jobs/${job.id}/result`, { signal: controller.signal });
-          imported.current({ ...result, id: job.id });
-          setJob(state);
+        const detail = await api.project(job.projectId);
+        if (cancelled) return;
+        const tr = detail.transcribe;
+        if (detail.source && (!tr || tr.state === 'done')) {
+          const view = await api.sourceView(detail.id);
+          if (cancelled) return;
+          const song = sourceProjectMidi(detail.title, view);
+          imported.current(song);
+          setJob({ projectId: detail.id, jobId: tr?.job, status: 'completed', progress: 100, message: 'Hoàn tất chuyển nhạc!' });
           close.current();
-        } else if (['failed', 'cancelled'].includes(state.status)) {
-          setJob(state);
-          if (state.status === 'failed') setError(state.message);
-        } else {
-          setJob(state);
-          timer = setTimeout(poll, 1500);
+          return;
         }
+        if (tr?.state === 'error' || tr?.state === 'cancelled') {
+          const finalStatus = tr.state === 'cancelled' ? 'cancelled' : 'failed';
+          setJob({
+            projectId: detail.id,
+            jobId: tr.job,
+            status: finalStatus,
+            progress: 0,
+            message: tr.error || (finalStatus === 'cancelled' ? 'Đã hủy phân tích.' : 'Chuyển nhạc thất bại.'),
+          });
+          if (finalStatus === 'failed') setError(tr.error || 'Chuyển nhạc thất bại.');
+          return;
+        }
+        const rawMsg = (tr?.message || '').trim();
+        const friendlyMsg =
+          rawMsg === 'starting'
+            ? 'Đang khởi động GPU AI trên Modal để phân tích âm thanh…'
+            : rawMsg === 'loading'
+              ? 'Đang nạp mô hình AI phân tích piano…'
+              : rawMsg === 'beats'
+                ? 'Đang phân tích nhịp phách & giai điệu…'
+                : rawMsg === 'stopping'
+                  ? 'Đang hủy tác vụ…'
+                  : rawMsg || (tr?.state === 'queued' ? 'Đang chờ xử lý trên AI Studio…' : 'AI đang phân tích âm thanh thành MIDI…');
+        setJob(prev => ({
+          projectId: detail.id,
+          jobId: tr?.job ?? prev?.jobId,
+          status: tr?.state || 'running',
+          progress: tr?.state === 'running' ? Math.min(92, (prev?.progress ?? 12) + 4) : 10,
+          message: friendlyMsg,
+        }));
+        timer = setTimeout(() => void poll(), 1800);
       } catch (reason) {
-        if (controller.signal.aborted) return;
-        setError(reason instanceof Error ? reason.message : 'Không đọc được tiến trình.');
-        // A temporary lost connection does not abandon an expensive running job.
-        timer = setTimeout(poll, 4000);
+        if (cancelled) return;
+        setError(reason instanceof Error ? reason.message : 'Không đọc được tiến trình từ Cover Studio.');
+        timer = setTimeout(() => void poll(), 4000);
       }
     };
     void poll();
-    return () => { controller.abort(); clearTimeout(timer); };
-  }, [job?.id, job?.status]);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [job?.projectId, job?.status]);
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -117,10 +157,27 @@ export default function PianoImport({ open, embedded = false, onClose, onImporte
     if (source === 'youtube' && !youtube.trim()) { setError('Bạn chưa nhập link YouTube.'); return; }
     setSubmitting(true);
     try {
-      const data = new FormData();
-      if (source === 'file' && file) data.append('file', file);
-      else data.append('youtube', youtube.trim());
-      setJob(await pianoRequest<TranscriptionJob>('/jobs', { method: 'POST', body: data }));
+      const form = new FormData();
+      if (source === 'file' && file) {
+        form.append('audio', file);
+        form.append('title', file.name.replace(/\.[^.]+$/, ''));
+      } else {
+        form.append('youtube', youtube.trim());
+      }
+      const created = await api.createProject(form);
+      if (created.source && (!created.transcribe || created.transcribe.state === 'done')) {
+        const view = await api.sourceView(created.id);
+        imported.current(sourceProjectMidi(created.title, view));
+        close.current();
+      } else {
+        setJob({
+          projectId: created.id,
+          jobId: created.transcribe?.job,
+          status: created.transcribe?.state || 'queued',
+          progress: 10,
+          message: 'Đã gửi lên Harmony Auralis AI Studio, đang phân tích…',
+        });
+      }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Không gửi được bản nhạc.');
     } finally { setSubmitting(false); }
@@ -214,9 +271,13 @@ export default function PianoImport({ open, embedded = false, onClose, onImporte
           {error && <p className="piano-import-error" role="alert">{error}</p>}
           <p className="piano-import-note">Tối đa 20 phút mỗi bài. Chuyển nhạc có thể mất vài phút; phổ AI có thể cần chỉnh lại một số nốt.</p>
           <div className="piano-import-actions">
-            {busy && job ? <button className="piano-import-cancel" type="button" onClick={async () => {
-              try { await pianoRequest(`/jobs/${job.id}/cancel`, { method: 'POST' }); }
-              catch (reason) { setError(reason instanceof Error ? reason.message : 'Không hủy được tác vụ.'); }
+            {busy && job?.jobId ? <button className="piano-import-cancel" type="button" onClick={async () => {
+              try {
+                await api.cancelJob(job.jobId!);
+                setJob(prev => (prev ? { ...prev, status: 'cancelled', message: 'Đã gửi yêu cầu hủy.' } : null));
+              } catch (reason) {
+                setError(reason instanceof Error ? reason.message : 'Không hủy được tác vụ.');
+              }
             }}>Hủy xử lý</button> : null}
             <button type="submit" className="piano-primary" disabled={busy}>{busy ? 'Đang chuyển nhạc…' : 'Chuyển thành piano'}</button>
           </div>

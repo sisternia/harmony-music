@@ -6,6 +6,7 @@ import {
   getSongscriptionModels,
   normalizeSongscriptionModelId,
 } from "../utils/songscriptionModels";
+import { loadUserPreferences } from "../../user/profile/preferences";
 import "../styles/songscription-create.css";
 
 const MEDIA_ACCEPT = /\.(mp3|wav|flac|m4a|ogg|opus|aac|mp4|webm|mkv)$/i;
@@ -41,11 +42,12 @@ export function SongscriptionCreateModal({
   const [youtube, setYoutube] = useState("");
   const [customTitle, setCustomTitle] = useState("");
   const [userLyricsText, setUserLyricsText] = useState("");
-  const [language, setLanguage] = useState("auto");
+  const initPrefs = loadUserPreferences();
+  const [language, setLanguage] = useState<string>(initPrefs.defaultLyricsLang);
   const [modelId, setModelId] = useState(DEFAULT_SONGSCRIPTION_MODEL_ID);
   const availableModels = getSongscriptionModels(models);
   const selectedModelId = normalizeSongscriptionModelId(modelId);
-  const [isolateVocals, setIsolateVocals] = useState(true);
+  const [isolateVocals, setIsolateVocals] = useState(initPrefs.defaultIsolateVocals);
   const [dragging, setDragging] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState("");

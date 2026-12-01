@@ -10,7 +10,9 @@ import { PianoRoll } from "../../../components/piano/PianoRoll";
 import { PlayerBar, usePlayerState } from "../../../components/piano/PlayerBar";
 import { ScoreViewer } from "../../../components/piano/ScoreViewer";
 import { TakeCard, TakeDetail } from "../../../components/studio/Takes";
+import { AdaptiveDifficultyStudio } from "../components/AdaptiveDifficultyStudio";
 import { SmartMidiRepair } from "../components/SmartMidiRepair";
+import { requestPianoPractice } from "../../user/piano/utils/projectMidiSong";
 import { progressText, useT } from "../../../i18n";
 import { formatTime } from "../utils/params";
 import { downloadCoverWav, getPlayer, type Player } from "../utils/player";
@@ -85,7 +87,7 @@ export function Studio({ pid, config, navigate }: { pid: string; config: Config;
   const [selected, setSelected] = useState<string | null>(null);
   const [filter, setFilter] = useState<"all" | "favorite">("all");
   const [showSource, setShowSource] = useState(false);
-  const [centerView, setCenterView] = useState<"piano" | "repair" | "lyrics">("piano");
+  const [centerView, setCenterView] = useState<"piano" | "arrange" | "repair" | "lyrics">("piano");
   const [createOpen, setCreateOpen] = useState<boolean | null>(null);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement>(null);
@@ -138,7 +140,7 @@ export function Studio({ pid, config, navigate }: { pid: string; config: Config;
   });
 
   useEffect(() => {
-    if (centerView === "repair") return;
+    if (centerView === "repair" || centerView === "arrange") return;
     if (takeView.data) player.setNotes(takeView.data.notes);
     else if (selectedState && selectedState !== "done") player.setNotes([]);
   }, [centerView, takeView.data, selectedState, player]);
@@ -327,9 +329,11 @@ export function Studio({ pid, config, navigate }: { pid: string; config: Config;
           className={`center ${
             centerView === "repair"
               ? "is-repair-mode"
-              : data.source || centerView === "lyrics"
-                ? "has-roll"
-                : ""
+              : centerView === "arrange"
+                ? "is-arrange-mode"
+                : data.source || centerView === "lyrics"
+                  ? "has-roll"
+                  : ""
           }`}
         >
           <div className="song-head studio-header-card">
@@ -353,7 +357,17 @@ export function Studio({ pid, config, navigate }: { pid: string; config: Config;
                   className={centerView === "piano" ? "on" : ""}
                   onClick={() => setCenterView("piano")}
                 >
-                  🎹 Piano &amp; Takes
+                  Piano &amp; Takes
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={centerView === "arrange"}
+                  className={centerView === "arrange" ? "on" : ""}
+                  disabled={!data.source && doneTakes.length === 0}
+                  onClick={() => setCenterView("arrange")}
+                >
+                  4 Trình độ &amp; Ngón tay
                 </button>
                 <button
                   type="button"
@@ -363,7 +377,7 @@ export function Studio({ pid, config, navigate }: { pid: string; config: Config;
                   disabled={!data.source && doneTakes.length === 0}
                   onClick={() => setCenterView("repair")}
                 >
-                  ✦ Smart MIDI Repair
+                  Smart MIDI Repair
                 </button>
                 <button
                   type="button"
@@ -372,7 +386,7 @@ export function Studio({ pid, config, navigate }: { pid: string; config: Config;
                   className={centerView === "lyrics" ? "on" : ""}
                   onClick={() => setCenterView("lyrics")}
                 >
-                  ♪ AI Lyrics
+                  AI Lyrics
                   {data.lyrics?.segment_count ? (
                     <span className="studio-tab-badge">{data.lyrics.segment_count}</span>
                   ) : null}
@@ -451,7 +465,24 @@ export function Studio({ pid, config, navigate }: { pid: string; config: Config;
             </div>
           )}
 
-          {centerView === "repair" ? (
+          {centerView === "arrange" ? (
+            <AdaptiveDifficultyStudio
+              pid={pid}
+              project={data}
+              selectedTake={selectedTake}
+              player={player}
+              onSelectTake={(tid) => setSelected(tid)}
+              onProjectUpdated={(detail) => {
+                refresh(detail);
+                void qc.invalidateQueries({ queryKey: ["take-view", pid] });
+              }}
+              onOpenScore={(tid) => setScoreOpen(tid)}
+              onPracticePiano={(tid) => {
+                requestPianoPractice({ projectId: pid, takeId: tid });
+                navigate("/piano");
+              }}
+            />
+          ) : centerView === "repair" ? (
             <SmartMidiRepair
               pid={pid}
               project={data}
@@ -589,14 +620,44 @@ export function Studio({ pid, config, navigate }: { pid: string; config: Config;
               onDelete={() => deleteTake(selectedTake)}
               scoreModel={scoreModel}
               scoreBlocked={data.audio ? null : t.scoreNeedsAudio}
-              scoreUrl={urls.takeScore(pid, selectedTake.id)}
+              scoreUrl={urls.takeScore(pid, selectedTake.id, {
+                fingering: true,
+                handSize: selectedTake.hand_size ?? "medium",
+              })}
               onScoreModel={setScoreModel}
               onScore={() => run(async () => refresh(await api.score(pid, selectedTake.id, scoreModel)))}
+              onInstantScore={() =>
+                run(async () => {
+                  const res = await api.instantScore(pid, selectedTake.id, {
+                    hand_size: selectedTake.hand_size ?? "medium",
+                    include_fingering: true,
+                  });
+                  refresh(res.project);
+                  setScoreOpen(selectedTake.id);
+                })
+              }
               onCancelScore={() =>
                 selectedTake.score?.job && run(async () => (await api.cancelJob(selectedTake.score!.job!), refresh()))
               }
               onOpenScore={() => setScoreOpen(selectedTake.id)}
               onRepair={() => setCenterView("repair")}
+              onArrange={() => setCenterView("arrange")}
+              onPracticePiano={() => {
+                requestPianoPractice({ projectId: pid, takeId: selectedTake.id });
+                navigate("/piano");
+              }}
+              onShare={async () => {
+                setError(null);
+                try {
+                  const rec = await api.createTakeShare(pid, selectedTake.id);
+                  const url = `${window.location.origin}/piano?share=${encodeURIComponent(rec.token)}`;
+                  await navigator.clipboard?.writeText(url).catch(() => {});
+                  return url;
+                } catch (e) {
+                  setError(e instanceof Error ? e.message : String(e));
+                  throw e;
+                }
+              }}
             />
           ) : (
             <div className="detail empty muted">{t.selectTakeHint}</div>
@@ -609,6 +670,7 @@ export function Studio({ pid, config, navigate }: { pid: string; config: Config;
           tid={scoreOpen}
           version={takeById.get(scoreOpen)!.score!.created}
           title={`${data.title} — ${takeLabel(takeById.get(scoreOpen)!, t)}`}
+          initialHandSize={takeById.get(scoreOpen)?.hand_size ?? "medium"}
           onClose={() => setScoreOpen(null)}
         />
       )}

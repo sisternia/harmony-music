@@ -7,11 +7,16 @@ const AUTH_STORAGE_KEY = "harmony_auralis_auth_session";
 export type AuthUserSession = {
   user_id: number;
   email: string;
+  role?: string;
   access: string;
   refresh: string;
 };
 
 export type LoginResponse = AuthUserSession & {
+  message: string;
+};
+
+export type RefreshResponse = AuthUserSession & {
   message: string;
 };
 
@@ -57,6 +62,10 @@ let accountsBase = DEFAULT_ACCOUNTS_API.replace(/\/$/, "");
 
 export function configureAccountsApiBase(base: string) {
   if (base) accountsBase = base.replace(/\/$/, "");
+}
+
+export function getAccountsApiBase(): string {
+  return accountsBase;
 }
 
 function accountsUrl(path: string) {
@@ -156,6 +165,9 @@ export const authApi = {
   login: (email: string, password: string) =>
     postJson<LoginResponse>("/api/accounts/auth/login/", { email: email.trim(), password }),
 
+  refresh: (refresh: string) =>
+    postJson<RefreshResponse>("/api/accounts/auth/refresh/", { refresh }),
+
   register: (email: string, password: string, confirm_password: string) =>
     postJson<RegisterResponse>("/api/accounts/auth/register/", {
       email: email.trim(),
@@ -241,5 +253,36 @@ export function subscribeAuthSession(listener: () => void): () => void {
     window.removeEventListener(AUTH_CHANGE_EVENT, handler);
     window.removeEventListener("storage", handler);
   };
+}
+
+let inflightRefresh: Promise<AuthUserSession | null> | null = null;
+
+export async function refreshAuthSession(): Promise<AuthUserSession | null> {
+  const current = loadAuthSession();
+  if (!current?.refresh) return null;
+  if (inflightRefresh) return inflightRefresh;
+  inflightRefresh = authApi
+    .refresh(current.refresh)
+    .then((res) => {
+      const next: AuthUserSession = {
+        user_id: res.user_id,
+        email: res.email,
+        role: res.role ?? current.role ?? "USER",
+        access: res.access,
+        refresh: res.refresh || current.refresh,
+      };
+      saveAuthSession(next);
+      return next;
+    })
+    .catch((err) => {
+      if (err instanceof AuthApiError && err.status === 401) {
+        clearAuthSession();
+      }
+      return null;
+    })
+    .finally(() => {
+      inflightRefresh = null;
+    });
+  return inflightRefresh;
 }
 

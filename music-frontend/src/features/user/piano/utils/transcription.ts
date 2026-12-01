@@ -1,9 +1,20 @@
 export type SongNote = { id: string; pitch: number; start: number; end: number; keyEnd?: number; velocity: number; hand: 'L' | 'R' };
 export type ScoreEvent = { time: number; on: string[]; off: string[]; page: number | null };
 export type MidiBar = { start: number; end: number; beats: number; beatType: number; bpm: number };
+export type PianoShareMeta = {
+  token: string;
+  author: string;
+  views: number;
+  difficulty_level?: string | null;
+  difficulty_score?: number | null;
+  ergonomic_score?: number | null;
+};
 export type PianoSong = {
   editable?: boolean;
   midiRoll?: boolean;
+  projectId?: string | null;
+  takeId?: string | null;
+  shareMeta?: PianoShareMeta | null;
   chords?: { time: number; label: string }[];
   beats?: number[];
   downbeats?: number[];
@@ -30,9 +41,9 @@ export function configurePianoApi(url?: string) { nativeApiUrl = url; }
 export function pianoApiUrl() {
   const host = typeof window !== 'undefined' && window.location.hostname;
   const fallback = host && !['localhost', '127.0.0.1', ''].includes(host)
-    ? `${window.location.protocol}//${host.includes(':') ? `[${host}]` : host}:8001`
-    : 'http://127.0.0.1:8001';
-  return (process.env.EXPO_PUBLIC_PIANO_API_URL || nativeApiUrl || fallback).replace(/\/$/, '');
+    ? `${window.location.protocol}//${host.includes(':') ? `[${host}]` : host}:8100`
+    : 'http://127.0.0.1:8100';
+  return (process.env.EXPO_PUBLIC_API_URL || nativeApiUrl || fallback).replace(/\/$/, '');
 }
 export const songAsset = (song: PianoSong, name: string) => `${pianoApiUrl()}/jobs/${song.id}/assets/${encodeURIComponent(name)}`;
 
@@ -42,7 +53,7 @@ export async function pianoRequest<T>(path: string, options?: RequestInit): Prom
     response = await fetch(`${pianoApiUrl()}${path}`, options);
   } catch (error) {
     if (error instanceof Error && error.name === 'AbortError') throw error;
-    throw new Error('Không kết nối được dịch vụ chuyển nhạc. Hãy khởi động Piano AI trên backend.');
+    throw new Error('Không kết nối được dịch vụ Harmony Auralis Cover Studio (:8100). Hãy kiểm tra backend đang chạy.');
   }
   const body = await response.json();
   if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : 'Yêu cầu chuyển nhạc thất bại.');

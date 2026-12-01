@@ -1,10 +1,13 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type ProjectSummary } from "../api";
+import { loadAuthSession, subscribeAuthSession, type AuthUserSession } from "../../auth/api";
 import AuthDialog from "../../auth/screen/AuthDialog";
 import { songStatus } from "../../../components/studio/NewSong";
 import { useT } from "../../../i18n";
 import PianoKeyboard from "../../user/piano/screen/PianoKeyboard";
+import { ProfilePage } from "../../user/profile";
+import { AdminDashboard } from "../../admin";
 import { Songscription } from "./Songscription";
 import Navbar from "../../../components/layout/Navbar";
 import Icon from "../../../components/ui/Icon";
@@ -16,7 +19,7 @@ const logo = "/images/harmony-auralis-logo.png";
 const notes = ["♪", "♫", "♬", "♩", "♭", "♯", "𝄞", "♫", "♪", "♬", "♭", "♩", "♫", "♯", "♬", "♪"];
 const AUDIO = /\.(mp3|wav|flac|m4a|ogg|opus|aac)$/i;
 const MIDI = /\.(mid|midi)$/i;
-type View = "new" | "projects" | "collections";
+type View = "new" | "projects";
 type ProjectFilter = "all" | "busy" | "ready" | "favorites" | "draft";
 type ProjectSort = "recent" | "oldest" | "title";
 
@@ -65,12 +68,18 @@ export function Library({
 }) {
   const qc = useQueryClient();
   const t = useT();
+  const [authUser, setAuthUser] = useState<AuthUserSession | null>(() => loadAuthSession());
+  useEffect(() => {
+    return subscribeAuthSession(() => setAuthUser(loadAuthSession()));
+  }, []);
+  const isAdminSession = (authUser?.role || "").toUpperCase() === "ADMIN";
   const projects = useQuery({
     queryKey: ["projects"],
     queryFn: api.projects,
+    enabled: !isAdminSession,
     refetchInterval: q => (q.state.data?.some(p => p.busy) ? 2000 : false),
   });
-  const view: View = path === "/projects" ? "projects" : path === "/collections" ? "collections" : "new";
+  const view: View = path === "/projects" ? "projects" : "new";
   const [collapsed, setCollapsed] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
   const [file, setFile] = useState<File | null>(null);
@@ -147,24 +156,20 @@ export function Library({
   };
 
   const allProjects = useMemo(() => projects.data ?? [], [projects.data]);
-  const baseProjects = useMemo(
-    () => (view === "collections" ? allProjects.filter(p => p.favorites > 0) : allProjects),
-    [allProjects, view],
-  );
 
   const projectCounts = useMemo(() => {
-    const counts = { all: baseProjects.length, busy: 0, ready: 0, favorites: 0, draft: 0 };
-    for (const p of baseProjects) {
+    const counts = { all: allProjects.length, busy: 0, ready: 0, favorites: 0, draft: 0 };
+    for (const p of allProjects) {
       const st = deriveProjectStatus(p);
       counts[st.key] += 1;
       if (p.favorites > 0) counts.favorites += 1;
     }
     return counts;
-  }, [baseProjects]);
+  }, [allProjects]);
 
   const visibleProjects = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const filtered = baseProjects.filter(project => {
+    const filtered = allProjects.filter(project => {
       if (statusFilter === "favorites") {
         if (project.favorites <= 0) return false;
       } else if (statusFilter !== "all") {
@@ -181,24 +186,30 @@ export function Library({
       return sortBy === "oldest" ? ta - tb : tb - ta;
     });
     return sorted;
-  }, [baseProjects, search, statusFilter, sortBy]);
+  }, [allProjects, search, statusFilter, sortBy]);
 
   const openProject = (project: ProjectSummary) => navigate(`/p/${encodeURIComponent(project.id)}`);
-  const isSongscriptionRoute = path === "/songscription" || path.startsWith("/songscription/");
+  const isSongscriptionRoute = !isAdminSession && (path === "/songscription" || path.startsWith("/songscription/"));
+  const isAdminRoute = isAdminSession || path === "/admin" || path.startsWith("/admin/");
+  const isProfileRoute = !isAdminSession && (path === "/profile" || path.startsWith("/profile/"));
 
   return (
     <div className={`auralis-workspace cover-home ${collapsed ? "sidebar-collapsed" : ""}`}>
       <Navbar
         path={path}
         navigate={navigate}
-        projects={allProjects}
+        projects={isAdminSession ? [] : allProjects}
         collapsed={collapsed}
         onToggle={() => setCollapsed(value => !value)}
         onAuth={() => setAuthOpen(true)}
       />
       <main className="studio-main">
         {!isSongscriptionRoute ? (
-          path === "/piano" ? (
+          isAdminRoute ? (
+            <AdminDashboard path={path} navigate={navigate} onAuth={() => setAuthOpen(true)} />
+          ) : isProfileRoute ? (
+            <ProfilePage navigate={navigate} onAuth={() => setAuthOpen(true)} projects={allProjects} />
+          ) : path === "/piano" ? (
             <PianoKeyboard workspace />
           ) : view === "new" ? (
           <div className="studio-new">
@@ -352,24 +363,12 @@ export function Library({
           <div className="songscription-studio ss-library-page">
             <header className="ss-lib-header">
               <div className="ss-lib-title-block">
-                <span className="studio-eyebrow">
-                  {view === "collections" ? "HARMONY AURALIS · COLLECTIONS" : "HARMONY AURALIS · PIANO LIBRARY"}
-                </span>
+                <span className="studio-eyebrow">HARMONY AURALIS · PIANO LIBRARY</span>
                 <h1>
-                  {view === "collections" ? (
-                    <>
-                      Collections — <em>Bộ sưu tập yêu thích</em>
-                    </>
-                  ) : (
-                    <>
-                      Projects — <em>Những bản nhạc của bạn</em>
-                    </>
-                  )}
+                  Projects — <em>Những bản nhạc của bạn</em>
                 </h1>
                 <p className="ss-lib-subtitle">
-                  {view === "collections"
-                    ? "Tất cả các dự án có bản phối piano đã được đánh dấu yêu thích."
-                    : "Quản lý, tìm kiếm và mở lại toàn bộ các bản nhạc đã tải lên và tạo bằng Tsumugi."}
+                  Quản lý, tìm kiếm và mở lại toàn bộ các bản nhạc đã tải lên và chuyển soạn trên Harmony Auralis.
                 </p>
               </div>
 
@@ -382,7 +381,7 @@ export function Library({
               </button>
             </header>
 
-            {baseProjects.length > 0 && (
+            {allProjects.length > 0 && (
               <section className="ss-lib-toolbar" aria-label="Tìm kiếm và lọc thư viện bản nhạc">
                 <div className="ss-lib-search-row">
                   <label className="ss-lib-search-wrap" htmlFor="projects-lib-search">
@@ -412,31 +411,29 @@ export function Library({
                   </label>
                 </div>
 
-                {view !== "collections" && (
-                  <div className="ss-lib-filter-chips" role="tablist" aria-label="Lọc theo trạng thái">
-                    {(
-                      [
-                        ["all", "Tất cả", projectCounts.all],
-                        ["busy", "Đang xử lý", projectCounts.busy],
-                        ["ready", "Đã có bản phối", projectCounts.ready],
-                        ["favorites", "Yêu thích", projectCounts.favorites],
-                        ["draft", "Chưa phối", projectCounts.draft],
-                      ] as [ProjectFilter, string, number][]
-                    ).map(([key, label, count]) => (
-                      <button
-                        key={key}
-                        type="button"
-                        role="tab"
-                        aria-selected={statusFilter === key}
-                        className={`ss-filter-pill ${statusFilter === key ? "active" : ""}`}
-                        onClick={() => setStatusFilter(key)}
-                      >
-                        <span>{label}</span>
-                        <em>{count}</em>
-                      </button>
-                    ))}
-                  </div>
-                )}
+                <div className="ss-lib-filter-chips" role="tablist" aria-label="Lọc theo trạng thái">
+                  {(
+                    [
+                      ["all", "Tất cả", projectCounts.all],
+                      ["busy", "Đang xử lý", projectCounts.busy],
+                      ["ready", "Đã có bản phối", projectCounts.ready],
+                      ["favorites", "Yêu thích", projectCounts.favorites],
+                      ["draft", "Chưa phối", projectCounts.draft],
+                    ] as [ProjectFilter, string, number][]
+                  ).map(([key, label, count]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      role="tab"
+                      aria-selected={statusFilter === key}
+                      className={`ss-filter-pill ${statusFilter === key ? "active" : ""}`}
+                      onClick={() => setStatusFilter(key)}
+                    >
+                      <span>{label}</span>
+                      <em>{count}</em>
+                    </button>
+                  ))}
+                </div>
               </section>
             )}
 
@@ -461,16 +458,14 @@ export function Library({
                     Thử tải lại
                   </button>
                 </div>
-              ) : baseProjects.length === 0 ? (
+              ) : allProjects.length === 0 ? (
                 <div className="ss-lib-empty-card">
                   <div className="songscription-empty-badge" aria-hidden="true">
                     ♫
                   </div>
-                  <h2>{view === "collections" ? "Chưa có bản phối yêu thích nào" : "Chưa có bản nhạc nào"}</h2>
+                  <h2>Chưa có bản nhạc nào</h2>
                   <p>
-                    {view === "collections"
-                      ? "Đánh dấu sao trên bản phối piano bạn thích để lưu vào bộ sưu tập này."
-                      : "Tải lên tệp âm thanh, MIDI hoặc dán đường dẫn YouTube để tạo bản nhạc piano đầu tiên."}
+                    Tải lên tệp âm thanh, MIDI hoặc dán đường dẫn YouTube để tạo bản nhạc piano đầu tiên.
                   </p>
                   <button type="button" className="ss-primary-btn" onClick={() => navigate("/")}>
                     ＋ Tạo bản nhạc đầu tiên
@@ -479,7 +474,7 @@ export function Library({
               ) : visibleProjects.length === 0 ? (
                 <div className="ss-lib-state-card">
                   <h2>Không tìm thấy kết quả phù hợp</h2>
-                  <p>Thử từ khóa khác hoặc bỏ bộ lọc trạng thái để xem toàn bộ {baseProjects.length} bản nhạc.</p>
+                  <p>Thử từ khóa khác hoặc bỏ bộ lọc trạng thái để xem toàn bộ {allProjects.length} bản nhạc.</p>
                   <button
                     type="button"
                     className="ss-secondary-btn"
@@ -563,21 +558,34 @@ export function Library({
             </section>
           </div>
         )) : null}
-        <div
-          key="persistent-songscription-host"
-          className={isSongscriptionRoute ? "ss-visible-host" : "ss-bg-dock"}
-          aria-hidden={!isSongscriptionRoute || undefined}
-        >
-          <Songscription
-            path={path}
-            navigate={navigate}
-            projects={allProjects}
-            youtubeSupported={youtubeSupported}
-            isActiveView={isVisible && isSongscriptionRoute}
-          />
-        </div>
+        {!isAdminSession && (
+          <div
+            key="persistent-songscription-host"
+            className={isSongscriptionRoute ? "ss-visible-host" : "ss-bg-dock"}
+            aria-hidden={!isSongscriptionRoute || undefined}
+          >
+            <Songscription
+              path={path}
+              navigate={navigate}
+              projects={allProjects}
+              youtubeSupported={youtubeSupported}
+              isActiveView={isVisible && isSongscriptionRoute}
+            />
+          </div>
+        )}
       </main>
-      {authOpen && <AuthDialog open onClose={() => setAuthOpen(false)} logo={logo} />}
+      {authOpen && (
+        <AuthDialog
+          open
+          onClose={() => setAuthOpen(false)}
+          logo={logo}
+          onAuthenticated={(session) => {
+            if ((session.role || "").toUpperCase() === "ADMIN") {
+              navigate("/admin");
+            }
+          }}
+        />
+      )}
       {deleteTarget && (
         <div
           className="ss-confirm-backdrop"

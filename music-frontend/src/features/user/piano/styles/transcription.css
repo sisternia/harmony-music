@@ -68,11 +68,464 @@
 .piano-page.has-song .info-row { min-height: 0; overflow: hidden; }
 .piano-page.has-song .bar.tool-bar { padding: 12px 24px; }
 .piano-song-player { display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; background: var(--panel); color: var(--text); user-select: text; }
-.piano-song-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 26px 8px; }
-.piano-song-heading span { color: var(--text-2); font-size: 9px; font-weight: 700; letter-spacing: 1.8px; }
-.piano-song-heading h2 { margin: 5px 0; font-size: 20px; font-weight: 650; line-height: 1.25; }
-.piano-song-heading small { font-size: 11px; color: var(--text-2); }
-.piano-song-heading .piano-song-close { padding: 4px 10px; font-size: 24px; border: 0; }
+.piano-song-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 10px 22px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.piano-song-heading h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--text);
+}
+.piano-meta-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+.piano-song-heading small {
+  font-size: 11px;
+  color: var(--text-2);
+}
+.piano-share-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--lavender-soft);
+  color: var(--accent-2);
+  font-size: 11px;
+  font-weight: 600;
+}
+.score-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.piano-song-player .piano-action-btn {
+  padding: 6px 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.piano-song-player .piano-action-btn:hover:not(:disabled) {
+  background: var(--bg-2);
+  border-color: var(--control-border);
+}
+.coach-mode-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+}
+.piano-song-player .coach-mode-tabs button {
+  padding: 5px 11px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+.piano-song-player .coach-mode-tabs button:hover {
+  color: var(--text);
+}
+.piano-song-player .coach-mode-tabs button.on {
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: var(--shadow-sm);
+}
+.piano-toast-strip {
+  padding: 6px 22px;
+  background: var(--ok-soft);
+  color: var(--ok);
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 600;
+}
+.piano-coach-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 7px 22px;
+  background: var(--bg-2);
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+.coach-strip-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.coach-strip-label {
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 600;
+}
+.coach-mini-seg {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+.piano-song-player .coach-mini-seg button {
+  padding: 3px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 600;
+}
+.piano-song-player .coach-mini-seg button.on {
+  background: var(--selection-bg);
+  color: var(--selection-text);
+}
+.piano-song-player .coach-chip-btn {
+  padding: 4px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+}
+.piano-song-player .coach-chip-btn.on {
+  background: var(--selection-bg);
+  border-color: var(--selection-border);
+  color: var(--selection-text);
+}
+.coach-loop-pill {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--lavender-soft);
+  color: var(--accent-2);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.piano-song-player .coach-midi-pill {
+  padding: 4px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 600;
+}
+.piano-song-player .coach-midi-pill.connected {
+  background: var(--ok-soft);
+  border-color: var(--ok);
+  color: var(--ok);
+}
+.coach-strip-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.coach-live-score {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  color: var(--text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.piano-song-player .coach-finish-btn {
+  padding: 5px 11px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 11px;
+  font-weight: 700;
+}
+.piano-song-player .coach-finish-btn:hover {
+  background: var(--accent-hover);
+}
+.piano-wait-banner {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
+}
+.piano-feedback-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  box-shadow: var(--shadow-sm);
+}
+.piano-feedback-pill.kind-perfect,
+.piano-feedback-pill.kind-good {
+  background: var(--ok-soft);
+  border: 1px solid var(--ok);
+  color: var(--ok);
+}
+.piano-feedback-pill.kind-early,
+.piano-feedback-pill.kind-late {
+  background: var(--warning-soft);
+  border: 1px solid var(--warning);
+  color: var(--warning);
+}
+.piano-feedback-pill.kind-wrong {
+  background: var(--danger-soft);
+  border: 1px solid var(--danger);
+  color: var(--danger);
+}
+
+/* Coach Report & Video Export Modals */
+.piano-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 260;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: var(--overlay);
+  backdrop-filter: blur(4px);
+}
+.piano-modal-card {
+  width: min(560px, 100%);
+  max-height: calc(100dvh - 40px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px 22px;
+  border-radius: 18px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--shadow-lg);
+}
+.piano-modal-card.compact {
+  width: min(460px, 100%);
+}
+.piano-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.piano-modal-eyebrow {
+  display: block;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+  color: var(--text-2);
+}
+.piano-modal-head h3 {
+  margin: 4px 0 0;
+  font-size: 18px;
+  font-weight: 700;
+}
+.piano-song-player .piano-modal-x {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-size: 18px;
+}
+.coach-score-hero {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px;
+  border-radius: 14px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+}
+.coach-score-ring {
+  width: 82px;
+  height: 82px;
+  flex: 0 0 82px;
+  border-radius: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: var(--panel);
+  border: 4px solid var(--ok);
+}
+.coach-score-ring.tone-warn { border-color: var(--warning); }
+.coach-score-ring.tone-danger { border-color: var(--danger); }
+.coach-score-ring strong { font-size: 26px; line-height: 1; }
+.coach-score-ring span { font-size: 11px; color: var(--text-2); }
+.coach-score-meta { flex: 1; min-width: 0; }
+.coach-grade-pill {
+  display: inline-block;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.coach-grade-pill.tone-warn { background: var(--warning-soft); color: var(--warning); }
+.coach-grade-pill.tone-danger { background: var(--danger-soft); color: var(--danger); }
+.coach-score-sub {
+  margin: 6px 0 8px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.coach-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.coach-kpis div {
+  display: flex;
+  flex-direction: column;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+.coach-kpis b { font-size: 14px; }
+.coach-kpis span { font-size: 10px; color: var(--text-2); }
+.coach-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.coach-section-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+}
+.coach-drill-list, .coach-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.coach-drill-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+}
+.coach-drill-item strong { display: block; font-size: 13px; }
+.coach-drill-item span { font-size: 11px; color: var(--text-2); }
+.coach-history-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--panel-2);
+  font-size: 12px;
+}
+.coach-hist-score { font-weight: 700; color: var(--accent); min-width: 54px; }
+.coach-hist-meta { flex: 1; color: var(--text); }
+.coach-hist-date { font-size: 11px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.coach-empty-note { margin: 0; font-size: 12px; color: var(--text-2); }
+.coach-export-grid { display: flex; flex-direction: column; gap: 12px; }
+.coach-field { display: flex; flex-direction: column; gap: 6px; }
+.coach-field label { font-size: 12px; font-weight: 600; color: var(--text); }
+.coach-seg { display: flex; gap: 6px; flex-wrap: wrap; }
+.piano-song-player .coach-seg button {
+  flex: 1;
+  padding: 8px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+.piano-song-player .coach-seg button.on {
+  background: var(--selection-bg);
+  border-color: var(--selection-border);
+  color: var(--selection-text);
+}
+.coach-watermark-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.coach-watermark-row input { accent-color: var(--accent); }
+.coach-export-progress { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--text-2); }
+.coach-progress-track { height: 8px; border-radius: 999px; background: var(--bg-2); overflow: hidden; }
+.coach-progress-fill { height: 100%; background: var(--accent); transition: width 0.2s ease; }
+.coach-status-ok { padding: 8px 12px; border-radius: 9px; background: var(--ok-soft); color: var(--ok); font-size: 12px; font-weight: 600; }
+.coach-status-err { padding: 8px 12px; border-radius: 9px; background: var(--danger-soft); color: var(--danger); font-size: 12px; font-weight: 600; }
+.piano-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+.piano-song-player .coach-btn-primary {
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 12px;
+  font-weight: 700;
+}
+.piano-song-player .coach-btn-primary:hover { background: var(--accent-hover); }
+.piano-song-player .coach-btn-ghost {
+  padding: 8px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+.piano-song-player .coach-btn-danger {
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--danger);
+  color: var(--on-accent);
+  font-size: 12px;
+  font-weight: 700;
+}
 .piano-score-navigation { display: flex; gap: 9px; align-items: center; padding: 7px 26px; border-bottom: 1px solid var(--line); font-size: 11px; flex-wrap: wrap; }
 .piano-score-navigation button { padding: 1px 9px; font-size: 20px; }
 .piano-score-navigation label { display: flex; align-items: center; gap: 4px; margin-right: auto; }

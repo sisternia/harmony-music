@@ -67,11 +67,19 @@ const MidiWaterfall = React.memo(function MidiWaterfall({
   readTime,
   playing,
   position,
+  waiting = false,
+  expectedKeys,
+  practiceHand = 'both',
+  feedback,
 }: {
   song: PianoSong;
   readTime: () => number;
   playing: boolean;
   position: number;
+  waiting?: boolean;
+  expectedKeys?: Record<string, 'L' | 'R'>;
+  practiceHand?: 'both' | 'R' | 'L';
+  feedback?: { kind: 'perfect' | 'good' | 'early' | 'late' | 'wrong'; text: string } | null;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const chordText = useRef<HTMLElement>(null);
@@ -150,11 +158,15 @@ const MidiWaterfall = React.memo(function MidiWaterfall({
           if (barH <= 0.5) continue;
 
           const isBlack = PITCH_IS_BLACK[pitch];
-          const palette = HAND_COLORS[note.hand === 'L' ? 'L' : 'R'];
+          const handKey = note.hand === 'L' ? 'L' : 'R';
+          const palette = HAND_COLORS[handKey];
+          const mutedByHand = practiceHand !== 'both' && handKey !== practiceHand;
 
           const barW = Math.max(4, kw * (isBlack ? 0.82 : 0.86));
           const x = keyX[pitch] - barW * 0.5;
           const radius = Math.min(4, barW * 0.35, barH * 0.45);
+
+          context.globalAlpha = mutedByHand ? 0.28 : 1;
 
           // Fast outer glow without expensive CPU shadowBlur
           context.fillStyle = palette.glow;
@@ -169,10 +181,11 @@ const MidiWaterfall = React.memo(function MidiWaterfall({
           context.fill();
 
           // Subtle leading-edge highlight when touching or approaching the keys
-          if (barH >= 6) {
+          if (barH >= 6 && !mutedByHand) {
             context.fillStyle = palette.cap;
             context.fillRect(x + 1.5, bottom - 2.5, Math.max(1, barW - 3), 2);
           }
+          context.globalAlpha = 1;
         }
       } else {
         // Bottom-up: played notes rise smoothly upward from the keyboard at bottom
@@ -213,6 +226,10 @@ const MidiWaterfall = React.memo(function MidiWaterfall({
         }
       }
 
+      // Subtle target hit-line right above the keyboard
+      context.fillStyle = waiting ? colors.primary : colors.borderStrong;
+      context.fillRect(0, height - 2, width, 2);
+
       const activeChord = findChordAt(chords, now);
       if (activeChord !== lastChord) {
         lastChord = activeChord;
@@ -241,7 +258,9 @@ const MidiWaterfall = React.memo(function MidiWaterfall({
       cancelAnimationFrame(frame);
       observer.disconnect();
     };
-  }, [song, chords, readTime, playing, position, direction]);
+  }, [song, chords, readTime, playing, position, direction, practiceHand, waiting]);
+
+  const waitKeysList = expectedKeys ? Object.keys(expectedKeys) : [];
 
   return (
     <div className="piano-midi-waterfall">
@@ -267,6 +286,16 @@ const MidiWaterfall = React.memo(function MidiWaterfall({
             {direction === 'down' ? '↓ Top-down' : '↑ Bottom-up'}
           </button>
         </div>
+        {waiting && waitKeysList.length > 0 && (
+          <div className="piano-wait-banner" role="status">
+            Chờ bấm phím: <b>{waitKeysList.join(' + ')}</b>
+          </div>
+        )}
+        {feedback && (
+          <div className={`piano-feedback-pill kind-${feedback.kind}`}>
+            {feedback.text}
+          </div>
+        )}
       </div>
     </div>
   );

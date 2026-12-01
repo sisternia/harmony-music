@@ -28,7 +28,9 @@ export function LiveTranscription({ pid, player, active }: { pid: string; player
   const [progress, setProgress] = useState<LiveProgress | null>(null);
   const [unsupported, setUnsupported] = useState(false);
   const stemsRef = useRef<LiveStem[]>([]);
-  stemsRef.current = stems;
+  useEffect(() => {
+    stemsRef.current = stems;
+  }, [stems]);
 
   // 1 秒ごとに、前回の続きのノートだけを取りに行く
   useEffect(() => {

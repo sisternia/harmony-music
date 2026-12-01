@@ -1,0 +1,1380 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+
+import {
+  loadAuthSession,
+  subscribeAuthSession,
+  type AuthUserSession,
+} from "@/features/auth/api";
+import { api } from "@/features/studio/api";
+import { ProfilePage } from "@/features/user/profile";
+import {
+  adminApi,
+  mergeAccountsAndWallets,
+  type AdminPublicShareRecord,
+  type MergedAdminUser,
+  type ProjectSummary,
+  type RoleCode,
+  type WalletPlan,
+} from "../api";
+import "../styles/admin.css";
+
+type AdminSection = "overview" | "users" | "jobs" | "content";
+type ContentSection = "projects" | "shares";
+type ToastState = { message: string; tone: "ok" | "error" } | null;
+
+type ConfirmAction =
+  | { kind: "delete-project"; project: ProjectSummary }
+  | { kind: "revoke-share"; share: AdminPublicShareRecord }
+  | null;
+
+const SECTION_META: Record<AdminSection, { title: string; subtitle: string }> = {
+  overview: {
+    title: "Tổng quan hệ thống",
+    subtitle: "Theo dõi số lượng tài khoản, chi phí hạ tầng GPU và mức độ luyện tập toàn hệ thống.",
+  },
+  users: {
+    title: "Người dùng & Phân quyền",
+    subtitle: "Quản lý tài khoản đăng ký, vai trò truy cập, gói dịch vụ và ví credit AI.",
+  },
+  jobs: {
+    title: "Tác vụ & Nhật ký GPU",
+    subtitle: "Giám sát hàng đợi xử lý AI trực tiếp và lịch sử tiêu thụ GPU kèm hoàn credit.",
+  },
+  content: {
+    title: "Nội dung & Liên kết chia sẻ",
+    subtitle: "Kiểm duyệt dự án của người dùng và thu hồi các liên kết chia sẻ công khai.",
+  },
+};
+
+const JOB_KIND_LABELS: Record<string, string> = {
+  transcribe: "Tách nốt âm thanh",
+  generate: "Phối piano AI",
+  score: "Xuất bản nhạc",
+  style: "Học phong cách",
+  lyrics: "Trích xuất lời",
+  songscription: "Songscription",
+  retranscribe: "Tách lại đoạn lỗi",
+};
+
+const BACKEND_LABELS: Record<string, string> = {
+  "modal-l4": "Modal GPU L4",
+  "local-cuda": "GPU cục bộ (CUDA)",
+  "local-cpu": "CPU cục bộ",
+};
+
+const PLAN_LABELS: Record<WalletPlan, string> = {
+  free: "Miễn phí",
+  pro: "Pro",
+  academy: "Học viện",
+};
+
+const CREDIT_PRESETS = [-50, 50, 200, 500];
+
+function resolveAdminSection(path: string): AdminSection {
+  if (path === "/admin/users") return "users";
+  if (path === "/admin/jobs") return "jobs";
+  if (path === "/admin/content") return "content";
+  return "overview";
+}
+
+function labelJobKind(kind: string): string {
+  return JOB_KIND_LABELS[kind] ?? kind;
+}
+
+function labelBackend(backend: string | null | undefined): string {
+  if (!backend) return "Chưa xác định";
+  return BACKEND_LABELS[backend] ?? backend;
+}
+
+function labelStatus(status: string): { text: string; tone: "ok" | "warn" | "danger" | "accent" | "lavender" } {
+  switch (status) {
+    case "done":
+      return { text: "Hoàn tất", tone: "ok" };
+    case "running":
+      return { text: "Đang chạy", tone: "accent" };
+    case "queued":
+      return { text: "Đang chờ", tone: "lavender" };
+    case "error":
+      return { text: "Lỗi", tone: "danger" };
+    case "cancelled":
+      return { text: "Đã hủy", tone: "warn" };
+    default:
+      return { text: status, tone: "lavender" };
+  }
+}
+
+function formatUsd(val: number): string {
+  if (!Number.isFinite(val)) return "$0.0000";
+  return `$${val.toFixed(4)}`;
+}
+
+function formatDuration(sec: number): string {
+  if (!Number.isFinite(sec) || sec <= 0) return "0 giây";
+  if (sec < 60) return `${sec.toFixed(1)} giây`;
+  const mins = Math.floor(sec / 60);
+  const rem = Math.round(sec % 60);
+  return rem > 0 ? `${mins} phút ${rem} giây` : `${mins} phút`;
+}
+
+function formatDateTime(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleDateString("vi-VN", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function formatHandLabel(hand: string): string {
+  if (hand === "R") return "Tay phải";
+  if (hand === "L") return "Tay trái";
+  return "Hai tay";
+}
+
+export function AdminDashboard({
+  path,
+  navigate,
+  onAuth,
+}: {
+  path: string;
+  navigate: (to: string) => void;
+  onAuth: () => void;
+}) {
+  const qc = useQueryClient();
+  const [authUser, setAuthUser] = useState<AuthUserSession | null>(() => loadAuthSession());
+  const section = resolveAdminSection(path);
+  const [contentSection, setContentSection] = useState<ContentSection>("projects");
+
+  // Filters
+  const [userSearch, setUserSearch] = useState("");
+  const [roleFilter, setRoleFilter] = useState<"all" | RoleCode>("all");
+  const [planFilter, setPlanFilter] = useState<"all" | WalletPlan>("all");
+  const [jobStatusFilter, setJobStatusFilter] = useState<string>("all");
+  const [jobSearch, setJobSearch] = useState("");
+  const [contentSearch, setContentSearch] = useState("");
+
+  // Action states
+  const [roleBusyId, setRoleBusyId] = useState<number | null>(null);
+  const [cancelBusyId, setCancelBusyId] = useState<string | null>(null);
+  const [unloadBusy, setUnloadBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+
+  // Modals
+  const [walletTarget, setWalletTarget] = useState<MergedAdminUser | null>(null);
+  const [walletPlan, setWalletPlan] = useState<WalletPlan>("free");
+  const [walletDelta, setWalletDelta] = useState<string>("50");
+  const [walletSaving, setWalletSaving] = useState(false);
+
+  const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+
+  // Transient toast
+  const [toast, setToast] = useState<ToastState>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showToast = useCallback((message: string, tone: "ok" | "error" = "ok") => {
+    setToast({ message, tone });
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(null), 3400);
+  }, []);
+
+  useEffect(() => {
+    const unsub = subscribeAuthSession(() => setAuthUser(loadAuthSession()));
+    return () => {
+      unsub();
+      if (toastTimer.current) clearTimeout(toastTimer.current);
+    };
+  }, []);
+
+  const meUsageQuery = useQuery({
+    queryKey: ["usage-me", authUser?.user_id ?? "guest"],
+    queryFn: api.myUsage,
+    enabled: Boolean(authUser),
+    staleTime: 15_000,
+    retry: false,
+  });
+
+  const resolvedRole = (authUser?.role || meUsageQuery.data?.user?.role || "").toUpperCase();
+  const isAdmin = resolvedRole === "ADMIN";
+
+  const analyticsQuery = useQuery({
+    queryKey: ["admin-usage", authUser?.user_id],
+    queryFn: adminApi.getAnalytics,
+    enabled: isAdmin,
+    staleTime: 10_000,
+    retry: false,
+  });
+
+  const accountsQuery = useQuery({
+    queryKey: ["admin-accounts", authUser?.user_id],
+    queryFn: adminApi.listAccounts,
+    enabled: isAdmin,
+    staleTime: 15_000,
+    retry: false,
+  });
+
+  const jobsQuery = useQuery({
+    queryKey: ["admin-jobs", authUser?.user_id],
+    queryFn: adminApi.listJobs,
+    enabled: isAdmin,
+    refetchInterval: q =>
+      q.state.data?.some(j => j.state === "queued" || j.state === "running") ? 2500 : false,
+    retry: false,
+  });
+
+  const projectsQuery = useQuery({
+    queryKey: ["admin-projects", authUser?.user_id],
+    queryFn: adminApi.listProjects,
+    enabled: isAdmin,
+    staleTime: 10_000,
+    retry: false,
+  });
+
+  const configQuery = useQuery({
+    queryKey: ["config"],
+    queryFn: adminApi.getConfig,
+    enabled: isAdmin,
+    staleTime: 10_000,
+    retry: false,
+  });
+
+  const mergedUsers = useMemo(
+    () => mergeAccountsAndWallets(accountsQuery.data ?? [], analyticsQuery.data?.wallets ?? []),
+    [accountsQuery.data, analyticsQuery.data?.wallets],
+  );
+
+  const filteredUsers = useMemo(() => {
+    const q = userSearch.trim().toLowerCase();
+    return mergedUsers.filter(u => {
+      if (roleFilter !== "all" && u.role_code !== roleFilter) return false;
+      if (planFilter !== "all" && u.plan !== planFilter) return false;
+      if (!q) return true;
+      return u.email.toLowerCase().includes(q) || String(u.user_id).includes(q);
+    });
+  }, [mergedUsers, userSearch, roleFilter, planFilter]);
+
+  const activeJobs = useMemo(
+    () => (jobsQuery.data ?? []).filter(j => j.state === "queued" || j.state === "running"),
+    [jobsQuery.data],
+  );
+
+  const filteredLogs = useMemo(() => {
+    const logs = analyticsQuery.data?.recent_logs ?? [];
+    const q = jobSearch.trim().toLowerCase();
+    return logs.filter(log => {
+      if (jobStatusFilter !== "all" && log.status !== jobStatusFilter) return false;
+      if (!q) return true;
+      return (
+        (log.user_email || "").toLowerCase().includes(q) ||
+        log.job_kind.toLowerCase().includes(q) ||
+        log.project_id.toLowerCase().includes(q) ||
+        log.job_id.toLowerCase().includes(q)
+      );
+    });
+  }, [analyticsQuery.data?.recent_logs, jobStatusFilter, jobSearch]);
+
+  const filteredProjects = useMemo(() => {
+    const list = projectsQuery.data ?? [];
+    const q = contentSearch.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter(
+      p =>
+        p.title.toLowerCase().includes(q) ||
+        (p.owner_email || "").toLowerCase().includes(q) ||
+        p.id.toLowerCase().includes(q),
+    );
+  }, [projectsQuery.data, contentSearch]);
+
+  const filteredShares = useMemo(() => {
+    const list = analyticsQuery.data?.public_shares ?? [];
+    const q = contentSearch.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter(
+      s =>
+        s.title.toLowerCase().includes(q) ||
+        s.subtitle.toLowerCase().includes(q) ||
+        (s.owner_email || "").toLowerCase().includes(q) ||
+        s.token.toLowerCase().includes(q),
+    );
+  }, [analyticsQuery.data?.public_shares, contentSearch]);
+
+  const handleRefreshAll = async () => {
+    setRefreshing(true);
+    try {
+      await Promise.all([
+        analyticsQuery.refetch(),
+        accountsQuery.refetch(),
+        jobsQuery.refetch(),
+        projectsQuery.refetch(),
+        configQuery.refetch(),
+      ]);
+      showToast("Đã cập nhật dữ liệu quản trị mới nhất.");
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const handleUnloadEngine = async () => {
+    setUnloadBusy(true);
+    try {
+      await adminApi.unloadEngine();
+      await configQuery.refetch();
+      showToast("Đã giải phóng bộ nhớ mô hình AI khỏi GPU.");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Không thể giải phóng bộ nhớ GPU.", "error");
+    } finally {
+      setUnloadBusy(false);
+    }
+  };
+
+  const handleRoleChange = async (user: MergedAdminUser, nextRole: RoleCode) => {
+    if (user.role_code === nextRole) return;
+    if (authUser && user.user_id === authUser.user_id && nextRole !== "ADMIN") {
+      showToast("Không thể tự hạ quyền tài khoản quản trị đang đăng nhập.", "error");
+      return;
+    }
+    setRoleBusyId(user.user_id);
+    try {
+      await adminApi.updateAccountRole(user.user_id, nextRole);
+      await qc.invalidateQueries({ queryKey: ["admin-accounts"] });
+      showToast(`Đã cập nhật vai trò ${user.email} thành ${nextRole === "ADMIN" ? "Quản trị" : "Người dùng"}.`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Không cập nhật được vai trò.", "error");
+    } finally {
+      setRoleBusyId(null);
+    }
+  };
+
+  const openWalletModal = (user: MergedAdminUser) => {
+    setWalletTarget(user);
+    setWalletPlan(user.plan);
+    setWalletDelta("50");
+  };
+
+  const handleWalletSave = async () => {
+    if (!walletTarget || walletSaving) return;
+    const delta = Number.parseInt(walletDelta.trim() || "0", 10);
+    if (Number.isNaN(delta) || delta < -10000 || delta > 100000) {
+      showToast("Số credit điều chỉnh không hợp lệ (trong khoảng -10.000 đến 100.000).", "error");
+      return;
+    }
+    setWalletSaving(true);
+    try {
+      await adminApi.topupWallet(walletTarget.user_id, {
+        add_credits: delta,
+        plan: walletPlan,
+        email: walletTarget.email,
+      });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["admin-usage"] }),
+        qc.invalidateQueries({ queryKey: ["usage-me"] }),
+      ]);
+      showToast(`Đã cập nhật gói ${PLAN_LABELS[walletPlan]} và ví credit cho ${walletTarget.email}.`);
+      setWalletTarget(null);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Không cập nhật được ví credit.", "error");
+    } finally {
+      setWalletSaving(false);
+    }
+  };
+
+  const handleCancelJob = async (jobId: string) => {
+    setCancelBusyId(jobId);
+    try {
+      await adminApi.cancelJob(jobId);
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["admin-jobs"] }),
+        qc.invalidateQueries({ queryKey: ["admin-usage"] }),
+        qc.invalidateQueries({ queryKey: ["admin-projects"] }),
+      ]);
+      showToast("Đã gửi yêu cầu dừng tác vụ và hoàn credit tự động.");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Không thể dừng tác vụ.", "error");
+    } finally {
+      setCancelBusyId(null);
+    }
+  };
+
+  const handleCopyShareLink = async (token: string) => {
+    const shareUrl =
+      typeof window !== "undefined"
+        ? `${window.location.origin}/piano?share=${encodeURIComponent(token)}`
+        : `/piano?share=${encodeURIComponent(token)}`;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      showToast("Đã sao chép liên kết chia sẻ vào bộ nhớ tạm.");
+    } catch {
+      showToast(`Liên kết chia sẻ: ${shareUrl}`);
+    }
+  };
+
+  const handleConfirmDestructive = async () => {
+    if (!confirmAction || confirmBusy) return;
+    setConfirmBusy(true);
+    try {
+      if (confirmAction.kind === "delete-project") {
+        await adminApi.deleteProject(confirmAction.project.id);
+        await qc.invalidateQueries({ queryKey: ["admin-projects"] });
+        showToast(`Đã xóa dự án "${confirmAction.project.title}".`);
+      } else {
+        await adminApi.revokeShare(confirmAction.share.token);
+        await qc.invalidateQueries({ queryKey: ["admin-usage"] });
+        showToast(`Đã thu hồi liên kết chia sẻ "${confirmAction.share.title}".`);
+      }
+      setConfirmAction(null);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Thao tác thất bại.", "error");
+    } finally {
+      setConfirmBusy(false);
+    }
+  };
+
+  // Access control gate
+  if (!authUser) {
+    return (
+      <div className="admin-page">
+        <div className="admin-gate">
+          <section className="admin-gate-card">
+            <span className="admin-eyebrow">QUẢN TRỊ HỆ THỐNG</span>
+            <h2>Đăng nhập tài khoản Quản trị</h2>
+            <p>
+              Trang quản trị dùng để theo dõi chi phí GPU, quản lý người dùng, cấp gói credit và kiểm duyệt nội dung.
+              Hãy đăng nhập bằng tài khoản có quyền quản trị để tiếp tục.
+            </p>
+            <div className="admin-gate-actions">
+              <button type="button" className="admin-btn admin-btn-primary" onClick={onAuth}>
+                Đăng nhập
+              </button>
+              <button type="button" className="admin-btn" onClick={() => navigate("/")}>
+                Về trang chủ
+              </button>
+            </div>
+          </section>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isAdmin) {
+    return (
+      <div className="admin-page">
+        <div className="admin-gate">
+          <section className="admin-gate-card">
+            <span className="admin-eyebrow">PHÂN QUYỀN TRUY CẬP</span>
+            <h2>Không có quyền quản trị</h2>
+            <p>
+              Tài khoản <strong>{authUser.email}</strong> hiện đang có vai trò{" "}
+              <strong>{authUser.role || "USER"}</strong>. Chỉ tài khoản Quản trị viên mới được phép mở trang này.
+            </p>
+            <div className="admin-gate-actions">
+              <button type="button" className="admin-btn admin-btn-primary" onClick={() => navigate("/")}>
+                Quay lại không gian làm việc
+              </button>
+            </div>
+          </section>
+        </div>
+      </div>
+    );
+  }
+
+  if (path === "/admin/account") {
+    return <ProfilePage navigate={navigate} onAuth={onAuth} isAdminMode />;
+  }
+
+  const analytics = analyticsQuery.data;
+  const summary = analytics?.summary;
+  const practice = analytics?.practice_summary;
+  const sharesSummary = analytics?.shares_summary;
+  const accountsList = accountsQuery.data ?? [];
+  const verifiedCount = accountsList.filter(a => a.verify_status === "VERIFIED").length;
+  const adminCount = accountsList.filter(a => (a.role_code || "").toUpperCase() === "ADMIN").length;
+  const maxKindJobs = Math.max(1, ...(analytics?.breakdown_by_kind ?? []).map(b => b.jobs));
+  const maxBackendSec = Math.max(1, ...(analytics?.breakdown_by_backend ?? []).map(b => b.total_sec));
+
+  const parsedDelta = Number.parseInt(walletDelta.trim() || "0", 10);
+  const previewBalance = walletTarget
+    ? Math.max(0, walletTarget.credits_balance + (Number.isNaN(parsedDelta) ? 0 : parsedDelta))
+    : 0;
+
+  const meta = SECTION_META[section];
+
+  return (
+    <div className="admin-page">
+      <div className="admin-container">
+        <header className="admin-header">
+          <div className="admin-header-copy">
+            <h1>{meta.title}</h1>
+            <p>{meta.subtitle}</p>
+          </div>
+          <div className="admin-header-actions">
+            <div className="admin-engine-pill" title="Trạng thái hạ tầng xử lý AI hiện tại">
+              <span className={`admin-engine-dot ${configQuery.data?.busy || activeJobs.length > 0 ? "busy" : ""}`} />
+              <span>
+                {labelBackend(configQuery.data?.compute_backend)}
+                {configQuery.data?.loaded ? ` · Đang nạp ${configQuery.data.loaded}` : " · Sẵn sàng"}
+              </span>
+            </div>
+            {configQuery.data?.loaded && (
+              <button
+                type="button"
+                className="admin-btn"
+                disabled={unloadBusy}
+                onClick={() => void handleUnloadEngine()}
+              >
+                {unloadBusy ? "Đang giải phóng..." : "Giải phóng GPU"}
+              </button>
+            )}
+            <button
+              type="button"
+              className="admin-btn admin-btn-primary"
+              disabled={refreshing}
+              onClick={() => void handleRefreshAll()}
+            >
+              {refreshing ? "Đang tải..." : "Làm mới"}
+            </button>
+          </div>
+        </header>
+
+        {analyticsQuery.isError && (
+          <div className="admin-notice error" role="alert">
+            <span>
+              Không thể tải thống kê từ Cover Studio (:8100):{" "}
+              {analyticsQuery.error instanceof Error ? analyticsQuery.error.message : "Lỗi kết nối."}
+            </span>
+            <button type="button" className="admin-btn admin-btn-sm" onClick={() => void analyticsQuery.refetch()}>
+              Thử lại
+            </button>
+          </div>
+        )}
+
+        {/* SECTION 1: OVERVIEW */}
+        {section === "overview" && (
+          <>
+            <section className="admin-kpi-grid" aria-label="Chỉ số tổng quan">
+              <article className="admin-kpi-card">
+                <span className="admin-kpi-label">Tài khoản đăng ký</span>
+                <strong className="admin-kpi-value">
+                  {accountsQuery.isSuccess ? accountsList.length : (summary?.active_wallets ?? 0)}
+                </strong>
+                <span className="admin-kpi-meta">
+                  {accountsQuery.isSuccess
+                    ? `${verifiedCount} đã xác thực · ${adminCount} quản trị`
+                    : `${summary?.active_wallets ?? 0} ví đang hoạt động`}
+                </span>
+              </article>
+
+              <article className="admin-kpi-card">
+                <span className="admin-kpi-label">Tác vụ AI đã xử lý</span>
+                <strong className="admin-kpi-value">{summary?.total_jobs ?? 0}</strong>
+                <span className="admin-kpi-meta">
+                  {summary?.completed_jobs ?? 0} hoàn tất · {summary?.failed_jobs ?? 0} lỗi · {summary?.cancelled_jobs ?? 0} hủy
+                </span>
+              </article>
+
+              <article className="admin-kpi-card">
+                <span className="admin-kpi-label">Chi phí GPU ước tính</span>
+                <strong className="admin-kpi-value">{formatUsd(summary?.total_estimated_cost_usd ?? 0)}</strong>
+                <span className="admin-kpi-meta">
+                  TB {formatUsd(summary?.avg_cost_per_completed_job_usd ?? 0)} / tác vụ · {formatDuration(summary?.total_gpu_sec ?? 0)}
+                </span>
+              </article>
+
+              <article className="admin-kpi-card">
+                <span className="admin-kpi-label">Luyện tập &amp; Chia sẻ</span>
+                <strong className="admin-kpi-value">{practice?.total_sessions ?? 0} phiên</strong>
+                <span className="admin-kpi-meta">
+                  TB {practice?.avg_score ?? 0} điểm · {sharesSummary?.total_shares ?? 0} liên kết ({sharesSummary?.total_views ?? 0} lượt xem)
+                </span>
+              </article>
+            </section>
+
+            <section className="admin-two-col">
+              <article className="admin-card">
+                <div className="admin-card-head">
+                  <div>
+                    <h2>Phân bổ theo tác vụ AI</h2>
+                    <p>Số lượt chạy, thời gian xử lý và chi phí ước tính từng tính năng</p>
+                  </div>
+                  <span className="admin-badge lavender">
+                    {summary?.net_credits_consumed ?? 0} credit đã dùng
+                  </span>
+                </div>
+
+                {analytics?.breakdown_by_kind?.length ? (
+                  <div className="admin-bars">
+                    {analytics.breakdown_by_kind.map(row => (
+                      <div key={row.job_kind} className="admin-bar-item">
+                        <div className="admin-bar-row">
+                          <span className="admin-bar-name">{labelJobKind(row.job_kind)}</span>
+                          <span className="admin-bar-stats">
+                            {row.jobs} lượt · {formatDuration(row.total_sec)} · {formatUsd(row.total_cost_usd)}
+                          </span>
+                        </div>
+                        <div className="admin-bar-track">
+                          <div
+                            className="admin-bar-fill"
+                            style={{ width: `${Math.max(4, Math.round((row.jobs / maxKindJobs) * 100))}%` }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="admin-empty">Chưa có dữ liệu tác vụ AI nào được ghi nhận.</div>
+                )}
+              </article>
+
+              <article className="admin-card">
+                <div className="admin-card-head">
+                  <div>
+                    <h2>Hạ tầng tính toán &amp; Biểu phí Credit</h2>
+                    <p>Phân bổ thời gian GPU theo máy chủ thực thi và định mức credit</p>
+                  </div>
+                </div>
+
+                {analytics?.breakdown_by_backend?.length ? (
+                  <div className="admin-bars">
+                    {analytics.breakdown_by_backend.map(row => {
+                      const hourly = analytics.rates_usd_per_hour[row.compute_backend];
+                      return (
+                        <div key={row.compute_backend} className="admin-bar-item">
+                          <div className="admin-bar-row">
+                            <span className="admin-bar-name">
+                              {labelBackend(row.compute_backend)}
+                              {hourly != null ? ` (${formatUsd(hourly).slice(0, 5)}/giờ)` : ""}
+                            </span>
+                            <span className="admin-bar-stats">
+                              {row.jobs} lượt · {formatDuration(row.total_sec)} · {formatUsd(row.total_cost_usd)}
+                            </span>
+                          </div>
+                          <div className="admin-bar-track">
+                            <div
+                              className="admin-bar-fill secondary"
+                              style={{ width: `${Math.max(4, Math.round((row.total_sec / maxBackendSec) * 100))}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="admin-empty">Chưa có nhật ký sử dụng hạ tầng GPU.</div>
+                )}
+
+                {analytics?.credit_costs && (
+                  <div className="admin-rate-grid">
+                    {Object.entries(analytics.credit_costs).map(([kind, cost]) => (
+                      <div key={kind} className="admin-rate-chip">
+                        <span>{labelJobKind(kind)}</span>
+                        <strong>{cost} credit</strong>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </article>
+            </section>
+
+            <section className="admin-card">
+              <div className="admin-card-head">
+                <div>
+                  <h2>Hoạt động luyện tập Piano gần đây</h2>
+                  <p>
+                    {practice?.unique_learners ?? 0} học viên · Tổng thời lượng{" "}
+                    {formatDuration(practice?.total_practice_sec ?? 0)}
+                  </p>
+                </div>
+              </div>
+
+              {practice?.recent_sessions?.length ? (
+                <div className="admin-table-wrap">
+                  <table className="admin-table">
+                    <thead>
+                      <tr>
+                        <th>Học viên</th>
+                        <th>Bản nhạc</th>
+                        <th>Chế độ</th>
+                        <th>Điểm số</th>
+                        <th>Đúng nốt / Nhịp</th>
+                        <th>Thời lượng</th>
+                        <th>Thời gian</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {practice.recent_sessions.map(s => (
+                        <tr key={s.id}>
+                          <td>{s.user_email || "Khách"}</td>
+                          <td>
+                            <span className="admin-cell-title">{s.song_title || s.project_id || "Bài luyện"}</span>
+                          </td>
+                          <td>
+                            <span className="admin-badge lavender">
+                              {s.mode === "wait" ? "Chờ đúng phím" : "Giữ nhịp"} · {formatHandLabel(s.practice_hand)}
+                            </span>
+                          </td>
+                          <td className="admin-num">
+                            <span className={`admin-badge ${s.score_total >= 80 ? "ok" : s.score_total >= 55 ? "warn" : "danger"}`}>
+                              {s.score_total}/100
+                            </span>
+                          </td>
+                          <td className="admin-num">
+                            {s.pitch_accuracy}% / {s.timing_accuracy}%
+                          </td>
+                          <td className="admin-num">{formatDuration(s.duration_sec)}</td>
+                          <td className="admin-num">{formatDateTime(s.created_at)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="admin-empty">Chưa có phiên luyện tập nào được lưu từ người dùng.</div>
+              )}
+            </section>
+          </>
+        )}
+
+        {/* SECTION 2: USERS & ROLES */}
+        {section === "users" && (
+          <section className="admin-card">
+            {accountsQuery.isError && (
+              <div className="admin-notice" role="status">
+                <span>
+                  Không kết nối được dịch vụ tài khoản Django (:8000). Hiện chỉ hiển thị các ví credit đã phát sinh giao dịch.
+                </span>
+                <button type="button" className="admin-btn admin-btn-sm" onClick={() => void accountsQuery.refetch()}>
+                  Kết nối lại
+                </button>
+              </div>
+            )}
+
+            <div className="admin-toolbar">
+              <div className="admin-toolbar-group">
+                <input
+                  className="admin-input"
+                  value={userSearch}
+                  onChange={e => setUserSearch(e.target.value)}
+                  placeholder="Tìm theo email hoặc ID người dùng..."
+                  aria-label="Tìm kiếm tài khoản"
+                />
+                <select
+                  className="admin-select"
+                  value={roleFilter}
+                  onChange={e => setRoleFilter(e.target.value as "all" | RoleCode)}
+                  aria-label="Lọc theo vai trò"
+                >
+                  <option value="all">Tất cả vai trò</option>
+                  <option value="ADMIN">Quản trị viên</option>
+                  <option value="USER">Người dùng</option>
+                </select>
+                <select
+                  className="admin-select"
+                  value={planFilter}
+                  onChange={e => setPlanFilter(e.target.value as "all" | WalletPlan)}
+                  aria-label="Lọc theo gói dịch vụ"
+                >
+                  <option value="all">Tất cả gói</option>
+                  <option value="free">Miễn phí</option>
+                  <option value="pro">Pro</option>
+                  <option value="academy">Học viện</option>
+                </select>
+              </div>
+              <span className="admin-cell-sub">
+                Hiển thị {filteredUsers.length} / {mergedUsers.length} tài khoản
+              </span>
+            </div>
+
+            {filteredUsers.length ? (
+              <div className="admin-table-wrap">
+                <table className="admin-table">
+                  <thead>
+                    <tr>
+                      <th>Tài khoản</th>
+                      <th>Xác thực</th>
+                      <th>Vai trò</th>
+                      <th>Gói dịch vụ</th>
+                      <th>Số dư Credit</th>
+                      <th>Đã sử dụng</th>
+                      <th>Thao tác</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredUsers.map(u => {
+                      const isSelf = authUser.user_id === u.user_id;
+                      return (
+                        <tr key={u.user_id}>
+                          <td>
+                            <div className="admin-cell-main">
+                              <span className="admin-cell-title">
+                                {u.email} {isSelf ? "(Bạn)" : ""}
+                              </span>
+                              <span className="admin-cell-sub">
+                                ID {u.user_id}
+                                {u.create_time ? ` · Tạo ${formatDateTime(u.create_time)}` : ""}
+                              </span>
+                            </div>
+                          </td>
+                          <td>
+                            {u.verify_status === "VERIFIED" ? (
+                              <span className="admin-badge ok">Đã xác thực</span>
+                            ) : u.verify_status === "UNVERIFIED" ? (
+                              <span className="admin-badge warn">Chưa xác thực</span>
+                            ) : (
+                              <span className="admin-badge">Chưa đồng bộ</span>
+                            )}
+                          </td>
+                          <td>
+                            {u.has_django_account ? (
+                              <select
+                                className="admin-select admin-select-sm"
+                                value={u.role_code}
+                                disabled={roleBusyId === u.user_id || isSelf}
+                                aria-label={`Vai trò của ${u.email}`}
+                                title={isSelf ? "Không thể tự thay đổi quyền của chính mình" : "Đổi vai trò tài khoản"}
+                                onChange={e => void handleRoleChange(u, e.target.value as RoleCode)}
+                              >
+                                <option value="USER">Người dùng</option>
+                                <option value="ADMIN">Quản trị</option>
+                              </select>
+                            ) : (
+                              <span className={`admin-badge ${u.role_code === "ADMIN" ? "accent" : ""}`}>
+                                {u.role_code === "ADMIN" ? "Quản trị" : "Người dùng"}
+                              </span>
+                            )}
+                          </td>
+                          <td>
+                            <span
+                              className={`admin-badge ${
+                                u.plan === "academy" ? "accent" : u.plan === "pro" ? "lavender" : ""
+                              }`}
+                            >
+                              {PLAN_LABELS[u.plan] ?? u.plan}
+                            </span>
+                          </td>
+                          <td className="admin-num">
+                            <strong>{u.credits_balance.toLocaleString("vi-VN")}</strong>
+                          </td>
+                          <td className="admin-num">{u.credits_used.toLocaleString("vi-VN")}</td>
+                          <td>
+                            <button
+                              type="button"
+                              className="admin-btn admin-btn-sm"
+                              onClick={() => openWalletModal(u)}
+                            >
+                              Điều chỉnh ví
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="admin-empty">Không tìm thấy tài khoản nào khớp với bộ lọc hiện tại.</div>
+            )}
+          </section>
+        )}
+
+        {/* SECTION 3: JOBS & GPU LOGS */}
+        {section === "jobs" && (
+          <>
+            <section className="admin-card">
+              <div className="admin-card-head">
+                <div>
+                  <h2>Hàng đợi tác vụ AI đang chạy</h2>
+                  <p>Tự động cập nhật tiến độ mỗi 2,5 giây khi có tác vụ hoạt động</p>
+                </div>
+                <span className={`admin-badge ${activeJobs.length > 0 ? "accent" : "ok"}`}>
+                  {activeJobs.length > 0 ? `${activeJobs.length} tác vụ đang chạy` : "Hàng đợi trống"}
+                </span>
+              </div>
+
+              {activeJobs.length > 0 ? (
+                <div className="admin-queue-list">
+                  {activeJobs.map(job => {
+                    const st = labelStatus(job.state);
+                    const pct = job.progress != null ? Math.round(Math.max(0, Math.min(1, job.progress)) * 100) : null;
+                    return (
+                      <div key={job.id} className="admin-queue-row">
+                        <div className="admin-queue-info">
+                          <div className="admin-queue-title">
+                            <span>{labelJobKind(job.kind)}</span>
+                            <span className={`admin-badge ${st.tone}`}>{st.text}</span>
+                            <span className="admin-cell-sub">{labelBackend(job.compute_backend)}</span>
+                          </div>
+                          <span className="admin-cell-sub">
+                            {job.message || "Đang xử lý..."}
+                            {job.project ? ` · Dự án ${job.project}` : ""}
+                            {pct != null ? ` · ${pct}%` : ""}
+                          </span>
+                          {pct != null && (
+                            <div className="admin-progress-bar">
+                              <div className="admin-progress-fill" style={{ width: `${pct}%` }} />
+                            </div>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          className="admin-btn admin-btn-sm admin-btn-danger"
+                          disabled={cancelBusyId === job.id}
+                          onClick={() => void handleCancelJob(job.id)}
+                        >
+                          {cancelBusyId === job.id ? "Đang dừng..." : "Dừng tác vụ"}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="admin-empty">Hiện không có tác vụ AI nào đang chờ hoặc đang thực thi.</div>
+              )}
+            </section>
+
+            <section className="admin-card">
+              <div className="admin-card-head">
+                <div>
+                  <h2>Nhật ký thực thi GPU gần đây</h2>
+                  <p>Hiển thị tối đa 100 tác vụ gần nhất kèm chi phí ước tính và hoàn credit</p>
+                </div>
+              </div>
+
+              <div className="admin-toolbar">
+                <div className="admin-toolbar-group">
+                  <input
+                    className="admin-input"
+                    value={jobSearch}
+                    onChange={e => setJobSearch(e.target.value)}
+                    placeholder="Lọc theo email, loại tác vụ hoặc mã dự án..."
+                    aria-label="Tìm trong nhật ký GPU"
+                  />
+                  <select
+                    className="admin-select"
+                    value={jobStatusFilter}
+                    onChange={e => setJobStatusFilter(e.target.value)}
+                    aria-label="Lọc theo trạng thái tác vụ"
+                  >
+                    <option value="all">Tất cả trạng thái</option>
+                    <option value="done">Hoàn tất</option>
+                    <option value="running">Đang chạy</option>
+                    <option value="queued">Đang chờ</option>
+                    <option value="error">Lỗi</option>
+                    <option value="cancelled">Đã hủy</option>
+                  </select>
+                </div>
+                <span className="admin-cell-sub">{filteredLogs.length} bản ghi</span>
+              </div>
+
+              {filteredLogs.length ? (
+                <div className="admin-table-wrap">
+                  <table className="admin-table">
+                    <thead>
+                      <tr>
+                        <th>Thời gian</th>
+                        <th>Người dùng</th>
+                        <th>Tác vụ</th>
+                        <th>Hạ tầng</th>
+                        <th>Trạng thái</th>
+                        <th>Thời lượng</th>
+                        <th>Chi phí</th>
+                        <th>Credit</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredLogs.map(log => {
+                        const st = labelStatus(log.status);
+                        return (
+                          <tr key={log.job_id}>
+                            <td className="admin-num">{formatDateTime(log.created_at)}</td>
+                            <td>
+                              <div className="admin-cell-main">
+                                <span className="admin-cell-title">{log.user_email || "Khách"}</span>
+                                {log.project_id && <span className="admin-cell-sub">{log.project_id}</span>}
+                              </div>
+                            </td>
+                            <td>{labelJobKind(log.job_kind)}</td>
+                            <td>{labelBackend(log.compute_backend)}</td>
+                            <td>
+                              <span className={`admin-badge ${st.tone}`}>{st.text}</span>
+                              {log.error && (
+                                <span className="admin-error-detail" title={log.error}>
+                                  {log.error}
+                                </span>
+                              )}
+                            </td>
+                            <td className="admin-num">{formatDuration(log.duration_sec)}</td>
+                            <td className="admin-num">{formatUsd(log.estimated_cost_usd)}</td>
+                            <td className="admin-num">
+                              {log.credits_refunded > 0
+                                ? `Hoàn ${log.credits_refunded}`
+                                : log.credits_charged > 0
+                                  ? `-${log.credits_charged}`
+                                  : "0"}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="admin-empty">Không có nhật ký GPU nào phù hợp với bộ lọc.</div>
+              )}
+            </section>
+          </>
+        )}
+
+        {/* SECTION 4: CONTENT & PUBLIC SHARES */}
+        {section === "content" && (
+          <section className="admin-card">
+            <div className="admin-toolbar">
+              <div className="admin-segmented" role="tablist" aria-label="Phân mục nội dung">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={contentSection === "projects"}
+                  className={contentSection === "projects" ? "active" : ""}
+                  onClick={() => setContentSection("projects")}
+                >
+                  Dự án ({projectsQuery.data?.length ?? 0})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={contentSection === "shares"}
+                  className={contentSection === "shares" ? "active" : ""}
+                  onClick={() => setContentSection("shares")}
+                >
+                  Liên kết chia sẻ ({sharesSummary?.total_shares ?? 0})
+                </button>
+              </div>
+              <input
+                className="admin-input"
+                value={contentSearch}
+                onChange={e => setContentSearch(e.target.value)}
+                placeholder={
+                  contentSection === "projects"
+                    ? "Tìm dự án theo tên hoặc chủ sở hữu..."
+                    : "Tìm liên kết theo tên bài hoặc tác giả..."
+                }
+                aria-label="Tìm kiếm nội dung"
+              />
+            </div>
+
+            {contentSection === "projects" ? (
+              filteredProjects.length ? (
+                <div className="admin-table-wrap">
+                  <table className="admin-table">
+                    <thead>
+                      <tr>
+                        <th>Tên dự án</th>
+                        <th>Chủ sở hữu</th>
+                        <th>Bản phối</th>
+                        <th>Trạng thái</th>
+                        <th>Ngày tạo</th>
+                        <th>Thao tác</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredProjects.map(project => {
+                        const status = project.busy
+                          ? { text: "Đang xử lý", tone: "accent" as const }
+                          : project.transcribe?.state === "error"
+                            ? { text: "Lỗi tách nốt", tone: "danger" as const }
+                            : project.takes > 0
+                              ? { text: "Đã có bản phối", tone: "ok" as const }
+                              : { text: "Bản nháp", tone: "warn" as const };
+                        return (
+                          <tr key={project.id}>
+                            <td>
+                              <div className="admin-cell-main">
+                                <span className="admin-cell-title">{project.title}</span>
+                                <span className="admin-cell-sub">{project.id}</span>
+                              </div>
+                            </td>
+                            <td>{project.owner_email || (project.owner_id != null ? `ID ${project.owner_id}` : "Khách")}</td>
+                            <td className="admin-num">
+                              {project.takes} bản phối
+                              {project.favorites > 0 ? ` · ${project.favorites} yêu thích` : ""}
+                            </td>
+                            <td>
+                              <span className={`admin-badge ${status.tone}`}>{status.text}</span>
+                            </td>
+                            <td className="admin-num">{formatDateTime(project.created)}</td>
+                            <td>
+                              <button
+                                type="button"
+                                className="admin-btn admin-btn-sm admin-btn-danger"
+                                disabled={project.busy}
+                                title={project.busy ? "Đang xử lý, hãy dừng tác vụ trước khi xóa" : "Xóa dự án"}
+                                onClick={() => setConfirmAction({ kind: "delete-project", project })}
+                              >
+                                Xóa
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="admin-empty">Chưa có dự án nào trong hệ thống.</div>
+              )
+            ) : filteredShares.length ? (
+              <div className="admin-table-wrap">
+                <table className="admin-table">
+                  <thead>
+                    <tr>
+                      <th>Bản nhạc chia sẻ</th>
+                      <th>Người tạo</th>
+                      <th>Độ khó / Công thái học</th>
+                      <th>Lượt xem</th>
+                      <th>Ngày tạo</th>
+                      <th>Thao tác</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredShares.map(share => (
+                      <tr key={share.token}>
+                        <td>
+                          <div className="admin-cell-main">
+                            <span className="admin-cell-title">{share.title}</span>
+                            <span className="admin-cell-sub">
+                              {share.subtitle || share.take_id} · Mã {share.token}
+                            </span>
+                          </div>
+                        </td>
+                        <td>{share.owner_email || "Khách"}</td>
+                        <td className="admin-num">
+                          {share.difficulty_score != null ? `${share.difficulty_score.toFixed(1)}/10` : "—"}
+                          {share.ergonomic_score != null ? ` · ${share.ergonomic_score}/100` : ""}
+                        </td>
+                        <td className="admin-num">
+                          <strong>{share.views}</strong>
+                        </td>
+                        <td className="admin-num">{formatDateTime(share.created_at)}</td>
+                        <td>
+                          <div className="admin-row-actions">
+                            <button
+                              type="button"
+                              className="admin-btn admin-btn-sm"
+                              onClick={() => void handleCopyShareLink(share.token)}
+                            >
+                              Sao chép link
+                            </button>
+                            <button
+                              type="button"
+                              className="admin-btn admin-btn-sm admin-btn-danger"
+                              onClick={() => setConfirmAction({ kind: "revoke-share", share })}
+                            >
+                              Thu hồi
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="admin-empty">Chưa có liên kết chia sẻ công khai nào đang hoạt động.</div>
+            )}
+          </section>
+        )}
+      </div>
+
+      {/* WALLET / PLAN MODAL */}
+      {walletTarget && typeof document !== "undefined" && createPortal(
+        <div
+          className="admin-modal-backdrop"
+          onMouseDown={e => {
+            if (e.target === e.currentTarget && !walletSaving) setWalletTarget(null);
+          }}
+        >
+          <section className="admin-modal" role="dialog" aria-modal="true" aria-label="Điều chỉnh ví credit và gói dịch vụ">
+            <header className="admin-modal-head">
+              <div>
+                <h3>Điều chỉnh ví &amp; gói dịch vụ</h3>
+                <p>
+                  {walletTarget.email} · ID {walletTarget.user_id}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="admin-modal-close"
+                disabled={walletSaving}
+                onClick={() => setWalletTarget(null)}
+                aria-label="Đóng"
+              >
+                ×
+              </button>
+            </header>
+
+            <div className="admin-modal-body">
+              <div className="admin-field">
+                <label htmlFor="admin-plan-select">Gói dịch vụ</label>
+                <select
+                  id="admin-plan-select"
+                  className="admin-select"
+                  value={walletPlan}
+                  onChange={e => setWalletPlan(e.target.value as WalletPlan)}
+                >
+                  <option value="free">Miễn phí (100 credit/tháng)</option>
+                  <option value="pro">Pro (500 credit/tháng)</option>
+                  <option value="academy">Học viện (3.000 credit/tháng)</option>
+                </select>
+              </div>
+
+              <div className="admin-field">
+                <label htmlFor="admin-credit-input">Cộng hoặc trừ Credit AI (nhập 0 nếu chỉ đổi gói)</label>
+                <div className="admin-preset-row">
+                  {CREDIT_PRESETS.map(amount => {
+                    const str = String(amount);
+                    return (
+                      <button
+                        key={amount}
+                        type="button"
+                        className={`admin-preset-chip ${walletDelta === str ? "active" : ""}`}
+                        onClick={() => setWalletDelta(str)}
+                      >
+                        {amount > 0 ? `+${amount}` : amount}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    className={`admin-preset-chip ${walletDelta === "0" ? "active" : ""}`}
+                    onClick={() => setWalletDelta("0")}
+                  >
+                    Chỉ đổi gói
+                  </button>
+                </div>
+                <input
+                  id="admin-credit-input"
+                  className="admin-input"
+                  type="number"
+                  value={walletDelta}
+                  onChange={e => setWalletDelta(e.target.value)}
+                  min={-10000}
+                  max={100000}
+                />
+              </div>
+
+              <div className="admin-balance-preview">
+                <span>Số dư sau cập nhật</span>
+                <strong>
+                  {walletTarget.credits_balance.toLocaleString("vi-VN")} → {previewBalance.toLocaleString("vi-VN")} credit
+                </strong>
+              </div>
+            </div>
+
+            <footer className="admin-modal-foot">
+              <button
+                type="button"
+                className="admin-btn admin-btn-ghost"
+                disabled={walletSaving}
+                onClick={() => setWalletTarget(null)}
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                className="admin-btn admin-btn-primary"
+                disabled={walletSaving}
+                onClick={() => void handleWalletSave()}
+              >
+                {walletSaving ? "Đang lưu..." : "Lưu thay đổi"}
+              </button>
+            </footer>
+          </section>
+        </div>,
+        document.body,
+      )}
+
+      {/* DESTRUCTIVE CONFIRMATION MODAL */}
+      {confirmAction && typeof document !== "undefined" && createPortal(
+        <div
+          className="admin-modal-backdrop"
+          onMouseDown={e => {
+            if (e.target === e.currentTarget && !confirmBusy) setConfirmAction(null);
+          }}
+        >
+          <section className="admin-modal" role="dialog" aria-modal="true" aria-label="Xác nhận thao tác">
+            <header className="admin-modal-head">
+              <div>
+                <h3>
+                  {confirmAction.kind === "delete-project"
+                    ? "Xóa dự án này?"
+                    : "Thu hồi liên kết chia sẻ?"}
+                </h3>
+                <p>Thao tác này không thể hoàn tác.</p>
+              </div>
+              <button
+                type="button"
+                className="admin-modal-close"
+                disabled={confirmBusy}
+                onClick={() => setConfirmAction(null)}
+                aria-label="Đóng"
+              >
+                ×
+              </button>
+            </header>
+
+            <div className="admin-modal-body">
+              {confirmAction.kind === "delete-project" ? (
+                <p className="admin-cell-sub">
+                  Toàn bộ tệp âm thanh, MIDI, bản phối và bản nhạc của dự án{" "}
+                  <strong>{confirmAction.project.title}</strong> sẽ bị xóa khỏi hệ thống.
+                </p>
+              ) : (
+                <p className="admin-cell-sub">
+                  Liên kết công khai của bản nhạc <strong>{confirmAction.share.title}</strong> (mã{" "}
+                  <code>{confirmAction.share.token}</code>) sẽ ngừng hoạt động ngay lập tức.
+                </p>
+              )}
+            </div>
+
+            <footer className="admin-modal-foot">
+              <button
+                type="button"
+                className="admin-btn admin-btn-ghost"
+                disabled={confirmBusy}
+                onClick={() => setConfirmAction(null)}
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                className="admin-btn admin-btn-danger"
+                disabled={confirmBusy}
+                onClick={() => void handleConfirmDestructive()}
+              >
+                {confirmBusy
+                  ? "Đang xử lý..."
+                  : confirmAction.kind === "delete-project"
+                    ? "Xác nhận xóa"
+                    : "Xác nhận thu hồi"}
+              </button>
+            </footer>
+          </section>
+        </div>,
+        document.body,
+      )}
+
+      {toast && typeof document !== "undefined" && createPortal(
+        <div className={`admin-toast ${toast.tone === "error" ? "error" : ""}`} role="status">
+          {toast.message}
+        </div>,
+        document.body,
+      )}
+    </div>
+  );
+}
+
+export default AdminDashboard;

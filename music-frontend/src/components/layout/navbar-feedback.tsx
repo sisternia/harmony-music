@@ -1,5 +1,6 @@
 import type { CSSProperties, MouseEvent } from "react";
 import { createRoot } from "react-dom/client";
+import { loadUserPreferences } from "@/features/user/profile/preferences";
 import { colors } from "@/theme/colors";
 import Icon from "../ui/Icon";
 import "./navbar-feedback.css";
@@ -16,6 +17,7 @@ const notes = [
 // Own a short-lived body layer so feedback can finish after the route unmounts.
 // Capture click once for mouse, touch, Enter and Space without delaying navigation.
 export function playNavbarFeedback(event: MouseEvent<HTMLElement>) {
+  if (!loadUserPreferences().navbarFeedbackEnabled) return;
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   const target = event.target instanceof Element ? event.target.closest("button") : null;
   if (!(target instanceof HTMLButtonElement) || target.disabled || !event.currentTarget.contains(target)) return;

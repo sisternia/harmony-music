@@ -2,7 +2,7 @@
 // カバーは原曲の時間軸の上に生成しているので、同じ秒で並べればそのまま重なる。
 // テイクを切り替えても再生位置はそのままなので、同じ所を聴き比べられる。
 import { CacheStorage, Scheduler, SplendidGrandPiano, audioBufferToWav16, renderOffline, type Smplr, type StopFn } from "smplr";
-import type { CoverNote } from "../api";
+import { fetchMedia, type CoverNote } from "../api";
 
 const LOOKAHEAD = 0.3; // 何秒先までの音を予約するか
 const TICK_MS = 25;
@@ -110,7 +110,8 @@ export class Player {
     this.originalLoading = true;
     this.emit();
     try {
-      const res = await fetch(url);
+      const res = await fetchMedia(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText}`);
       const buffer = await this.ctx.decodeAudioData(await res.arrayBuffer());
       if (this.originalUrl === url) {
         this.original = buffer;
@@ -118,7 +119,7 @@ export class Player {
         this.trimLoop();
       }
     } catch (e) {
-      console.warn("音源を読めませんでした", e);
+      console.warn("Không tải được nhạc gốc (Original):", e);
     } finally {
       if (this.originalUrl === url) this.originalLoading = false;
       this.emit();
