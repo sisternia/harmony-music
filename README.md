@@ -1,167 +1,116 @@
-# music-cover
+# Harmony Auralis — AI Music Arrangement, Lyrics Songscription & Interactive Piano Studio
 
-**Generate piano covers of pop songs as MIDI.** The system first transcribes an audio track into multi-instrument MIDI using [tsumugi](https://github.com/anime-song/tsumugi), then generates an arrangement using an autoregressive piano model pretrained on ~3,000 hours of piano performances.
+**Harmony Auralis** là nền tảng âm nhạc ứng dụng Trí tuệ Nhân tạo (AI) hỗ trợ chuyển soạn Piano Cover từ âm thanh/MIDI, tinh chỉnh MIDI thông minh (**Smart MIDI Repair**), bóc tách lời bài hát đa ngôn ngữ kèm karaoke đồng bộ (**Songscription**), xuất bản nhạc 2 khuông (**MusicXML / PDF**), và luyện tập trực tiếp trên **Đàn Piano 88 phím tương tác**.
 
-[日本語 README](docs/README_ja.md) | [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) | [![Model on Hugging Face](https://huggingface.co/datasets/huggingface/badges/resolve/main/model-on-hf-sm.svg)](https://huggingface.co/anime-song/tsumugi-piano-cover-v2) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/anime-song/tsumugi-piano-cover/blob/main/notebooks/cover_studio_colab_en.ipynb)
-
-- 🎹 **Aligned to Original Timeline**: Play back covers synchronously with the original audio track.
-- 🎚️ **Controllable Arrangements**: Fine-tune fidelity to the source, dynamics, fills, pitch range, and performer styles.
-- 🔁 **Cover Studio**: Interactive web UI for iterative generation, comparing takes, and inpainting/regenerating from any point.
-
-## 📢 Updates
-
-- **2026-10-21 — Sheet music from covers** (`piano_perf2score/` in [anime-song/tsumugi-piano-cover-v2](https://huggingface.co/anime-song/tsumugi-piano-cover-v2))
-  - A V2 cover can now be turned into a two-staff piano score (MusicXML), with bar lines on the beats of the original, chord symbols, and tempo markings.
-  - In Cover Studio, open a take and press **Make score**. The score is drawn in the browser ([Verovio](https://www.verovio.org/)), so no notation software is needed; download it as MusicXML or print it to PDF.
-- **2026-10-20 — V2 released** ([anime-song/tsumugi-piano-cover-v2](https://huggingface.co/anime-song/tsumugi-piano-cover-v2))
-  - **Fewer rhythm breakdowns**: covers are now generated bar by bar on the beat grid estimated by [SheetSage2-Refined](https://huggingface.co/anime-song/SheetSage2-Refined).
-  - **Closer to the original**: the melody is reproduced more faithfully, because the model also reads the SheetSage2-Refined melody and audio features of the original recording.
-  - Cover Studio and the Colab notebooks use V2 by default. V1 can still be selected, and works with a MIDI file alone (V2 needs the original audio).
-  - The API, architecture, and training sections below describe V1. See the [V2 model card](https://huggingface.co/anime-song/tsumugi-piano-cover-v2) for V2 usage and details.
+Dự án được phát triển phục vụ **Đồ án Tốt nghiệp CNTT / AI** đồng thời định hướng **Khởi nghiệp Đổi mới Sáng tạo** trong lĩnh vực Music-Tech & EdTech.
 
 ---
 
-## Quick Start
+## 1. Kiến trúc & Phân tách Đóng góp (Minh bạch Khoa học)
 
-### Google Colab
+Để đảm bảo tính minh bạch học thuật và pháp lý sở hữu trí tuệ, dự án phân tách rõ giữa **nền tảng mã nguồn mở kế thừa** và **các module lõi do nhóm tự thiết kế & phát triển**:
 
-The fastest way to get started is the Colab notebook ([English](https://colab.research.google.com/github/anime-song/tsumugi-piano-cover/blob/main/notebooks/cover_studio_colab_en.ipynb) / [日本語](https://colab.research.google.com/github/anime-song/tsumugi-piano-cover/blob/main/notebooks/cover_studio_colab_ja.ipynb)). Select a GPU runtime, run the first cell, and open **Cover Studio** to transcribe, generate, compare, and download covers directly from your browser.
+| Nhóm | Thành phần | Mô tả & Đóng góp |
+| --- | --- | --- |
+| **Tự phát triển (Harmony Auralis Core)** | **Smart MIDI Repair Engine** (`midi_repair.py`, `SmartMidiRepair.tsx`) | Phân tích 7 nhóm lỗi MIDI, chấm điểm 4 trục (*Cleanliness, Playability, Timing, Expression*), preview A/B không phá hủy và sửa tay từng nốt. |
+| **Tự phát triển** | **Songscription & Vocal Recovery Pipeline** (`music_asr_engine.py`, `vocal_recovery.py`, `lyrics_service.py`, `Songscription.tsx`) | Tách vocal BS-RoFormer, nhận diện lời đa ngôn ngữ bằng **Qwen3-ASR 1.7B** + căn chỉnh từng từ bằng Whisper (hỗ trợ tiếng Việt, giữ ad-lib/scat), đồng bộ sân khấu YouTube & hàng đợi duyệt câu nghi ngờ. |
+| **Tự phát triển** | **Unified JWT Auth, Multi-Tenant & GPU Metering** (`apps/accounts/`, `roles_permissions/`, `auth_guard.py`, `usage_store.py`) | Xác thực JWT thống nhất giữa Django (`:8000`) & FastAPI (`:8100`), cô lập dữ liệu theo `owner_id`, ví Credit tự động hoàn tiền khi lỗi, và **Admin Unit Economics Dashboard** đo chi phí GPU theo giây. |
+| **Tự phát triển** | **Serverless GPU Offloading** (`modal_app.py`, `modal_client.py`) | Triển khai toàn bộ mô hình nặng lên Modal NVIDIA L4 pay-per-second giúp web/mobile chạy mượt trên máy không có GPU cục bộ. |
+| **Tự phát triển** | **Interactive 88-Key Piano & Studio Ecosystem** (`music-frontend/src/`) | Ứng dụng đa nền tảng Expo Router (Web/Android/iOS), đàn Piano 88 phím kèm Waterfall, Sheet Verovio WASM, nối 1-chạm từ bản phối Studio sang tập đàn. |
+| **Nền tảng kế thừa (Open-Source Foundation)** | `piano_ar/`, `piano_cover/`, `piano_perf2score/`, `piano_score/`, `tsumugi`, `SheetSage2-Refined` | Kế thừa từ [anime-song/tsumugi-piano-cover](https://github.com/anime-song/tsumugi-piano-cover) (mã nguồn MIT) để tạo bản phối piano autoregressive và dựng bản nhạc MusicXML ban đầu. |
 
-### Local Installation
+---
 
-Requires Python 3.12 and an NVIDIA GPU (CPU is supported but significantly slower).
+## 2. Kiến trúc Hệ thống
 
-```bash
-git clone https://github.com/anime-song/tsumugi-piano-cover.git
-cd tsumugi-piano-cover
-python -m venv .venv
-.venv/bin/pip install -r music-backend/requirements.txt     # Windows: .venv\Scripts\pip
-.venv/bin/pip install -e ./music-backend
-# Windows: .venv\Scripts\pip install -e .\music-backend
-.venv/bin/python -m cover_studio --host 0.0.0.0
-# Windows: .\.venv\Scripts\python -m cover_studio --host 0.0.0.0
-```
+| Dịch vụ | Mã nguồn | Cổng mặc định | Vai trò |
+| --- | --- | --- | --- |
+| **Accounts & RBAC Service** (Django + DRF + SimpleJWT) | `music-backend/apps/accounts/`, `roles_permissions/`, `config/` | `127.0.0.1:8000` | Đăng ký, xác thực OTP email, đăng nhập, cấp & gia hạn JWT kèm `role`, quản trị phân quyền Admin/User. |
+| **Cover Studio & AI Gateway** (FastAPI + SQLite Metering) | `music-backend/apps/cover_studio/` | `127.0.0.1:8100` | Quản lý dự án (cô lập `owner_id`), Smart MIDI Repair, Songscription, ví Credit & đo chi phí GPU (`/api/usage/me`, `/api/admin/usage`), điều phối Modal GPU L4. |
+| **Serverless GPU Workers** (Modal NVIDIA L4) | `music-backend/apps/cover_studio/modal_app.py` | Cloud Serverless | Chạy BS-RoFormer, Qwen3-ASR 1.7B, Whisper Large v3, Tsumugi AMT, SheetSage2, Piano Cover V2, Perf2Score. |
+| **Cross-Platform Client** (Expo Router + React + Verovio) | `music-frontend/src/` | `localhost:8081` | Studio phối khí, Smart MIDI Repair, Songscription Karaoke, Đàn Piano 88 phím, bảng Credit & Unit Economics. |
 
-Model weights are downloaded automatically from Hugging Face on the first run. The backend can serve its prebuilt web app from GitHub Releases without Node.js. For local web development, run the Expo frontend as described below.
+---
 
-### Expo app
+## 3. Hướng dẫn Chạy Dự án Cục bộ (Quick Start)
 
-The backend command starts the API at port `8100` without opening a browser. To open the Studio UI, run Expo separately; it serves the app at `http://localhost:8081` (or through its QR code on a phone):
+Yêu cầu: Python 3.11–3.12, Node.js 20+, FFmpeg/FFprobe.
+
+### Bước 1 — Cài đặt & chạy Accounts Service (Django `:8000`)
 
 ```powershell
-cd .\music-frontend
+cd music-backend
+copy .env.example .env
+python -m pip install -r requirements-accounts.txt
+python manage.py migrate
+python manage.py runserver 127.0.0.1:8000
+```
+
+Tạo tài khoản Admin (để xem **Admin · Unit Economics Dashboard**):
+
+```powershell
+python manage.py create_account_admin admin@harmonyauralis.vn
+```
+
+### Bước 2 — Chạy Cover Studio API (FastAPI `:8100`)
+
+Từ thư mục gốc dự án (dùng chung `SECRET_KEY` trong `music-backend/.env` để xác thực JWT phát hành từ Django):
+
+```powershell
+python -m pip install -r music-backend/requirements.txt
+python -m pip install -e .\music-backend --no-deps
+python -m cover_studio --host 0.0.0.0
+```
+
+*(Tùy chọn Serverless GPU)*: Đặt `USE_MODAL_GPU=true`, `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET` trong `music-backend/.env` và triển khai worker bằng:
+
+```powershell
+modal deploy music-backend/apps/cover_studio/modal_app.py
+```
+
+### Bước 3 — Chạy Frontend (Expo Web `:8081`)
+
+```powershell
+cd music-frontend
 npm ci
 npm start
 ```
 
-`npm start` serves the web app at `http://localhost:8081`. For the native app and Expo QR code, run `npm run start:native`. For a physical phone, Expo uses the computer's LAN address for the backend by default. Set `EXPO_PUBLIC_API_URL=http://<computer-lan-ip>:8100` in `music-frontend/.env.local` only if you need to override it. The interface is bundled into Expo through [Expo DOM components](https://docs.expo.dev/guides/dom-components/).
+Mở trình duyệt tại `http://localhost:8081`. Để dùng cho điện thoại cùng mạng LAN, đặt `EXPO_PUBLIC_API_URL=http://<LAN-IP>:8100` và `EXPO_PUBLIC_ACCOUNTS_API_URL=http://<LAN-IP>:8000` trong `music-frontend/.env.local`.
 
-To enable audio transcription within Cover Studio, set up tsumugi in `.tsumugi/tsumugi`:
+---
 
-```bash
-git clone https://github.com/anime-song/tsumugi.git .tsumugi/tsumugi
-cd .tsumugi/tsumugi
-uv sync --locked --extra stem
+## 4. Kiểm thử Tự động (Testing & Quality Checks)
+
+```powershell
+# 1. Kiểm thử Accounts & RBAC (Django)
+cd music-backend
+python manage.py test apps.accounts apps.roles_permissions
+
+# 2. Kiểm thử Cover Studio, Auth/Ownership, GPU Metering, Smart MIDI Repair & Songscription
+cd ..
+python -m unittest discover -s music-backend/tests -p "test_*.py"
+
+# 3. Kiểm thử TypeScript, Theme Tokens & Frontend Logic
+cd music-frontend
+npm run typecheck
+npm run theme:check
+node scripts/lyrics-playback.test.cjs
+node scripts/songscription-models.test.cjs
 ```
 
-Cover Studio automatically detects tsumugi and runs it using tsumugi's Python environment (custom path configurable via `--tsumugi-dir`). On Windows, torchcodec requires shared FFmpeg libraries; place them in `.tsumugi/ffmpeg-shared/bin` or specify `--ffmpeg-dir`. If you already have a transcribed MIDI file, you can upload it directly with the audio without installing tsumugi.
-
 ---
 
-## Cover Studio
+## 5. Bản quyền, Pháp lý & Lộ trình Thương mại hóa (Startup IP Strategy)
 
-The shared Cover Studio UI in `music-frontend/src/` contains the piano roll, synchronized audio/MIDI playback, generation controls, style learning, take comparison, and score viewer.
+> **Lưu ý quan trọng về Giấy phép (License Compliance):**
+> - **Mã nguồn Harmony Auralis & phần kế thừa**: [MIT License](LICENSE).
+> - **Trọng số mô hình nghiên cứu giai đoạn Prototype**: Trọng số công khai `tsumugi-piano-cover` V1/V2 và `SheetSage2-Refined` hiện mang giấy phép **CC BY-NC 4.0 (Non-Commercial Use Only)** — chỉ được dùng cho nghiên cứu, học thuật và trình diễn Đồ án Tốt nghiệp.
+> - **Lộ trình Go-to-Market hợp pháp (Commercial-Safe)**:
+>   1. **Dữ liệu đầu vào hợp pháp (BYO Audio)**: Luồng sản phẩm thương mại ưu tiên tệp âm thanh bản quyền của người dùng, bản thu sáng tác cá nhân, học liệu giáo viên và nhạc Public Domain; liên kết YouTube chỉ đóng vai trò phát tham chiếu (Embed Stage).
+>   2. **Thay thế trọng số thương mại (Pluggable Model Adapter)**: Kiến trúc `Engine` hỗ trợ nạp checkpoint độc lập — giai đoạn thương mại hóa sẽ huấn luyện/chưng cất trọng số riêng trên tập dữ liệu cho phép thương mại (như MAESTRO / CC0 / dữ liệu hợp tác nghệ sĩ) kết hợp với **Smart MIDI Repair** & **Qwen3-ASR (Apache-2.0)** hoàn toàn hợp pháp cho kinh doanh.
 
----
-
-## Python API & CLI
-
-```python
-from piano_cover.generate import CoverParams, generate_covers, prepare_source
-from piano_cover.model import CoverModel
-
-model = CoverModel.from_pretrained(device="cuda")  # anime-song/tsumugi-piano-cover
-source = prepare_source("song.mid", model.tokenizer, model.config)  # tsumugi multi-track MIDI
-cover = generate_covers(model, source, CoverParams(seconds=60, fill=2.5))[0]
-model.tokenizer.events_to_midi(cover.events, "cover.mid")
-```
-
-```bash
-python -m piano_cover.generate --checkpoint anime-song/tsumugi-piano-cover --source song.mid --seconds 60
-python -m piano_ar.generate --checkpoint anime-song/tsumugi-piano-cover --seconds 60   # Unconditioned solo piano
-```
-
-The source MIDI must be transcribed with stem separation, instrument refinement, velocity estimation, and beat/chord/key detection enabled (matching training data conditions). [`music-backend/apps/cover_studio/tsumugi_worker.py`](music-backend/apps/cover_studio/tsumugi_worker.py) implements this exact pipeline.
-
-### Generation Parameters
-
-| Parameter | Default | Description |
-| --- | --- | --- |
-| `source_cfg` | 2.0 | Classifier-Free Guidance scale on source MIDI. Higher values track melody and harmony more strictly |
-| `onset_bias` | 0.0 | Bias pulling generated note onsets toward source note onsets (values around 4.0 recommended) |
-| `dynamics` / `density` | 2.0 / 1.0 | Scaling factors for predicted velocity and note-density trajectories |
-| `fill` / `above` / `span` | 2.0 / 0.0 / 1.5 | Offsets for fill frequency, notes above melody, and register range (in standard deviations) |
-| `channel` / `channel_cfg` | 0 / 3.0 | Performer index (0 = unconditioned) and conditioning strength |
-| `temperature` / `top_p` | 1.0 / 0.90 | Sampling parameters |
-| `seconds` | full song | Target duration to generate (useful for quick previews) |
-
----
-
-## Architecture
-
-![Architecture](docs/images/piano_cover_architecture_en.svg)
-
-- **Two-Stage Generation**: Songs are processed in **2-second patches**. A Global Transformer autoregressively plans across patches, while a Local Transformer generates individual note events (time, pitch, duration, velocity, pedal) within each patch at 10 ms resolution.
-- **Source Conditioning**: Input songs are transcribed into **tsumugi multi-instrument MIDI** (all tracks including drums, along with beat grids, chords, and key signatures), summarized per patch, and encoded across the entire song.
-- **Gated Cross-Attention**: The decoder attends to the source via gated cross-attention layers (initialized with zero gates). The Global model attends to contextual song encodings, and the Local model attends to individual source notes.
-- **Arrangement Planner**: Predicts velocity, density, and arrangement feature curves from the source track to condition decoding. Dynamics and arrangement sliders scale these trajectories.
-- **Unaligned Training**: Cover MIDI is **not time-stretched** to the original audio during training. Alignment between cover and source is solely used to index cross-attention windows, preventing rhythm distortion from alignment artifacts.
-
-![Training pipeline](docs/images/training_pipeline_v2_en.svg)
-
-1. **Pretraining (`piano_ar`)**: ~3,000 hours of solo piano MIDI, including transcribed acoustic performances, PiJAMA, Pop2Piano (piano tracks), PIAST, and MAESTRO.
-2. **Fine-Tuning (`piano_cover`)**: ~3,000 piano covers (~190 hours across ~780 songs) paired with tsumugi transcriptions of the original audio.
-
-*Note: Training datasets are not redistributed.*
-
----
-
-## Repository Structure
-
-| Directory | Description |
-| --- | --- |
-| [`music-backend/apps/piano_ar/`](music-backend/apps/piano_ar) | Autoregressive piano performance model (tokenizer, architecture, pretraining) |
-| [`music-backend/apps/piano_cover/`](music-backend/apps/piano_cover) | Cover generation model (source encoder, Planner, preprocessing, training, inference) |
-| [`music-backend/`](music-backend) | Python models, backend server, tests, projects, and Python configuration (`pyproject.toml`, `requirements.txt`, `uv.lock`) |
-| [`music-backend/apps/cover_studio/`](music-backend/apps/cover_studio) | Cover Studio backend server (FastAPI) and tsumugi worker |
-| [`music-frontend/src/`](music-frontend/src) | Shared Cover Studio UI source and Expo Router routes |
-| [`music-frontend/`](music-frontend) | Expo Router app for web, Android, and iOS |
-| [`docs/`](docs) | Documentation, Japanese README, and images |
-| [`notebooks/`](notebooks) | Google Colab notebooks |
-| [`music-backend/apps/piano_score/`](music-backend/apps/piano_score) | Score tokenizer, MusicXML reader/writer, and the score language model |
-| [`music-backend/apps/piano_perf2score/`](music-backend/apps/piano_perf2score) | Performance-to-score model (turns covers into MusicXML) |
-
-To export custom checkpoints to the release format: `python -m piano_cover.export --checkpoint <best.pt> --out <dir>` (or `piano_ar.export` for the base piano model).
-
----
-
-## Limitations
-
-- Transcription inaccuracies in the source MIDI (melody, beat grid, chord labels) directly affect generation. Metric rhythm strongly depends on source beat tracking.
-- Swing rhythms may be rendered straight.
-- Sustain pedal durations tend to be longer than human performances.
-- The cover model outputs expressive MIDI performances. The score model writes what was played, so doublings and wide voicings of the cover stay in the score.
-
-## License
-
-- Code: [MIT License](LICENSE)
-- Model Weights ([V2](https://huggingface.co/anime-song/tsumugi-piano-cover-v2) / [V1](https://huggingface.co/anime-song/tsumugi-piano-cover)): [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) (Non-Commercial Use Only). [SheetSage2-Refined](https://huggingface.co/anime-song/SheetSage2-Refined), which V2 uses for beats and melody, is also non-commercial.
-
-## Acknowledgements
-
-- [tsumugi](https://github.com/anime-song/tsumugi) — Multi-instrument automatic music transcription
-- [SheetSage2-Refined](https://huggingface.co/anime-song/SheetSage2-Refined) — Beat and melody estimation (V2)
-- [smplr](https://github.com/danigb/smplr) — In-browser piano sample player
-- [Verovio](https://www.verovio.org/) — In-browser music engraving for the score view
-- [PERiScoPe](https://huggingface.co/datasets/SyMuPe/PERiScoPe) — Aligned performances and scores (score model training)
-- [audio2chordpro](https://github.com/anime-song/audio2chordpro) — Architecture reference for Cover Studio
+## Ghi nhận (Acknowledgements)
+- [tsumugi](https://github.com/anime-song/tsumugi) & [tsumugi-piano-cover](https://github.com/anime-song/tsumugi-piano-cover) — Nền tảng nghiên cứu chuyển soạn Piano Cover
+- [Qwen3-ASR](https://huggingface.co/Qwen) & BS-RoFormer — Nhận diện giọng hát đa ngôn ngữ và tách nguồn âm
+- [Verovio](https://www.verovio.org/) & [smplr](https://github.com/danigb/smplr) — Hiển thị bản nhạc MusicXML và phát tiếng đàn Piano trên trình duyệt
