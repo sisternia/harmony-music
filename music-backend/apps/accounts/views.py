@@ -1,3 +1,5 @@
+import logging
+
 from django.conf import settings
 from django.contrib.auth.hashers import check_password, make_password
 
@@ -5,16 +7,19 @@ from drf_yasg.utils import swagger_auto_schema
 
 from rest_framework import status
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
+from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from apps.roles_permissions.models import RoleAccount
-from apps.roles_permissions.permissions import IsAdminRole
+from apps.roles_permissions.permissions import IsAdminOrUserRole, IsAdminRole
 
 from .admin_serializers import UserDisplaySerializer
 from .models import Account, VerifyAccount
 from .serializers import (
     AdminUpdateUserRoleSerializer,
+    ChangePasswordSerializer,
     LoginSerializer,
     RegisterSerializer,
     ResetPasswordRequestSerializer,
@@ -23,11 +28,30 @@ from .serializers import (
 )
 from .services import MailService, VerifyCodeService
 
+logger = logging.getLogger(__name__)
+
+
+def _server_error_payload(message: str, exc: Exception) -> dict:
+    payload = {"message": message}
+    if getattr(settings, "DEBUG", False):
+        payload["error"] = str(exc)
+    return payload
+
+
+def _issue_account_tokens(account: Account) -> tuple[str, str, str]:
+    role_code = account.role.role_code if getattr(account, "role", None) else RoleAccount.RoleCode.USER
+    refresh = RefreshToken.for_user(account)
+    refresh["email"] = account.email
+    refresh["role"] = role_code
+    return str(refresh.access_token), str(refresh), role_code
+
 
 class LoginView(APIView):
 
     authentication_classes = []
     permission_classes = []
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth_login"
 
     @swagger_auto_schema(
         tags=["Auth"],
@@ -39,7 +63,7 @@ class LoginView(APIView):
             400: "Validation Error",
             401: "Unauthorized",
             403: "Forbidden",
-            404: "Account Not Found",
+            429: "Too Many Requests",
             500: "Internal Server Error",
             503: "Service Unavailable",
         },
@@ -55,19 +79,7 @@ class LoginView(APIView):
             )
 
         try:
-            account = Account.objects.get(email=serializer.validated_data["email"])
-
-            verify = (
-                VerifyAccount.objects.filter(user=account)
-                .order_by("-create_time")
-                .first()
-            )
-
-            if not verify or verify.verify_status == VerifyAccount.VerifyStatus.UNVERIFIED:
-                return Response(
-                    {"message": "Account is not verified."},
-                    status=status.HTTP_403_FORBIDDEN,
-                )
+            account = Account.objects.select_related("role").get(email=serializer.validated_data["email"])
 
             if not check_password(serializer.validated_data["password"], account.password):
                 return Response(
@@ -75,27 +87,94 @@ class LoginView(APIView):
                     status=status.HTTP_401_UNAUTHORIZED,
                 )
 
-            refresh = RefreshToken.for_user(account)
+            verify = (
+                VerifyAccount.objects.filter(user=account)
+                .order_by("-create_time")
+                .first()
+            )
+            is_admin = bool(account.role and account.role.role_code == RoleAccount.RoleCode.ADMIN)
+
+            if not is_admin and (not verify or verify.verify_status == VerifyAccount.VerifyStatus.UNVERIFIED):
+                return Response(
+                    {"message": "Account is not verified."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+            access, refresh, role_code = _issue_account_tokens(account)
 
             return Response(
                 {
                     "message": "Login Success",
                     "user_id": account.user_id,
                     "email": account.email,
-                    "access": str(refresh.access_token),
-                    "refresh": str(refresh),
+                    "role": role_code,
+                    "access": access,
+                    "refresh": refresh,
                 },
                 status=status.HTTP_200_OK,
             )
 
         except Account.DoesNotExist:
             return Response(
-                {"message": "Account Not Found"},
-                status=status.HTTP_404_NOT_FOUND,
+                {"message": "Invalid Email or Password"},
+                status=status.HTTP_401_UNAUTHORIZED,
             )
         except Exception as e:
+            logger.exception("LoginView unexpected error")
             return Response(
-                {"message": "Internal Server Error", "error": str(e)},
+                _server_error_payload("Internal Server Error", e),
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+
+class TokenRefreshAccountView(APIView):
+
+    authentication_classes = []
+    permission_classes = []
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth_login"
+
+    @swagger_auto_schema(
+        tags=["Auth"],
+        operation_summary="Refresh JWT Access Token",
+        operation_description="Exchange a valid refresh token for a fresh access token containing email and role claims.",
+        responses={200: "Token Refreshed", 400: "Validation Error", 401: "Invalid Token"},
+    )
+    def post(self, request):
+        raw_refresh = str(request.data.get("refresh") or "").strip()
+        if not raw_refresh:
+            return Response(
+                {"message": "Refresh token is required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            refresh = RefreshToken(raw_refresh)
+            user_id = refresh.get("user_id")
+            account = Account.objects.select_related("role").get(user_id=user_id)
+            role_code = account.role.role_code if getattr(account, "role", None) else RoleAccount.RoleCode.USER
+            access = refresh.access_token
+            access["email"] = account.email
+            access["role"] = role_code
+            return Response(
+                {
+                    "message": "Token Refreshed",
+                    "user_id": account.user_id,
+                    "email": account.email,
+                    "role": role_code,
+                    "access": str(access),
+                    "refresh": raw_refresh,
+                },
+                status=status.HTTP_200_OK,
+            )
+        except (TokenError, Account.DoesNotExist):
+            return Response(
+                {"message": "Invalid or expired refresh token."},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+        except Exception as e:
+            logger.exception("TokenRefreshAccountView unexpected error")
+            return Response(
+                _server_error_payload("Internal Server Error", e),
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
@@ -104,6 +183,8 @@ class RegisterView(APIView):
 
     authentication_classes = []
     permission_classes = []
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth_otp"
 
     @swagger_auto_schema(
         tags=["Auth"],
@@ -153,8 +234,9 @@ class RegisterView(APIView):
             return Response(payload, status=status.HTTP_200_OK)
 
         except Exception as e:
+            logger.exception("Accounts API unexpected error")
             return Response(
-                {"message": "Internal Server Error", "error": str(e)},
+                _server_error_payload("Internal Server Error", e),
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
@@ -163,6 +245,8 @@ class SendVerifyCodeView(APIView):
 
     authentication_classes = []
     permission_classes = []
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth_otp"
 
     @swagger_auto_schema(
         tags=["Auth"],
@@ -213,8 +297,9 @@ class SendVerifyCodeView(APIView):
             return Response(payload, status=status.HTTP_200_OK)
 
         except Exception as e:
+            logger.exception("Accounts API unexpected error")
             return Response(
-                {"message": "Internal Server Error", "error": str(e)},
+                _server_error_payload("Internal Server Error", e),
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
@@ -223,6 +308,8 @@ class CheckVerifyCodeView(APIView):
 
     authentication_classes = []
     permission_classes = []
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth_otp"
 
     @swagger_auto_schema(
         tags=["Auth"],
@@ -255,8 +342,9 @@ class CheckVerifyCodeView(APIView):
                 verify_code=serializer.validated_data["verify_code"],
             )
         except Exception as e:
+            logger.exception("Accounts verification service error")
             return Response(
-                {"message": "Service Unavailable", "error": str(e)},
+                _server_error_payload("Service Unavailable", e),
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
 
@@ -284,6 +372,8 @@ class ConfirmVerifyCodeView(APIView):
 
     authentication_classes = []
     permission_classes = []
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth_otp"
 
     @swagger_auto_schema(
         tags=["Auth"],
@@ -316,8 +406,9 @@ class ConfirmVerifyCodeView(APIView):
                 verify_code=serializer.validated_data["verify_code"],
             )
         except Exception as e:
+            logger.exception("Accounts verification service error")
             return Response(
-                {"message": "Service Unavailable", "error": str(e)},
+                _server_error_payload("Service Unavailable", e),
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
 
@@ -353,6 +444,8 @@ class ValidateVerifyCodeView(APIView):
 
     authentication_classes = []
     permission_classes = []
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth_otp"
 
     @swagger_auto_schema(
         tags=["Auth"],
@@ -385,8 +478,9 @@ class ValidateVerifyCodeView(APIView):
                 verify_code=serializer.validated_data["verify_code"],
             )
         except Exception as e:
+            logger.exception("Accounts verification service error")
             return Response(
-                {"message": "Service Unavailable", "error": str(e)},
+                _server_error_payload("Service Unavailable", e),
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
 
@@ -414,6 +508,8 @@ class ResetPasswordView(APIView):
 
     authentication_classes = []
     permission_classes = []
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth_otp"
 
     @swagger_auto_schema(
         tags=["Auth"],
@@ -447,8 +543,9 @@ class ResetPasswordView(APIView):
                 new_password=serializer.validated_data["new_password"],
             )
         except Exception as e:
+            logger.exception("Accounts verification service error")
             return Response(
-                {"message": "Service Unavailable", "error": str(e)},
+                _server_error_payload("Service Unavailable", e),
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
 
@@ -478,6 +575,111 @@ class ResetPasswordView(APIView):
             },
             status=status.HTTP_200_OK,
         )
+
+
+class AccountMeView(APIView):
+
+    permission_classes = [IsAdminOrUserRole]
+
+    @swagger_auto_schema(
+        tags=["Auth"],
+        operation_summary="Current Account Profile",
+        operation_description="Return profile metadata of the currently authenticated account.",
+        responses={200: "Profile retrieved successfully.", 401: "Unauthorized"},
+    )
+    def get(self, request):
+        account = request.user
+        latest_verify = (
+            VerifyAccount.objects.filter(user=account)
+            .order_by("-create_time")
+            .first()
+        )
+        verify_status = (
+            VerifyAccount.VerifyStatus.VERIFIED
+            if account.role and account.role.role_code == RoleAccount.RoleCode.ADMIN
+            else (latest_verify.verify_status if latest_verify else None)
+        )
+        return Response(
+            {
+                "message": "Profile retrieved successfully.",
+                "data": UserDisplaySerializer(
+                    {
+                        "user_id": account.user_id,
+                        "email": account.email,
+                        "role_id": account.role.role_id if account.role else None,
+                        "role_code": account.role.role_code if account.role else None,
+                        "role_name": account.role.role_name if account.role else None,
+                        "verify_status": verify_status,
+                        "create_time": account.create_time,
+                        "update_time": account.update_time,
+                    }
+                ).data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class ChangePasswordView(APIView):
+
+    permission_classes = [IsAdminOrUserRole]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth_login"
+
+    @swagger_auto_schema(
+        tags=["Auth"],
+        operation_summary="Change Password",
+        operation_description="Change password for the currently authenticated account after verifying current password.",
+        request_body=ChangePasswordSerializer,
+        responses={
+            200: "Password changed successfully.",
+            400: "Validation Error",
+            401: "Unauthorized",
+            500: "Internal Server Error",
+        },
+    )
+    def post(self, request):
+        serializer = ChangePasswordSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(
+                {"message": "Validation Error", "errors": serializer.errors},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            account = request.user
+            current_password = serializer.validated_data["current_password"]
+            new_password = serializer.validated_data["new_password"]
+
+            if not check_password(current_password, account.password):
+                return Response(
+                    {"message": "Current password is incorrect."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            if check_password(new_password, account.password):
+                return Response(
+                    {"message": "New password must be different from the current password."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            account.password = make_password(new_password)
+            account.save(update_fields=["password", "update_time"])
+
+            return Response(
+                {
+                    "message": "Password changed successfully.",
+                    "user_id": account.user_id,
+                    "email": account.email,
+                    "update_time": account.update_time,
+                },
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            logger.exception("ChangePasswordView unexpected error")
+            return Response(
+                _server_error_payload("Internal Server Error", e),
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
 
 
 class AdminUserListView(APIView):
@@ -516,8 +718,9 @@ class AdminUserListView(APIView):
             )
 
         except Exception as e:
+            logger.exception("Accounts API unexpected error")
             return Response(
-                {"message": "Internal Server Error", "error": str(e)},
+                _server_error_payload("Internal Server Error", e),
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
@@ -626,7 +829,8 @@ class AdminUpdateUserRoleView(APIView):
             )
 
         except Exception as e:
+            logger.exception("Accounts API unexpected error")
             return Response(
-                {"message": "Internal Server Error", "error": str(e)},
+                _server_error_payload("Internal Server Error", e),
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )

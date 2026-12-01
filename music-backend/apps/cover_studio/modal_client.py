@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import os
 import threading
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -89,6 +91,39 @@ def _cover_worker():
     return modal.Cls.from_name(APP_NAME, "CoverGPUWorker")()
 
 
+def _invoke_modal(
+    method: Any,
+    kwargs: dict[str, Any],
+    *,
+    should_stop: Callable[[], bool] | None = None,
+    on_wait: Callable[[float], None] | None = None,
+    poll_sec: float = 2.0,
+) -> Any:
+    """Invoke a Modal method; when `should_stop` or `on_wait` is provided, uses `.spawn()`
+    so the user can cancel pending/running Modal GPU jobs immediately instead of hanging."""
+    if should_stop is None and on_wait is None:
+        return method.remote(**kwargs)
+    from .engine import Cancelled
+
+    fc = method.spawn(**kwargs)
+    started = time.monotonic()
+    while True:
+        if should_stop is not None and should_stop():
+            try:
+                fc.cancel()
+            except Exception:
+                pass
+            raise Cancelled()
+        try:
+            return fc.get(timeout=poll_sec)
+        except TimeoutError:
+            if on_wait is not None:
+                try:
+                    on_wait(time.monotonic() - started)
+                except Exception:
+                    pass
+
+
 def modal_extract_lyrics(
     *,
     source_audio: Path,
@@ -158,11 +193,18 @@ def modal_transcribe_audio(
     *,
     source_audio: Path,
     sheetsage_model: str | None = None,
+    should_stop: Callable[[], bool] | None = None,
+    on_wait: Callable[[float], None] | None = None,
 ) -> dict[str, Any]:
-    return _cover_worker().transcribe_audio.remote(
-        audio_bytes=source_audio.read_bytes(),
-        ext=source_audio.suffix.lower() or ".mp3",
-        sheetsage_model=sheetsage_model,
+    return _invoke_modal(
+        _cover_worker().transcribe_audio,
+        {
+            "audio_bytes": source_audio.read_bytes(),
+            "ext": source_audio.suffix.lower() or ".mp3",
+            "sheetsage_model": sheetsage_model,
+        },
+        should_stop=should_stop,
+        on_wait=on_wait,
     )
 
 
@@ -170,11 +212,18 @@ def modal_sheetsage_annotate(
     *,
     source_audio: Path,
     sheetsage_model: str | None = None,
+    should_stop: Callable[[], bool] | None = None,
+    on_wait: Callable[[float], None] | None = None,
 ) -> dict[str, Any]:
-    return _cover_worker().sheetsage_annotate.remote(
-        audio_bytes=source_audio.read_bytes(),
-        ext=source_audio.suffix.lower() or ".mp3",
-        sheetsage_model=sheetsage_model,
+    return _invoke_modal(
+        _cover_worker().sheetsage_annotate,
+        {
+            "audio_bytes": source_audio.read_bytes(),
+            "ext": source_audio.suffix.lower() or ".mp3",
+            "sheetsage_model": sheetsage_model,
+        },
+        should_stop=should_stop,
+        on_wait=on_wait,
     )
 
 
@@ -191,20 +240,27 @@ def modal_generate_covers(
     prompt_patches: list | None = None,
     style_vector: list[float] | None = None,
     sheetsage_model: str | None = None,
+    should_stop: Callable[[], bool] | None = None,
+    on_wait: Callable[[float], None] | None = None,
 ) -> dict[str, Any]:
-    return _cover_worker().generate_covers.remote(
-        model_spec=model_spec,
-        source_midi_bytes=source_midi.read_bytes(),
-        audio_bytes=source_audio.read_bytes() if (source_audio and source_audio.is_file()) else None,
-        audio_ext=(source_audio.suffix.lower() if source_audio else ".mp3"),
-        sheetsage_json=sheetsage_json,
-        frames_npz_bytes=frames_npz.read_bytes() if (frames_npz and frames_npz.is_file()) else None,
-        params_dict=params_dict,
-        num_samples=num_samples,
-        seed=seed,
-        prompt_patches=prompt_patches,
-        style_vector=style_vector,
-        sheetsage_model=sheetsage_model,
+    return _invoke_modal(
+        _cover_worker().generate_covers,
+        {
+            "model_spec": model_spec,
+            "source_midi_bytes": source_midi.read_bytes(),
+            "audio_bytes": source_audio.read_bytes() if (source_audio and source_audio.is_file()) else None,
+            "audio_ext": (source_audio.suffix.lower() if source_audio else ".mp3"),
+            "sheetsage_json": sheetsage_json,
+            "frames_npz_bytes": frames_npz.read_bytes() if (frames_npz and frames_npz.is_file()) else None,
+            "params_dict": params_dict,
+            "num_samples": num_samples,
+            "seed": seed,
+            "prompt_patches": prompt_patches,
+            "style_vector": style_vector,
+            "sheetsage_model": sheetsage_model,
+        },
+        should_stop=should_stop,
+        on_wait=on_wait,
     )
 
 
@@ -215,12 +271,19 @@ def modal_generate_score(
     source_midi: Path | None,
     sheetsage_json: dict,
     title: str,
+    should_stop: Callable[[], bool] | None = None,
+    on_wait: Callable[[float], None] | None = None,
 ) -> dict[str, Any]:
-    return _cover_worker().generate_score.remote(
-        score_model_spec=score_model_spec,
-        cover_midi_bytes=cover_midi.read_bytes(),
-        source_midi_bytes=source_midi.read_bytes() if (source_midi and source_midi.is_file()) else None,
-        sheetsage_json=sheetsage_json,
-        title=title,
+    return _invoke_modal(
+        _cover_worker().generate_score,
+        {
+            "score_model_spec": score_model_spec,
+            "cover_midi_bytes": cover_midi.read_bytes(),
+            "source_midi_bytes": source_midi.read_bytes() if (source_midi and source_midi.is_file()) else None,
+            "sheetsage_json": sheetsage_json,
+            "title": title,
+        },
+        should_stop=should_stop,
+        on_wait=on_wait,
     )
 

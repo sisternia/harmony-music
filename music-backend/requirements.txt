@@ -15,6 +15,7 @@ huggingface_hub
 fastapi
 uvicorn
 python-multipart
+boto3
 yt-dlp[default]
 openai-whisper
 # 音声の拍とメロディの注釈 (piano_ar.sheetsage)

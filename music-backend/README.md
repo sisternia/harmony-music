@@ -25,7 +25,7 @@ SQLite and console email work without an `.env` file. Verification codes appear 
 .\.venv\Scripts\python.exe manage.py create_account_admin admin@example.com
 ```
 
-Accounts endpoints are at `http://127.0.0.1:8000/api/accounts/`; Swagger is at `http://127.0.0.1:8000/swagger/`. The Expo auth dialog is currently presentation only and must be connected separately to use these endpoints.
+Accounts endpoints are at `http://127.0.0.1:8000/api/accounts/`; Swagger is at `http://127.0.0.1:8000/swagger/`. The Expo auth dialog is connected to these endpoints, issues JWT access/refresh tokens with `email` and `role` claims, and Cover Studio (`:8100`) verifies the same HS256 JWT tokens via `apps/cover_studio/auth_guard.py` for multi-tenant `owner_id` isolation, credit reservations, and GPU usage metering (`/api/usage/me`, `/api/admin/usage`).
 
 ## Run Cover Studio
 

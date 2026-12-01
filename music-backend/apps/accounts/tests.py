@@ -118,6 +118,18 @@ class AccountAuthTests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["email"], self.email)
+        self.assertEqual(response.data["role"], "USER")
+
+        refresh_res = self.client.post(
+            "/api/accounts/auth/refresh/",
+            {"refresh": response.data["refresh"]},
+            format="json",
+        )
+        self.assertEqual(refresh_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(refresh_res.data["email"], self.email)
+        self.assertEqual(refresh_res.data["role"], "USER")
+        self.assertTrue(bool(refresh_res.data["access"]))
+
         self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {response.data['access']}")
         self.assertEqual(self.client.get("/api/accounts/admin/users/").status_code, status.HTTP_403_FORBIDDEN)
         self.assertEqual(
@@ -249,6 +261,19 @@ class AccountAuthTests(APITestCase):
             check_password(self.new_password, self.account.password)
         )
 
+        # Consumed OTP cannot be replayed a second time
+        replay = self.client.post(
+            self.reset_password_url,
+            {
+                "email": self.email,
+                "verify_code": verify.verify_code,
+                "new_password": "AnotherPass@123",
+                "confirm_new_password": "AnotherPass@123",
+            },
+            format="json",
+        )
+        self.assertIn(replay.status_code, (status.HTTP_400_BAD_REQUEST, status.HTTP_404_NOT_FOUND))
+
     def test_reset_password_expired_code(self):
 
         verify = self._create_verify_account(code="666666", minutes_ago=11)
@@ -269,3 +294,74 @@ class AccountAuthTests(APITestCase):
             response.data["message"],
             "Verification code has expired.",
         )
+
+    def test_account_me_and_change_password(self):
+        me_url = "/api/accounts/auth/me/"
+        change_url = "/api/accounts/auth/change-password/"
+
+        # Unauthenticated requests rejected
+        self.assertEqual(self.client.get(me_url).status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(self.client.post(change_url, {}, format="json").status_code, status.HTTP_401_UNAUTHORIZED)
+
+        # Hash password, verify & login to obtain Bearer token
+        self.account.password = make_password(self.password)
+        self.account.save(update_fields=["password"])
+        VerifyAccount.objects.create(
+            user=self.account,
+            verify_code="999999",
+            verify_status=VerifyAccount.VerifyStatus.VERIFIED,
+        )
+        login_res = self.client.post(
+            "/api/accounts/auth/login/",
+            {"email": self.email, "password": self.password},
+            format="json",
+        )
+        self.assertEqual(login_res.status_code, status.HTTP_200_OK)
+        headers = {"HTTP_AUTHORIZATION": f"Bearer {login_res.data['access']}"}
+
+        # GET /auth/me/ returns current account profile
+        me_res = self.client.get(me_url, **headers)
+        self.assertEqual(me_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(me_res.data["data"]["email"], self.email)
+        self.assertEqual(me_res.data["data"]["verify_status"], VerifyAccount.VerifyStatus.VERIFIED)
+
+        # Wrong current password rejected
+        wrong_res = self.client.post(
+            change_url,
+            {
+                "current_password": "WrongPassword@1",
+                "new_password": self.new_password,
+                "confirm_new_password": self.new_password,
+            },
+            format="json",
+            **headers,
+        )
+        self.assertEqual(wrong_res.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Same password rejected
+        same_res = self.client.post(
+            change_url,
+            {
+                "current_password": self.password,
+                "new_password": self.password,
+                "confirm_new_password": self.password,
+            },
+            format="json",
+            **headers,
+        )
+        self.assertEqual(same_res.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Valid password change succeeds and persists
+        ok_res = self.client.post(
+            change_url,
+            {
+                "current_password": self.password,
+                "new_password": self.new_password,
+                "confirm_new_password": self.new_password,
+            },
+            format="json",
+            **headers,
+        )
+        self.assertEqual(ok_res.status_code, status.HTTP_200_OK)
+        self.account.refresh_from_db()
+        self.assertTrue(check_password(self.new_password, self.account.password))

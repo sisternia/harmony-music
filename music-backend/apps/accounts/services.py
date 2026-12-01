@@ -1,4 +1,4 @@
-import random
+import secrets
 import smtplib
 import socket
 from contextlib import suppress
@@ -143,7 +143,7 @@ class MailService:
     @staticmethod
     def generate_verify_code():
 
-        return f"{random.randint(0, 999999):06d}"
+        return f"{secrets.randbelow(1_000_000):06d}"
 
     @staticmethod
     def send_verify_email(account: Account):
@@ -415,6 +415,12 @@ class VerifyCodeService:
 
             account.password = make_password(new_password)
             account.save(update_fields=["password", "update_time"])
+
+            # Invalidate the consumed OTP immediately so it cannot be replayed
+            VerifyAccount.objects.filter(verify_id=verify.verify_id).update(
+                verify_code=f"{secrets.randbelow(1_000_000):06d}",
+                create_time=timezone.now() - timedelta(minutes=VerifyCodeService.get_expire_minutes() + 5),
+            )
 
             return {
                 "exists": True,

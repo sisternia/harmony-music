@@ -1,14 +1,17 @@
 from django.urls import path
 
 from .views import (
+    AccountMeView,
     AdminUserListView,
     AdminUpdateUserRoleView,
+    ChangePasswordView,
     CheckVerifyCodeView,
     ConfirmVerifyCodeView,
     LoginView,
     RegisterView,
     ResetPasswordView,
     SendVerifyCodeView,
+    TokenRefreshAccountView,
     ValidateVerifyCodeView,
 )
 
@@ -23,6 +26,12 @@ urlpatterns = [
         "auth/login/",
         LoginView.as_view(),
         name="login",
+    ),
+
+    path(
+        "auth/refresh/",
+        TokenRefreshAccountView.as_view(),
+        name="token_refresh",
     ),
 
     path(
@@ -53,6 +62,18 @@ urlpatterns = [
         "auth/reset-password/",
         ResetPasswordView.as_view(),
         name="reset_password",
+    ),
+
+    path(
+        "auth/me/",
+        AccountMeView.as_view(),
+        name="account_me",
+    ),
+
+    path(
+        "auth/change-password/",
+        ChangePasswordView.as_view(),
+        name="change_password",
     ),
 
     path(

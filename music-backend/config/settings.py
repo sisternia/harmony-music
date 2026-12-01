@@ -197,6 +197,11 @@ REST_FRAMEWORK = {
 
 SIMPLE_JWT = {"USER_ID_FIELD": "user_id"}
 
+REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"] = {
+    "auth_login": config("AUTH_LOGIN_THROTTLE_RATE", default="20/min"),
+    "auth_otp": config("AUTH_OTP_THROTTLE_RATE", default="15/min"),
+}
+
 
 # =========================
 # CORS

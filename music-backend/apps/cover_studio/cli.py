@@ -20,7 +20,6 @@ from piano_ar.hub import HF_REPOS
 
 from .app import create_app
 from .engine import REPO_ROOT, Engine, TsumugiSetup, find_models, find_score_models
-from .web import ensure_web
 
 
 def _optional_dir(value: str) -> Path | None:
@@ -70,9 +69,6 @@ def main(argv=None) -> None:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8100)
     parser.add_argument("--open-browser", action="store_true", help="Mở giao diện web của backend trong trình duyệt")
-    parser.add_argument(
-        "--no-web-download", action="store_true", help="画面 (web/ のビルド) が無くても GitHub から取ってこない"
-    )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stderr)
 
@@ -90,8 +86,6 @@ def main(argv=None) -> None:
         print("tsumugi が見つかりません。採譜は使えません (採譜済みの MIDI を音源と一緒に入れれば生成はできます)")
     print("モデル: " + (", ".join(m.label for m in models) or "なし"))
     print("楽譜化のモデル: " + (", ".join(m.label for m in score_models) or "なし"))
-    if not args.no_web_download:
-        ensure_web()  # 無ければ GitHub の Release からビルド済みのものを取ってくる (Node.js が要らない)
 
     engine = Engine(models, args.device, tsumugi, args.sheetsage_model, args.frames_pca, score_models)
     app = create_app(args.root, engine)

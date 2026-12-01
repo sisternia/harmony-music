@@ -33,8 +33,8 @@ import modal
 APP_NAME = "harmony-auralis-gpu"
 VOLUME_NAME = "harmony-auralis-models"
 CACHE_MOUNT = "/vol/models"
-GPU_TYPE = "L4"
-LYRICS_GPU_TYPES = ["L4", "A10G"]
+COVER_GPU_TYPES = ["L4", "A10G", "L40S", "T4"]
+LYRICS_GPU_TYPES = ["L4", "A10G", "L40S"]
 
 BACKEND_APPS_DIR = Path(__file__).resolve().parent.parent  # music-backend/apps
 
@@ -67,6 +67,7 @@ lyrics_image = (
         "stem-splitter==0.0.8",
         "huggingface_hub",
         "qwen-asr==0.0.6",
+        "pykakasi",
     )
     .env(COMMON_ENV)
     .add_local_dir(
@@ -212,7 +213,7 @@ def _run_bs_roformer_l4(
     cpu=4.0,
     memory=16384,
     volumes={CACHE_MOUNT: model_volume},
-    scaledown_window=45,
+    scaledown_window=120,
     timeout=600,
 )
 class LyricsGPUWorker:
@@ -604,11 +605,11 @@ class LyricsGPUWorker:
 # ================================================================== Worker 2: Tsumugi + SheetSage + Piano Cover + Score
 @app.cls(
     image=cover_image,
-    gpu=GPU_TYPE,
+    gpu=COVER_GPU_TYPES,
     cpu=4.0,
     memory=16384,
     volumes={CACHE_MOUNT: model_volume},
-    scaledown_window=45,
+    scaledown_window=120,
     timeout=900,
 )
 class CoverGPUWorker:

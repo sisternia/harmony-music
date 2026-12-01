@@ -10,6 +10,7 @@ from __future__ import annotations
 import gc
 import math
 import re
+import unicodedata
 from collections import Counter
 from collections.abc import Callable
 from typing import Any
@@ -71,9 +72,300 @@ WHISPER_LANG_TO_ISO: dict[str, str] = {v: k for k, v in ISO_TO_WHISPER_LANG.item
 WHISPER_LANG_TO_ISO["mandarin"] = "zh"
 
 _CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+_NON_LATIN_DRIFT_RE = re.compile(
+    r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af"
+    r"\u0400-\u04ff\u0600-\u06ff\u0e00-\u0e7f\u0900-\u097f\u0370-\u03ff]"
+)
+_OTHER_NON_CJK_SCRIPT_RE = re.compile(r"[\u0400-\u04ff\u0600-\u06ff\u0e00-\u0e7f\u0900-\u097f\u0370-\u03ff]")
+_LATIN_SCRIPT_LANGS = frozenset(
+    {"en", "vi", "fr", "es", "de", "it", "pt", "id", "nl", "sv", "da", "fi", "pl", "cs", "fil", "ms", "hu", "ro", "tr"}
+)
+_NON_LATIN_SCRIPT_LANGS = frozenset({"ja", "ko", "zh", "yue", "th", "ru", "uk", "mk", "ar", "fa", "hi", "el"})
+_JA_HIRAGANA_RE = re.compile(r"[\u3041-\u3096]")
+_JA_KATAKANA_RE = re.compile(r"[\u30a1-\u30f6ー]")
+_JA_NO_SPLIT_BEFORE = frozenset("っゃゅょぁぃぅぇぉーをがはにでのともへてただな")
+_JA_GOOD_SPLIT_AFTER = frozenset("はがをにでともへてねよなのかさぞ")
 _PUNCT_ONLY_RE = re.compile(r"^[\s\.,!?;:'\"\-~…♪♫()\[\]【】「」『』、。！？・]+$")
-_TRAIL_PUNCT_CHARS = ".,!?;:…、。！？・"
 _VOCAL_TOKEN_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]|[^\W_]+", re.UNICODE)
+
+
+def _infer_strong_script_lang(text: str, current_iso: str = "") -> str:
+    """Correct obvious language mislabels using unmistakable Unicode & JIS/GB2312 script evidence.
+
+    Unlike full ASCII-to-English conversion, this leaves pure Latin vocables/loanwords
+    alone when `current_iso` is already specified (e.g., "La la la" in a Japanese song).
+    """
+    from .lyrics_service import (
+        ARABIC_CHAR,
+        CYRILLIC_CHAR,
+        DEVANAGARI_CHAR,
+        GREEK_CHAR,
+        JA_KANA,
+        KO_HANGUL,
+        TH_THAI,
+        VI_DIACRITICS,
+        ZH_HAN,
+        has_japanese_exclusive_kanji,
+        has_simplified_chinese_exclusive,
+    )
+
+    norm = unicodedata.normalize("NFC", str(text or ""))
+    if not norm:
+        return current_iso
+    cur = (current_iso or "").strip().lower()
+    if JA_KANA.search(norm):
+        return "ja"
+    if KO_HANGUL.search(norm):
+        return "ko"
+    if TH_THAI.search(norm):
+        return "th"
+    if CYRILLIC_CHAR.search(norm):
+        return cur if cur in ("ru", "uk", "mk", "bg", "sr") else "ru"
+    if ARABIC_CHAR.search(norm):
+        return cur if cur in ("ar", "fa", "ur") else "ar"
+    if DEVANAGARI_CHAR.search(norm):
+        return "hi"
+    if GREEK_CHAR.search(norm):
+        return "el"
+    if VI_DIACRITICS.search(norm):
+        return "vi"
+    if ZH_HAN.search(norm):
+        has_jp_k = has_japanese_exclusive_kanji(norm)
+        has_zh_s = has_simplified_chinese_exclusive(norm)
+        if has_jp_k and not has_zh_s:
+            return "ja"
+        if has_zh_s and not has_jp_k:
+            return "zh"
+        if cur not in ("ja", "ko", "zh", "yue"):
+            return "zh"
+    return current_iso
+
+
+def _infer_title_language_hint(track_title: str) -> str | None:
+    """Return a gentle language prior ONLY for unmistakable native scripts in the NFC-normalized track title."""
+    from .lyrics_service import (
+        ARABIC_CHAR,
+        CYRILLIC_CHAR,
+        DEVANAGARI_CHAR,
+        GREEK_CHAR,
+        JA_KANA,
+        KO_HANGUL,
+        TH_THAI,
+        VI_DIACRITICS,
+        has_japanese_exclusive_kanji,
+        has_simplified_chinese_exclusive,
+    )
+
+    raw = unicodedata.normalize("NFC", str(track_title or "")).strip()
+    if not raw:
+        return None
+    if JA_KANA.search(raw):
+        return "ja"
+    if KO_HANGUL.search(raw):
+        return "ko"
+    if TH_THAI.search(raw):
+        return "th"
+    if CYRILLIC_CHAR.search(raw):
+        return "ru"
+    if ARABIC_CHAR.search(raw):
+        return "ar"
+    if DEVANAGARI_CHAR.search(raw):
+        return "hi"
+    if GREEK_CHAR.search(raw):
+        return "el"
+    if VI_DIACRITICS.search(raw):
+        return "vi"
+    has_jp_k = has_japanese_exclusive_kanji(raw)
+    has_zh_s = has_simplified_chinese_exclusive(raw)
+    if has_jp_k and not has_zh_s:
+        return "ja"
+    if has_zh_s and not has_jp_k:
+        return "zh"
+    if "ß" in raw:
+        return "de"
+    if any(ch in raw for ch in ("ñ", "Ñ", "¿", "¡")):
+        return "es"
+    return None
+
+
+def _has_foreign_script_drift(text: str, expected_lang: str | None) -> bool:
+    """Detect unmistakable cross-language script hallucinations across all writing systems."""
+    from .lyrics_service import (
+        ARABIC_CHAR,
+        CYRILLIC_CHAR,
+        DEVANAGARI_CHAR,
+        JA_KANA,
+        KO_HANGUL,
+        TH_THAI,
+        ZH_HAN,
+        has_japanese_exclusive_kanji,
+        has_simplified_chinese_exclusive,
+    )
+
+    if not text or not expected_lang or expected_lang == "auto":
+        return False
+    lang = expected_lang.strip().lower()
+    norm = unicodedata.normalize("NFC", text)
+    compact = re.sub(r"[\s\.,!?;:'\"\-~…♪♫()\[\]【】「」『』、。！？・]+", "", norm)
+    if not compact:
+        return False
+    if lang in _LATIN_SCRIPT_LANGS:
+        # In a locked Latin-script song (EN/VI/FR/ES/...), even 1 CJK/Hangul/Cyrillic/Arabic/Thai/Devanagari/Greek char is drift.
+        return bool(_NON_LATIN_DRIFT_RE.search(compact))
+    if lang == "ja":
+        if KO_HANGUL.search(compact) or _OTHER_NON_CJK_SCRIPT_RE.search(compact):
+            return True
+        # Catch Simplified-Chinese-only Hanzi (e.g. "选择が固まった") even when mixed with Hiragana!
+        if has_simplified_chinese_exclusive(compact):
+            return True
+        # Long pure-Han clause (>=5 chars) with zero Kana and zero Japanese-exclusive Kanji indicates Chinese drift
+        han_hits = len(ZH_HAN.findall(compact))
+        return han_hits >= 5 and not JA_KANA.search(compact) and not has_japanese_exclusive_kanji(compact)
+    if lang == "ko":
+        if _OTHER_NON_CJK_SCRIPT_RE.search(compact):
+            return True
+        cjk_hits = len(_CJK_RE.findall(compact))
+        return cjk_hits >= 2 and not KO_HANGUL.search(compact)
+    if lang in ("zh", "yue"):
+        return bool(
+            JA_KANA.search(compact)
+            or KO_HANGUL.search(compact)
+            or _OTHER_NON_CJK_SCRIPT_RE.search(compact)
+            or has_japanese_exclusive_kanji(compact)
+        )
+    if lang == "th":
+        return bool(_CJK_RE.search(compact) or KO_HANGUL.search(compact) or CYRILLIC_CHAR.search(compact) or ARABIC_CHAR.search(compact) or DEVANAGARI_CHAR.search(compact))
+    if lang in ("ru", "uk", "mk"):
+        return bool(_CJK_RE.search(compact) or KO_HANGUL.search(compact) or TH_THAI.search(compact) or ARABIC_CHAR.search(compact) or DEVANAGARI_CHAR.search(compact))
+    if lang in ("ar", "fa"):
+        return bool(_CJK_RE.search(compact) or KO_HANGUL.search(compact) or TH_THAI.search(compact) or CYRILLIC_CHAR.search(compact) or DEVANAGARI_CHAR.search(compact))
+    if lang == "hi":
+        return bool(_CJK_RE.search(compact) or KO_HANGUL.search(compact) or TH_THAI.search(compact) or CYRILLIC_CHAR.search(compact) or ARABIC_CHAR.search(compact))
+    if lang == "el":
+        return bool(_CJK_RE.search(compact) or KO_HANGUL.search(compact) or TH_THAI.search(compact) or CYRILLIC_CHAR.search(compact) or ARABIC_CHAR.search(compact) or DEVANAGARI_CHAR.search(compact))
+    return False
+
+
+def _is_suspected_latin_drift_in_non_latin(text: str, expected_lang: str | None) -> bool:
+    """Detect pure-Latin / Romanized hallucinations inside any non-Latin song (JA/KO/ZH/TH/RU/AR/HI/EL)."""
+    if not text or expected_lang not in _NON_LATIN_SCRIPT_LANGS:
+        return False
+    norm = unicodedata.normalize("NFC", text)
+    if _NON_LATIN_DRIFT_RE.search(norm):
+        return False
+    if _is_vocalise_text(norm):
+        return False
+    latin_words = re.findall(r"[A-Za-z][A-Za-z'’-]*", norm)
+    return len(latin_words) >= 2
+
+
+def _needs_orthography_crosscheck(text: str, expected_lang: str | None) -> bool:
+    """Detect phonetic-only ASR outputs lacking native orthography (e.g. pure-Hiragana JA or toneless VI)."""
+    from .lyrics_service import JA_KANA, VI_DIACRITICS, ZH_HAN
+
+    if not text or not expected_lang or expected_lang == "auto":
+        return False
+    norm = unicodedata.normalize("NFC", text).strip()
+    if not norm or _is_vocalise_text(norm):
+        return False
+    lang = expected_lang.strip().lower()
+    if lang == "ja":
+        # Long pure-Kana Japanese phrase (>=10 Kana chars, zero Kanji) often indicates Qwen phonetic fallback
+        kana_cnt = len(JA_KANA.findall(norm))
+        return kana_cnt >= 10 and not ZH_HAN.search(norm)
+    if lang == "vi":
+        # Multi-word Vietnamese phrase with zero Vietnamese diacritics indicates tone-dropped fallback
+        latin_words = re.findall(r"[A-Za-z]+", norm)
+        return len(latin_words) >= 4 and not VI_DIACRITICS.search(norm)
+    return False
+
+
+def _select_language_probe_chunks(
+    valid_chunks: list[tuple[int, float, float, np.ndarray]],
+    max_probes: int = 5,
+) -> list[tuple[int, float, float, np.ndarray]]:
+    """Sample up to `max_probes` strongest vocal chunks spread across the entire song."""
+    if not valid_chunks:
+        return []
+    if len(valid_chunks) <= max_probes:
+        return list(valid_chunks)
+    n = len(valid_chunks)
+    selected: list[tuple[int, float, float, np.ndarray]] = []
+    for b in range(max_probes):
+        lo = (b * n) // max_probes
+        hi = max(lo + 1, ((b + 1) * n) // max_probes)
+        bucket = valid_chunks[lo:hi]
+        best = max(
+            bucket,
+            key=lambda item: (
+                1 if (item[2] - item[1]) >= 3.0 else 0,
+                float(np.sqrt(np.mean(np.square(item[3], dtype=np.float64)) + 1e-12))
+                * min(15.0, max(0.5, item[2] - item[1])),
+            ),
+        )
+        selected.append(best)
+    return selected
+
+
+def _detect_song_language_consensus(
+    *,
+    asr: Any,
+    valid_chunks: list[tuple[int, float, float, np.ndarray]],
+    track_title: str = "",
+) -> tuple[str | None, float, str | None, dict[str, float]]:
+    """Estimate dominant song language using multi-chunk acoustic voting across the whole track.
+
+    Returns `(dominant_iso, consensus_share, locked_decode_iso, normalized_votes)`.
+    `locked_decode_iso` is set when one language clearly dominates (`>= 0.55` weighted share)
+    so downstream Qwen3-ASR decoding stays anchored and resists cross-language drift.
+    """
+    probes = _select_language_probe_chunks(valid_chunks, max_probes=5)
+    if not probes:
+        title_hint = _infer_title_language_hint(track_title)
+        return title_hint, (1.0 if title_hint else 0.0), title_hint, ({title_hint: 1.0} if title_hint else {})
+
+    acoustic_detector = getattr(asr, "detect_language_acoustic", None)
+    votes: dict[str, float] = {}
+    total_audio_weight = 0.0
+
+    for _idx, reg_s, reg_e, arr in probes:
+        rms = float(np.sqrt(np.mean(np.square(arr, dtype=np.float64)) + 1e-12))
+        weight = max(0.05, rms * min(15.0, max(1.0, reg_e - reg_s)))
+        iso: str | None = None
+        if callable(acoustic_detector):
+            try:
+                cand = acoustic_detector(arr)
+                if isinstance(cand, str) and len(cand.strip()) >= 2:
+                    iso = cand.strip().lower()
+            except Exception:
+                iso = None
+        if not iso:
+            try:
+                cand = asr.detect_language(arr)
+                if isinstance(cand, str) and len(cand.strip()) >= 2:
+                    iso = cand.strip().lower()
+            except Exception:
+                iso = None
+        if iso and iso != "auto":
+            votes[iso] = votes.get(iso, 0.0) + weight
+            total_audio_weight += weight
+
+    title_hint = _infer_title_language_hint(track_title)
+    if title_hint and total_audio_weight > 0.0:
+        # Gentle tie-breaking prior from unmistakable native title script (never overrides 5/5 opposite audio)
+        votes[title_hint] = votes.get(title_hint, 0.0) + 0.25 * total_audio_weight
+
+    total_weight = sum(votes.values())
+    if total_weight <= 0.0:
+        return title_hint, (1.0 if title_hint else 0.0), title_hint, ({title_hint: 1.0} if title_hint else {})
+
+    ranked = sorted(votes.items(), key=lambda kv: kv[1], reverse=True)
+    dominant_iso, top_weight = ranked[0]
+    share = top_weight / total_weight
+    norm_probs = {code: round(w / total_weight, 4) for code, w in ranked[:4]}
+    # Lock Qwen/Whisper to the dominant language unless the song is genuinely balanced multilingual
+    locked_iso = dominant_iso if share >= 0.55 else None
+    return dominant_iso, round(share, 4), locked_iso, norm_probs
 
 
 def _vocalise_tokens(text: str) -> list[str]:
@@ -551,13 +843,34 @@ def _group_words_into_lyric_lines(
     max_dur_cap = 5.0
 
     def _pick_best_interior_split(lo_idx: int, hi_idx: int) -> int:
-        best_pos, best_score = hi_idx, -1e9
+        best_pos, best_score = hi_idx + 1, -1e9
         for k in range(lo_idx, hi_idx + 1):
             w_l, w_r = words[k], words[k + 1]
-            lt = str(w_l["word"]).strip()
+            raw_l, raw_r = str(w_l["word"]), str(w_r["word"])
+            lt, rt = raw_l.strip(), raw_r.strip()
             score = max(0.0, float(w_r["start"]) - float(w_l["end"])) * 4.5
-            if lt.endswith((",", ";", "、")):
-                score += 3.0
+            if lt.endswith((".", "!", "?", "。", "！", "？", "…")):
+                score += 6.0
+            elif lt.endswith((",", ";", "、")) or raw_l.endswith((" ", "　")) or raw_r.startswith((" ", "　")):
+                score += 3.2
+            if is_cjk and lt and rt:
+                last_c, next_c = lt[-1], rt[0]
+                last_is_han = "\u4e00" <= last_c <= "\u9fff"
+                next_is_hira = bool(_JA_HIRAGANA_RE.match(next_c))
+                last_is_kata = bool(_JA_KATAKANA_RE.match(last_c))
+                next_is_kata = bool(_JA_KATAKANA_RE.match(next_c))
+                # Never split mid-word between Kanji stem and Hiragana okurigana (e.g. 思+い出, 遠+く, 日差+し)
+                if last_is_han and next_is_hira:
+                    score -= 4.5
+                # Never split inside a Katakana loanword (e.g. フィク+ション, メモ+セピア)
+                if last_is_kata and next_is_kata:
+                    score -= 4.0
+                # Avoid starting a new line with small kana, prolongation mark, or Japanese particle
+                if next_c in _JA_NO_SPLIT_BEFORE:
+                    score -= 3.5
+                # Prefer breaking right after a Japanese clause/topic particle when no punctuation exists
+                if last_c in _JA_GOOD_SPLIT_AFTER and not next_is_hira:
+                    score += 1.6
             frac = (k + 1 - last_split) / max(1, (hi_idx + 2 - last_split))
             score -= abs(frac - 0.55) * 0.8
             if score > best_score:
@@ -589,14 +902,32 @@ def _group_words_into_lyric_lines(
 
         soft_punct = cur_txt.endswith((",", ";", "、"))
         cjk_space = is_cjk and raw_cur.endswith((" ", "　"))
+        # Prevent splitting 1-character Japanese/Chinese orphan syllables (e.g. "せ。", "の。")
+        orphan_cjk = is_cjk and left_cnt == 1 and len(re.sub(r"[\W_]+", "", cur_txt)) <= 1
 
         should_split = False
         if (newline_after or hard_punct) and left_cnt >= 2 and right_cnt >= 1:
             should_split = True
-        elif (newline_after or hard_punct) and left_cnt == 1 and right_cnt >= 2 and (gap >= 0.05 or line_dur >= 0.35):
+        elif (newline_after or hard_punct) and left_cnt == 1 and right_cnt >= 2 and not orphan_cjk and (gap >= 0.05 or line_dur >= 0.35):
             should_split = True
-        elif gap >= (0.30 if is_cjk else 0.34) and left_cnt >= 2 and line_dur >= 0.85:
+        elif (newline_after or hard_punct) and orphan_cjk and right_cnt >= 2 and gap >= 0.70:
             should_split = True
+        elif gap >= (0.34 if is_cjk else 0.34) and left_cnt >= (3 if is_cjk else 2) and line_dur >= 0.85:
+            # Don't break mid-word on a tiny breath hesitation between Kanji+okurigana or Katakana
+            nxt_txt = str(w_nxt["word"]).strip()
+            mid_cjk_word = (
+                is_cjk
+                and cur_txt
+                and nxt_txt
+                and gap < 0.65
+                and (
+                    ("\u4e00" <= cur_txt[-1] <= "\u9fff" and bool(_JA_HIRAGANA_RE.match(nxt_txt[0])))
+                    or (bool(_JA_KATAKANA_RE.match(cur_txt[-1])) and bool(_JA_KATAKANA_RE.match(nxt_txt[0])))
+                    or (nxt_txt[0] in _JA_NO_SPLIT_BEFORE)
+                )
+            )
+            if not mid_cjk_word:
+                should_split = True
         elif cjk_space and left_cnt >= 3 and right_cnt >= 2 and (gap >= 0.08 or line_dur >= 1.8):
             should_split = True
         elif soft_punct and left_cnt >= (4 if is_cjk else 5) and right_cnt >= 3 and (gap >= 0.12 or line_dur >= 2.0):
@@ -678,6 +1009,7 @@ class WhisperLargeV3Engine:
         if self.model_id == QWEN3_ASR_ID:
             raise ValueError("Use Qwen3ASREngine for Qwen recognition, not the Whisper wrapper.")
         self.repo_id = MODEL_REPO_BY_ID[self.model_id]
+        self._log = log
         self.device = "cuda:0" if torch.cuda.is_available() else "cpu"
         self.dtype = torch.float16 if torch.cuda.is_available() else torch.float32
 
@@ -701,10 +1033,13 @@ class WhisperLargeV3Engine:
             device=self.device,
         )
 
-    def detect_language(self, audio_16k: np.ndarray) -> str:
-        """Detect song language directly using `openai/whisper-large-v3`'s language head."""
+    def detect_language_safe(self, audio_16k: np.ndarray) -> str | None:
+        """Detect song language directly using `openai/whisper-large-v3`'s language head.
+
+        Returns `None` on failure so multi-chunk consensus never gets poisoned by silent `'en'` fallbacks.
+        """
         if self.model is None or self.processor is None or audio_16k.size < 1600:
-            return "en"
+            return None
         try:
             import torch
 
@@ -714,9 +1049,17 @@ class WhisperLargeV3Engine:
             with torch.no_grad():
                 lang_ids = self.model.detect_language(feats)
             lang_tok = self.processor.tokenizer.decode([int(lang_ids[0].item())], skip_special_tokens=False)
-            return whisper_lang_to_iso(lang_tok, fallback="en")
-        except Exception:
-            return "en"
+            iso = whisper_lang_to_iso(lang_tok, fallback="")
+            return iso or None
+        except Exception as exc:
+            logger = getattr(self, "_log", None)
+            if callable(logger):
+                logger(f"Whisper detect_language gặp lỗi ({type(exc).__name__}); bỏ qua phiếu acoustic.")
+            return None
+
+    def detect_language(self, audio_16k: np.ndarray) -> str:
+        """Detect song language directly using `openai/whisper-large-v3`'s language head."""
+        return self.detect_language_safe(audio_16k) or "en"
 
     def transcribe_chunk(
         self,
@@ -971,6 +1314,36 @@ class Qwen3ASREngine:
         first = detected.split(",", 1)[0].strip().lower()
         return next((code for code, name in cls._LANGUAGES.items() if name.lower() == first), fallback)
 
+    def detect_language_acoustic(self, audio_16k: np.ndarray) -> str | None:
+        """Use Whisper Large v3's acoustic 99-language classifier when available.
+
+        Whisper is already loaded for word alignment, so probing language on mel
+        features avoids extra VRAM while preventing Qwen's unconstrained Chinese/English
+        singing hallucinations from poisoning song-level auto-detection.
+        """
+        if self._alignment_unavailable or audio_16k.size < 1600:
+            return None
+        if self._aligner is None:
+            try:
+                self._aligner = WhisperLargeV3Engine(model_id="whisper-large-v3", log=self._log)
+            except Exception as exc:
+                self._alignment_unavailable = True
+                self._log(
+                    f"Không nạp được bộ nhận diện ngôn ngữ Whisper ({type(exc).__name__}); "
+                    "dùng nhận diện đa đoạn của Qwen."
+                )
+                return None
+        try:
+            for attr in ("detect_language_safe", "detect_language"):
+                detector = getattr(self._aligner, attr, None)
+                if callable(detector):
+                    iso = detector(audio_16k)
+                    if isinstance(iso, str) and len(iso.strip()) >= 2:
+                        return iso.strip().lower()
+            return None
+        except Exception:
+            return None
+
     def detect_language(self, audio_16k: np.ndarray) -> str:
         return self.transcribe_chunk(
             audio_16k, offset_sec=0.0, total_duration=audio_16k.size / 16000.0,
@@ -1003,7 +1376,11 @@ class Qwen3ASREngine:
         from .lyrics_service import _is_runaway_token_loop
 
         raw_lang, text = _parse_qwen_raw_output(result[0], language_name)
-        lang = language_iso or self._language_iso(raw_lang)
+        raw_iso = self._language_iso(raw_lang, fallback="")
+        if language_iso:
+            lang = language_iso
+        else:
+            lang = _infer_strong_script_lang(text, raw_iso) or "en"
         chunk_dur = chunk_16k.size / 16000.0
         skip_align_loop = bool(text and _is_runaway_token_loop(text, duration_sec=chunk_dur))
         words = self.force_align_chunk(
@@ -1077,7 +1454,7 @@ def _build_segment_record(
     seg_lang = (
         None
         if ev_type in ("humming", "unknown_vocal") or (ev_type == "vocable" and lang_hint is None)
-        else (lang_hint or infer_segment_script_lang(text, chunk_lang or primary_lang))
+        else infer_segment_script_lang(text, lang_hint or chunk_lang or primary_lang)
     )
     return {
         "start": round(start, 2),
@@ -1361,11 +1738,29 @@ def run_music_asr_pipeline(
             if e_i - s_i >= 3200:
                 valid_chunks.append((idx, reg_s, reg_e, asr_audio[s_i:e_i]))
 
-        # Detect song-level language once on the strongest singing chunk when auto
+        # Detect song-level language consensus across multiple spread-out vocal chunks when auto
         song_iso = forced_iso
+        locked_decode_iso = forced_iso
         if song_iso is None and valid_chunks:
-            best_chunk = max(valid_chunks[:4], key=lambda item: float(np.sqrt(np.mean(np.square(item[3], dtype=np.float64)) + 1e-12)))
-            song_iso = asr.detect_language(best_chunk[3])
+            song_iso, lang_consensus_share, locked_decode_iso, probe_probs = _detect_song_language_consensus(
+                asr=asr, valid_chunks=valid_chunks, track_title=track_title,
+            )
+            trace.config["language_consensus"] = {
+                "dominant": song_iso,
+                "share": lang_consensus_share,
+                "locked_decode_lang": locked_decode_iso,
+                "probe_votes": probe_probs,
+            }
+            if locked_decode_iso:
+                log(
+                    f"Ngôn ngữ chủ đạo phát hiện tự động: {language_label(locked_decode_iso)} "
+                    f"(đồng thuận {int(round(lang_consensus_share * 100))}%) — khóa ngôn ngữ để tránh nhận nhầm đa ngôn ngữ."
+                )
+            elif song_iso:
+                log(
+                    f"Phát hiện bài hát đa ngôn ngữ (chính: {language_label(song_iso)}, "
+                    f"{int(round(lang_consensus_share * 100))}%) — giữ chế độ nhận diện linh hoạt."
+                )
 
         out_segments: list[dict[str, Any]] = []
         lang_counts: dict[str, int] = {}
@@ -1393,16 +1788,139 @@ def run_music_asr_pipeline(
             if should_stop():
                 raise Cancelled()
             chunk_dur = max(0.1, reg_e - reg_s)
+            decode_lang_arg = forced_iso or locked_decode_iso if eff_model == QWEN3_ASR_ID else (forced_iso or song_iso)
             wres = asr.transcribe_chunk(
                 arr,
                 offset_sec=reg_s,
                 total_duration=duration,
-                language_iso=forced_iso if eff_model == QWEN3_ASR_ID else forced_iso or song_iso,
+                language_iso=decode_lang_arg,
                 want_timestamps=True,
             )
             chunk_lang = forced_iso or wres.get("language") or song_iso or "en"
             raw_txt = str(wres.get("text") or "").strip()
             loop_trimmed = False
+
+            # Guard against cross-language hallucinations ONLY when a song-level language is locked
+            # (forced by user or >=55% consensus). Genuinely balanced multilingual songs stay free.
+            expected_lang = forced_iso or locked_decode_iso
+            if raw_txt and expected_lang and isinstance(asr, Qwen3ASREngine):
+                has_script_drift = _has_foreign_script_drift(raw_txt, expected_lang)
+                has_non_latin_drift = False
+                if not has_script_drift and _is_suspected_latin_drift_in_non_latin(raw_txt, expected_lang):
+                    ac_lang = asr.detect_language_acoustic(arr)
+                    has_non_latin_drift = ac_lang == expected_lang
+
+                if has_script_drift or has_non_latin_drift:
+                    before_drift = raw_txt
+                    # Step 1: If decoded unconstrained, retry Qwen with explicit language lock
+                    if decode_lang_arg is None:
+                        retry = asr.transcribe_chunk(
+                            arr,
+                            offset_sec=reg_s,
+                            total_duration=duration,
+                            language_iso=expected_lang,
+                            want_timestamps=True,
+                        )
+                        retry_txt = str(retry.get("text") or "").strip()
+                        if retry_txt and not _has_foreign_script_drift(retry_txt, expected_lang):
+                            wres = retry
+                            raw_txt = retry_txt
+                            chunk_lang = expected_lang
+                            has_script_drift = False
+                            has_non_latin_drift = _is_suspected_latin_drift_in_non_latin(raw_txt, expected_lang)
+
+                    # Step 2: If Qwen STILL drifted into foreign script, cross-check with Whisper Large v3
+                    if has_script_drift or has_non_latin_drift:
+                        whisper_fallback = getattr(asr, "_aligner", None)
+                        if whisper_fallback is not None and callable(getattr(whisper_fallback, "transcribe_chunk", None)):
+                            try:
+                                alt = whisper_fallback.transcribe_chunk(
+                                    arr,
+                                    offset_sec=reg_s,
+                                    total_duration=duration,
+                                    language_iso=expected_lang,
+                                    want_timestamps=True,
+                                )
+                                alt_txt = str(alt.get("text") or "").strip()
+                                if (
+                                    alt_txt
+                                    and not NOISE_ONLY_PATTERN.match(alt_txt)
+                                    and not HALLUCINATION_PATTERNS.match(alt_txt)
+                                    and not _is_runaway_token_loop(alt_txt, duration_sec=chunk_dur)
+                                    and not _has_foreign_script_drift(alt_txt, expected_lang)
+                                    and not (has_non_latin_drift and _is_suspected_latin_drift_in_non_latin(alt_txt, expected_lang))
+                                ):
+                                    wres = alt
+                                    raw_txt = alt_txt
+                                    chunk_lang = expected_lang
+                            except Exception:
+                                pass
+
+                    if raw_txt != before_drift:
+                        trace.record_change(
+                            stage="language_drift_guard",
+                            action="retranscribed",
+                            reason=f"foreign_script_drift_expected_{expected_lang}",
+                            start=reg_s,
+                            end=reg_e,
+                            before=before_drift[:160],
+                            after=raw_txt[:160],
+                        )
+
+                # Step 3: Acoustic orthography upgrade when Qwen falls back to pure-Hiragana (JA)
+                # or toneless ASCII (VI) — cross-check with already-loaded Whisper Large v3 for real
+                # Kanji / diacritics without any hardcoded/dummy substitution.
+                if _needs_orthography_crosscheck(raw_txt, expected_lang):
+                    should_probe = expected_lang == "ja" or (
+                        expected_lang == "vi" and asr.detect_language_acoustic(arr) == "vi"
+                    )
+                    whisper_fallback = getattr(asr, "_aligner", None)
+                    if (
+                        should_probe
+                        and whisper_fallback is not None
+                        and callable(getattr(whisper_fallback, "transcribe_chunk", None))
+                    ):
+                        try:
+                            from .lyrics_service import VI_DIACRITICS, ZH_HAN
+
+                            alt = whisper_fallback.transcribe_chunk(
+                                arr,
+                                offset_sec=reg_s,
+                                total_duration=duration,
+                                language_iso=expected_lang,
+                                want_timestamps=True,
+                            )
+                            alt_txt = str(alt.get("text") or "").strip()
+                            orig_compact = re.sub(r"[\s\W_]+", "", raw_txt, flags=re.UNICODE)
+                            alt_compact = re.sub(r"[\s\W_]+", "", alt_txt, flags=re.UNICODE)
+                            ortho_improved = (
+                                (expected_lang == "ja" and bool(ZH_HAN.search(alt_txt)))
+                                or (expected_lang == "vi" and bool(VI_DIACRITICS.search(alt_txt)))
+                            )
+                            if (
+                                alt_txt
+                                and ortho_improved
+                                and len(alt_compact) >= max(4, int(len(orig_compact) * 0.5))
+                                and not NOISE_ONLY_PATTERN.match(alt_txt)
+                                and not HALLUCINATION_PATTERNS.match(alt_txt)
+                                and not _is_runaway_token_loop(alt_txt, duration_sec=chunk_dur)
+                                and not _has_foreign_script_drift(alt_txt, expected_lang)
+                            ):
+                                before_ortho = raw_txt
+                                wres = alt
+                                raw_txt = alt_txt
+                                chunk_lang = expected_lang
+                                trace.record_change(
+                                    stage="orthography_crosscheck",
+                                    action="upgraded_script",
+                                    reason=f"whisper_orthography_upgrade_{expected_lang}",
+                                    start=reg_s,
+                                    end=reg_e,
+                                    before=before_ortho[:160],
+                                    after=raw_txt[:160],
+                                )
+                        except Exception:
+                            pass
 
             if raw_txt and _is_runaway_token_loop(raw_txt, duration_sec=chunk_dur):
                 # 1. Long chunk hit autoregressive repetition loop -> split at energy valleys & re-transcribe!
@@ -1763,6 +2281,22 @@ def run_music_asr_pipeline(
                             )
                         )
                         anchors = [vw for seg in all_segments for vw in (seg.get("words") or [])]
+                        if not (req_lang and req_lang != "auto"):
+                            ref_lc: dict[str, int] = {}
+                            for seg in all_segments:
+                                slg = str(seg.get("language") or "").strip()
+                                if slg:
+                                    ref_lc[slg] = ref_lc.get(slg, 0) + 1
+                            if ref_lc:
+                                tot_r = sum(ref_lc.values())
+                                rnk = sorted(ref_lc.items(), key=lambda kv: kv[1], reverse=True)
+                                primary_lang = rnk[0][0]
+                                lang_conf = round(rnk[0][1] / max(1, tot_r), 4)
+                                detected_languages = [
+                                    {"code": c, "name": language_label(c), "probability": round(cnt / max(1, tot_r), 4)}
+                                    for c, cnt in rnk[:4]
+                                    if cnt / max(1, tot_r) >= 0.05
+                                ]
                         diagnostics["reference_lyrics"] = {
                             "source": ref_match["source"],
                             "track_name": ref_match["track_name"],
@@ -1823,6 +2357,23 @@ def refine_segments_with_music_asr(
         updated = [dict(s) for s in segments]
         results: list[dict[str, Any]] = []
 
+        # Infer song-level dominant script from existing segments when user leaves language="auto",
+        # so re-transcribing a corrupted line doesn't inherit a stale wrong per-segment language tag.
+        inferred_song_lang: str | None = None
+        if not decode_lang:
+            script_votes: Counter[str] = Counter()
+            for s_item in updated:
+                s_txt = str(s_item.get("text") or "").strip()
+                if not s_txt:
+                    continue
+                strong = _infer_strong_script_lang(s_txt, "")
+                if strong:
+                    script_votes[strong] += 1
+            if script_votes:
+                top_code, top_cnt = script_votes.most_common(1)[0]
+                if top_cnt >= 2 or top_cnt == sum(script_votes.values()):
+                    inferred_song_lang = top_code
+
         for idx in target_indices:
             seg = updated[idx]
             seg_id = int(seg.get("id") or (idx + 1))
@@ -1835,7 +2386,12 @@ def refine_segments_with_music_asr(
                 or seg.get("is_adlib") is True
                 or _is_vocalise_text(old_text)
             )
-            seg_lang = decode_lang or str(seg.get("language") or seg.get("lang") or "") or None
+            seg_lang = (
+                decode_lang
+                or inferred_song_lang
+                or _infer_strong_script_lang(old_text, str(seg.get("language") or seg.get("lang") or ""))
+                or None
+            )
 
             # Exact target bounds keep untimed/incomplete readings from copying
             # adjacent lyrics out of a padded crop.
@@ -1875,6 +2431,47 @@ def refine_segments_with_music_asr(
                 )
                 txt = str(w_out.get("text") or "").strip()
                 clip_dur = max(0.1, ce - cs)
+                if txt and seg_lang and isinstance(asr, Qwen3ASREngine):
+                    drift_s = _has_foreign_script_drift(txt, seg_lang)
+                    drift_l = (
+                        not drift_s
+                        and _is_suspected_latin_drift_in_non_latin(txt, seg_lang)
+                        and asr.detect_language_acoustic(arr) == seg_lang
+                    )
+                    ortho_need = (
+                        not drift_s
+                        and not drift_l
+                        and _needs_orthography_crosscheck(txt, seg_lang)
+                        and (seg_lang == "ja" or asr.detect_language_acoustic(arr) == seg_lang)
+                    )
+                    if drift_s or drift_l or ortho_need:
+                        wf = getattr(asr, "_aligner", None)
+                        if wf is not None and callable(getattr(wf, "transcribe_chunk", None)):
+                            try:
+                                from .lyrics_service import VI_DIACRITICS, ZH_HAN
+
+                                alt = wf.transcribe_chunk(
+                                    arr, offset_sec=cs, total_duration=duration, language_iso=seg_lang, want_timestamps=True
+                                )
+                                alt_t = str(alt.get("text") or "").strip()
+                                ortho_ok = (
+                                    not ortho_need
+                                    or (seg_lang == "ja" and bool(ZH_HAN.search(alt_t)))
+                                    or (seg_lang == "vi" and bool(VI_DIACRITICS.search(alt_t)))
+                                )
+                                if (
+                                    alt_t
+                                    and ortho_ok
+                                    and not NOISE_ONLY_PATTERN.match(alt_t)
+                                    and not HALLUCINATION_PATTERNS.match(alt_t)
+                                    and not _is_runaway_token_loop(alt_t, duration_sec=clip_dur)
+                                    and not _has_foreign_script_drift(alt_t, seg_lang)
+                                    and not (drift_l and _is_suspected_latin_drift_in_non_latin(alt_t, seg_lang))
+                                ):
+                                    w_out = alt
+                                    txt = alt_t
+                            except Exception:
+                                pass
                 trimmed_ref = False
                 if txt and _is_runaway_token_loop(txt, duration_sec=clip_dur):
                     txt, trimmed_ref = sanitize_runaway_repetition(txt, duration_sec=clip_dur)
@@ -1962,7 +2559,7 @@ def refine_segments_with_music_asr(
                 res_lang = (
                     None
                     if ev_new in ("humming", "unknown_vocal") or (ev_new == "vocable" and lang_new is None)
-                    else (lang_new or infer_segment_script_lang(chosen_text, chosen_lang or "en"))
+                    else infer_segment_script_lang(chosen_text, lang_new or chosen_lang or "en")
                 )
                 seg["language"], seg["lang"] = res_lang, str(res_lang or "")
                 seg["timing_source"] = (seg["words"][0].get("timing_source") or "asr_word") if seg["words"] else "asr_segment"

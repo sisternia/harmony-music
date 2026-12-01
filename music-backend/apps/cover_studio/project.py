@@ -24,8 +24,6 @@ from pathlib import Path
 _LOCKS: dict[Path, threading.RLock] = {}
 _LOCKS_GUARD = threading.Lock()
 
-TAKE_STATES = ("queued", "running", "done", "error", "cancelled")
-
 
 def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -64,7 +62,7 @@ class Project:
         # 絶対パスにしておく (tsumugi のプロセスは別の作業フォルダで動く)
         self.dir = Path(path).resolve()
         if not (self.dir / "project.json").is_file():
-            raise FileNotFoundError(f"プロジェクトではありません: {self.dir}")
+            raise FileNotFoundError(f"Thư mục không phải dự án hợp lệ: {self.dir}")
 
     @property
     def id(self) -> str:
@@ -92,6 +90,8 @@ class Project:
         *,
         youtube_url: str | None = None,
         youtube_id: str | None = None,
+        owner_id: int | None = None,
+        owner_email: str | None = None,
     ) -> Project:
         root = Path(root).resolve()
         base = safe_name(title)
@@ -103,6 +103,8 @@ class Project:
             "version": 1,
             "title": title,
             "created": now(),
+            "owner_id": owner_id,
+            "owner_email": owner_email,
             "audio": None,
             "audio_sha1": None,
             "youtube_url": youtube_url,

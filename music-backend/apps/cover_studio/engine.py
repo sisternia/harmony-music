@@ -223,24 +223,24 @@ class Engine:
     def entry(self, model_id: str | None) -> ModelEntry:
         if not self.models:
             raise ValueError(
-                "使えるモデルがありません (--pretrained-dir / --checkpoints-dir / --hub-repo を確かめてください)"
+                "Không tìm thấy mô hình phối Piano nào (hãy kiểm tra --pretrained-dir / --checkpoints-dir / --hub-repo)."
             )
         if model_id is None:
             return self.models[0]
         for entry in self.models:
             if entry.id == model_id:
                 return entry
-        raise ValueError(f"モデルがありません: {model_id}")
+        raise ValueError(f"Không tìm thấy mô hình: {model_id}")
 
     def score_entry(self, model_id: str | None) -> ModelEntry:
         if not self.score_models:
-            raise ValueError("楽譜化のモデルがありません (--hub-repo / --checkpoints-dir を確かめてください)")
+            raise ValueError("Không tìm thấy mô hình xuất bản nhạc MusicXML (kiểm tra --hub-repo / --checkpoints-dir).")
         if model_id is None:
             return self.score_models[0]
         for entry in self.score_models:
             if entry.id == model_id:
                 return entry
-        raise ValueError(f"楽譜化のモデルがありません: {model_id}")
+        raise ValueError(f"Không tìm thấy mô hình xuất bản nhạc: {model_id}")
 
     def model(self, entry: ModelEntry, log: Callable[[str], None] = print):
         if self._model_id == entry.id:
@@ -394,7 +394,7 @@ class Engine:
         # 公開した重みは重みの隣の PCA、学習のチェックポイントは --frames-pca (既定は手元で作ったもの)
         pca = Path(getattr(self._model, "frames_pca_path", None) or self.frames_pca)
         if not pca.is_file():
-            raise FileNotFoundError(f"原曲の音声の特徴を作る PCA がありません: {pca} (--frames-pca で指定)")
+            raise FileNotFoundError(f"Không tìm thấy tệp PCA đặc trưng âm thanh gốc: {pca} (chỉ định bằng --frames-pca).")
         sha1 = project.data.get("audio_sha1")
         pca_sha1 = hashlib.sha1(pca.read_bytes()).hexdigest()
         if out.is_file():
@@ -402,7 +402,7 @@ class Engine:
             if str(saved["audio_sha1"]) == str(sha1) and str(saved["pca_sha1"]) == pca_sha1:
                 return out
         if audio is None or not audio.is_file():
-            raise FileNotFoundError("このモデルは原曲の音声の特徴を使います。音源のあるプロジェクトで生成してください")
+            raise FileNotFoundError("Mô hình này cần đặc trưng từ tệp âm thanh gốc. Vui lòng dùng dự án có tệp âm thanh.")
         import torch
 
         from piano_cover.audio_frames import FrameExtractor, FrameProjector
@@ -476,6 +476,11 @@ class Engine:
                             prompt_patches=prompt_patches,
                             style_vector=style,
                             sheetsage_model=self.sheetsage_model,
+                            should_stop=should_stop,
+                            on_wait=lambda sec: progress(
+                                min(0.92, 0.12 + sec / 120.0),
+                                f"Đang tạo bản phối Piano trên Modal GPU ({int(sec)}s)…",
+                            ),
                         )
                         if m_res.get("num_channels"):
                             entry.num_channels = int(m_res["num_channels"])
@@ -518,7 +523,7 @@ class Engine:
 
                 params.channel = set_style(model, style)
             elif params.channel and entry.num_channels and params.channel >= entry.num_channels:
-                raise ValueError(f"演奏者の番号は 1〜{entry.num_channels - 1} です")
+                raise ValueError(f"Mã nghệ sĩ mẫu phải nằm trong khoảng 1–{entry.num_channels - 1}.")
             source = self._source(project, model, progress, log)
             tokenizer = model.tokenizer
             frame_rate = tokenizer.config.frame_rate
@@ -615,7 +620,7 @@ class Engine:
             progress(0.0, "loading")
             model = self.model(entry, log)
             if not isinstance(model.tokenizer, BeatTokenizer):
-                raise ValueError("好みの学習は拍のトークンのモデル (V2 以降) だけで使えます")
+                raise ValueError("Tính năng học phong cách chỉ hỗ trợ mô hình V2 trở lên.")
             reader = PianoTokenizer(TokenizerConfig(frame_rate=model.tokenizer.config.frame_rate))
             examples = []
             for i, (project, take) in enumerate(favorites):
@@ -642,7 +647,7 @@ class Engine:
                 examples.append(StyleExample(source, events, patches))
                 log(f"使います: {label}")
             if not examples:
-                raise ValueError("使えるお気に入りがありません")
+                raise ValueError("Không có bản phối yêu thích hợp lệ nào để học phong cách.")
 
             base = style_slot(model).base.weight.detach()
             start = base[torch.tensor(init or [0], device=base.device)].float().mean(0)
@@ -683,9 +688,9 @@ class Engine:
             entry = self.score_entry(take["score"]["model"]["id"])
             midi = project.take_midi(take_id)
             if not midi.is_file():
-                raise FileNotFoundError("このテイクはまだ生成していません")
+                raise FileNotFoundError("Bản phối này chưa tạo xong tệp MIDI.")
             if project.audio_path is None and not (project.dir / "sheetsage.json").is_file():
-                raise FileNotFoundError("楽譜にするには原曲の拍が要ります。音源のあるプロジェクトで使ってください")
+                raise FileNotFoundError("Xuất bản nhạc cần nhịp phách từ âm thanh gốc. Vui lòng dùng dự án có tệp âm thanh.")
             annotation = json.loads(self._sheetsage(project, progress, log).read_text(encoding="utf-8"))
 
             # Offload MusicXML score generation to Modal GPU L4 when enabled
@@ -703,6 +708,11 @@ class Engine:
                             source_midi=project.source_path if project.has_source else None,
                             sheetsage_json=annotation,
                             title=f"{project.data['title']} {name}",
+                            should_stop=should_stop,
+                            on_wait=lambda sec: progress(
+                                min(0.92, 0.15 + sec / 140.0),
+                                f"Đang xuất bản nhạc trên Modal GPU ({int(sec)}s)…",
+                            ),
                         )
                         out = project.take_dir(take_id) / "score.musicxml"
                         tmp = out.with_suffix(".tmp")
@@ -749,16 +759,24 @@ class Engine:
         """live(種類, 中身) には worker が流す途中経過 (確定したノートなど。tsumugi_worker.emit) を渡す"""
         audio = project.audio_path
         if audio is None:
-            raise RuntimeError("音源のないプロジェクトは採譜できません")
+            raise RuntimeError("Không thể phân tích âm thanh cho dự án không có tệp âm thanh gốc.")
 
         # Offload Tsumugi transcription + SheetSage beats to Modal GPU L4 when enabled
         try:
             from .modal_client import is_modal_enabled, modal_transcribe_audio
 
             if is_modal_enabled():
-                progress(0.15, "starting")
-                log("☁ [Modal L4] Đang chép nốt MIDI (Tsumugi) & phân tích nhịp (SheetSage2) trên GPU NVIDIA L4...")
-                m_res = modal_transcribe_audio(source_audio=audio, sheetsage_model=self.sheetsage_model)
+                progress(0.15, "Đang cấp phát GPU trên Modal & chép nốt MIDI…")
+                log("☁ [Modal GPU] Đang chép nốt MIDI (Tsumugi) & phân tích nhịp (SheetSage2) trên đám mây...")
+                m_res = modal_transcribe_audio(
+                    source_audio=audio,
+                    sheetsage_model=self.sheetsage_model,
+                    should_stop=should_stop,
+                    on_wait=lambda sec: progress(
+                        min(0.92, 0.15 + sec / 180.0),
+                        f"Đang phân tích âm thanh trên Modal GPU ({int(sec)}s)…",
+                    ),
+                )
                 for m_log in m_res.get("logs") or []:
                     log(str(m_log))
                 out = project.dir / "source.tsumugi.mid"
@@ -771,9 +789,12 @@ class Engine:
                     ss["audio_sha1"] = sha1
                     ss_path = project.dir / "sheetsage.json"
                     ss_path.write_text(json.dumps(ss, ensure_ascii=False), encoding="utf-8")
-                    self._source_beats(project, progress, log)
+                    try:
+                        self._source_beats(project, progress, log)
+                    except ImportError:
+                        log("Đã lưu thông tin nhịp SheetSage từ Modal GPU.")
                 progress(1.0, "done")
-                log("☁ [Modal L4] Hoàn tất chép nốt MIDI trên GPU L4!")
+                log("☁ [Modal GPU] Hoàn tất chép nốt MIDI!")
                 return
         except Cancelled:
             raise
@@ -781,7 +802,7 @@ class Engine:
             log(f"Cảnh báo Modal GPU ({exc}) — tự động chuyển về chạy Tsumugi Local...")
 
         if self.tsumugi is None:
-            raise RuntimeError("tsumugi が見つかりません (--tsumugi-dir で場所を指定してください)")
+            raise RuntimeError("Không tìm thấy bộ tách nốt tsumugi cục bộ (chỉ định bằng --tsumugi-dir hoặc bật Modal GPU).")
         # tsumugi は VRAM を多く使うので、カバーモデルを手放してから走らせる
         self.unload()
         out = project.dir / "source.tsumugi.mid"
@@ -847,7 +868,7 @@ class Engine:
         if should_stop():
             raise Cancelled()
         if code != 0 or not out.is_file():
-            raise RuntimeError(f"tsumugi が失敗しました (終了コード {code})。ログを確かめてください")
+            raise RuntimeError(f"Quá trình phân tích âm thanh thất bại (mã thoát {code}). Vui lòng kiểm tra nhật ký.")
         project.set_source(out, "tsumugi")
         self._source_beats(project, progress, log)
         out.unlink()

@@ -12,39 +12,102 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from typing import Any
 
 _CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]")
+_JA_SCRIPT_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 _LRC_TS_RE = re.compile(r"\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]")
 _QUOTED_RE = re.compile(r"[\"“”「」『』《》]([^\"“”「」『』《》]{2,120})[\"“”「」『』《》]")
+_SINGLE_QUOTED_TITLE_RE = re.compile(r"(?:^|\s)['‘’]([^'‘’\n]{2,80})['‘’](?:\s|$)")
+_BRACKET_TAG_RE = re.compile(r"[\[\【]([^\]\】]{2,80})[\]\】]")
 _NOISE_RE = re.compile(
-    r"(?i)\b(?:official\s+)?(?:music\s+video|lyric\s+video|audio|mv|pv|hd|4k|hq|visualizer|full\s+ver\.?|short\s+ver\.?|ost|theme\s+song|amv|sub\s+vietsub|vietsub|engsub|lyrics?)\b"
+    r"(?i)\b(?:official\s+)?(?:music\s+video|lyric\s+video|m/v|mv|pv|audio|hd|4k|hq|visualizer|"
+    r"full\s+ver\.?|short\s+ver\.?|tv\s+size|ost|theme\s+song|amv|sub\s+vietsub|vietsub|engsub|"
+    r"lyrics?|karaoke|color\s+coded)\b"
 )
 _BRACKET_NOISE_RE = re.compile(
-    r"(?i)[\(\[【（]\s*(?:official|music\s*video|lyric|mv|pv|hd|4k|audio|visualizer|vietsub|engsub|\d+)\s*[^\)\]】）]*[\)\]】）]"
+    r"(?i)[\(\[【（]\s*(?:official|music\s*video|lyric|m/v|mv|pv|hd|4k|audio|visualizer|"
+    r"vietsub|engsub|full\s*ver|tv\s*size|sub|\d+)\s*[^\)\]】）]*[\)\]】）]"
 )
+
+_KAKASI_CONVERTER: Any = False
+
+
+def _normalize_unicode_text(text: str) -> str:
+    """Normalize NFD YouTube/macOS titles & lyrics to NFC and convert ideographic spaces."""
+    norm = unicodedata.normalize("NFC", str(text or ""))
+    return norm.replace("\u3000", " ").replace("\xa0", " ")
+
+
+def _katakana_to_hiragana(text: str) -> str:
+    """Fold Katakana (ア-ヶ) into Hiragana (あ-ゖ) for script-invariant Japanese matching."""
+    out: list[str] = []
+    for ch in text:
+        cp = ord(ch)
+        if 0x30A1 <= cp <= 0x30F6:
+            out.append(chr(cp - 0x60))
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def _fold_latin_diacritics(text: str) -> str:
+    """Fold Vietnamese & European diacritics (e.g. người->nguoi, corazón->corazon, café->cafe)."""
+    s = _normalize_unicode_text(text).lower().replace("đ", "d").replace("ł", "l").replace("ß", "ss")
+    decomposed = unicodedata.normalize("NFKD", s)
+    return "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
+
+
+def _japanese_to_hiragana_reading(text: str) -> str:
+    """Convert Japanese Kanji+Kana text to pure Hiragana phonetic readings via pykakasi when installed."""
+    global _KAKASI_CONVERTER
+    norm = _normalize_unicode_text(text)
+    if _KAKASI_CONVERTER is False:
+        try:
+            import pykakasi
+
+            _KAKASI_CONVERTER = pykakasi.kakasi()
+        except Exception:
+            _KAKASI_CONVERTER = None
+    if _KAKASI_CONVERTER is not None:
+        try:
+            pieces = _KAKASI_CONVERTER.convert(norm)
+            hira = "".join(str(p.get("hira") or p.get("orig") or "") for p in pieces)
+            return _katakana_to_hiragana(hira)
+        except Exception:
+            pass
+    return _katakana_to_hiragana(norm)
 
 
 def build_search_queries(track_title: str) -> list[str]:
-    """Derive 1-3 clean LRCLIB search queries from noisy filenames or YouTube titles."""
-    raw = str(track_title or "").strip()
+    """Derive 1-4 clean LRCLIB search queries from noisy filenames or international YouTube titles."""
+    raw = _normalize_unicode_text(track_title).strip()
     if not raw:
         return []
 
-    # Strip file extension if present
     raw = re.sub(r"\.(?:mp3|wav|flac|m4a|ogg|webm|opus|mp4|aac)$", "", raw, flags=re.IGNORECASE).strip()
     cleaned = _BRACKET_NOISE_RE.sub(" ", raw)
     cleaned = _NOISE_RE.sub(" ", cleaned)
-    cleaned = re.sub(r"[|_]+", " ", cleaned)
-    cleaned = re.sub(r"\s+", " ", cleaned).strip(" -–—:|")
+    cleaned = re.sub(r"[|_｜]+", " ", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" -–—:|/\\")
 
     queries: list[str] = []
 
-    # 1. Quoted title + optional "by Artist" (common in YouTube MV titles)
+    bracket_tags: list[str] = []
+    for bm in _BRACKET_TAG_RE.finditer(raw):
+        tag = bm.group(1).strip()
+        if tag and not _NOISE_RE.fullmatch(tag) and len(tag) >= 2:
+            cleaned_tag = re.sub(r"\s+", " ", _NOISE_RE.sub(" ", tag)).strip(" -–—:|")
+            if len(cleaned_tag) >= 2:
+                bracket_tags.append(cleaned_tag)
+
     quoted = [m.group(1).strip() for m in _QUOTED_RE.finditer(raw) if len(m.group(1).strip()) >= 2]
+    if not quoted:
+        quoted = [m.group(1).strip() for m in _SINGLE_QUOTED_TITLE_RE.finditer(raw) if len(m.group(1).strip()) >= 2]
     if quoted:
         q_title = quoted[0]
         by_m = re.search(r"(?i)\bby\s+([^|\-–—\(\[\n]{2,50})", cleaned)
@@ -52,30 +115,41 @@ def build_search_queries(track_title: str) -> list[str]:
             artist = by_m.group(1).strip(" -–—:|")
             if artist and artist.lower() not in q_title.lower():
                 queries.append(f"{q_title} {artist}")
+        for tag in bracket_tags:
+            if tag.lower() not in q_title.lower():
+                queries.append(f"{q_title} {tag}")
+                break
         queries.append(q_title)
 
-    # 2. Split segments around '|' or ' - ' when title has franchise/series prefix
-    parts = [p.strip(" -–—:|\"“”「」『』") for p in re.split(r"[|｜]", raw) if p.strip()]
-    if len(parts) >= 2:
+    pipe_parts = [p.strip(" -–—:|\"“”「」『』") for p in re.split(r"[|｜]", raw) if p.strip()]
+    if len(pipe_parts) >= 2:
         cleaned_parts = [
-            re.sub(r"\s+", " ", _NOISE_RE.sub(" ", _BRACKET_NOISE_RE.sub(" ", p))).strip(" -–—:|\"“”「」『』")
-            for p in parts
+            re.sub(r"\s+", " ", _NOISE_RE.sub(" ", _BRACKET_NOISE_RE.sub(" ", p))).strip(" -–—:|\"“”「」『』【】[]")
+            for p in pipe_parts
         ]
         cleaned_parts = [p for p in cleaned_parts if len(p) >= 2]
         if len(cleaned_parts) >= 2:
-            # Prefer non-prefix middle segment (often "Song by Artist")
-            cand = re.sub(r"(?i)\bby\s+", " ", cleaned_parts[1]).strip()
-            if cand:
-                queries.append(cand)
+            p0 = re.sub(r"(?i)\bby\s+", " ", cleaned_parts[0]).strip()
+            p1 = re.sub(r"(?i)\bby\s+", " ", cleaned_parts[1]).strip()
+            if p1:
+                queries.append(f"{p1} {p0}" if p0 else p1)
+                queries.append(p1)
 
-    # 3. Full cleaned title (stripping "by ")
+    sep_parts = [p.strip() for p in re.split(r"\s+[-–—/]\s+", cleaned) if p.strip()]
+    if len(sep_parts) == 2:
+        a, b = (re.sub(r"[【】\[\]「」『』\"“”]", " ", x).strip() for x in sep_parts)
+        a = re.sub(r"\s+", " ", a)
+        b = re.sub(r"\s+", " ", b)
+        if len(a) >= 2 and len(b) >= 2:
+            queries.append(f"{b} {a}")
+            queries.append(f"{a} {b}")
+
     full_q = re.sub(r"(?i)\bby\s+", " ", cleaned)
-    full_q = re.sub(r"[\"“”「」『』]", " ", full_q)
+    full_q = re.sub(r"[\"“”「」『』【】\[\]（）()]", " ", full_q)
     full_q = re.sub(r"\s+", " ", full_q).strip()
     if full_q:
         queries.append(full_q)
 
-    # Deduplicate preserving order
     seen: set[str] = set()
     out: list[str] = []
     for q in queries:
@@ -83,7 +157,7 @@ def build_search_queries(track_title: str) -> list[str]:
         if len(qn) >= 2 and qn.lower() not in seen:
             seen.add(qn.lower())
             out.append(qn)
-    return out[:3]
+    return out[:4]
 
 
 def parse_synced_lrc(lrc_text: str) -> list[dict[str, Any]]:
@@ -116,30 +190,26 @@ def parse_synced_lrc(lrc_text: str) -> list[dict[str, Any]]:
     return [{"start": t, "text": txt} for t, txt in entries]
 
 
-def _tokenize_for_verify(text: str) -> list[str]:
-    clean = str(text or "").lower().replace("’", "'")
+def _tokenize_for_verify(text: str, *, phonetic: bool = False) -> list[str]:
+    clean = _normalize_unicode_text(text).lower().replace("’", "'")
     if _CJK_RE.search(clean):
+        if phonetic and _JA_SCRIPT_RE.search(clean):
+            clean = _japanese_to_hiragana_reading(clean)
+        elif _JA_SCRIPT_RE.search(clean):
+            clean = _katakana_to_hiragana(clean)
         chars = re.sub(r"[^\w\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]+", "", clean)
         if len(chars) < 2:
             return list(chars)
         return [chars[i : i + 2] for i in range(len(chars) - 1)]
-    clean = re.sub(r"[^a-z0-9\u00c0-\u024f\u1e00-\u1eff'\s]+", " ", clean)
-    return [w.strip("'") for w in clean.split() if len(w.strip("'")) >= 2]
+    if phonetic:
+        clean = _fold_latin_diacritics(clean)
+    clean = re.sub(r"[^\w'\s]+", " ", clean, flags=re.UNICODE)
+    return [w.strip("'_") for w in clean.split() if len(w.strip("'_")) >= 2]
 
 
-def verify_reference_against_asr(
-    candidate_text: str,
-    asr_text: str,
-    *,
-    min_overlap: float = 0.30,
-) -> tuple[bool, float]:
-    """Verify that candidate reference lyrics genuinely match what `openai/whisper-large-v3` heard in the audio."""
-    ref_toks = _tokenize_for_verify(candidate_text)
-    asr_toks = _tokenize_for_verify(asr_text)
+def _token_overlap_score(ref_toks: list[str], asr_toks: list[str]) -> tuple[float, float]:
     if len(ref_toks) < 6 or len(asr_toks) < 6:
-        return False, 0.0
-
-    # Multiset (bag-of-tokens) overlap so chorus repetitions count accurately
+        return 0.0, 0.0
     ref_counts: dict[str, int] = {}
     for t in ref_toks:
         ref_counts[t] = ref_counts.get(t, 0) + 1
@@ -152,12 +222,31 @@ def verify_reference_against_asr(
     recall_ref = inter / max(1, len(ref_toks))
     f1 = (2.0 * recall_asr * recall_ref / max(1e-6, recall_asr + recall_ref)) if (recall_asr + recall_ref) > 0 else 0.0
 
-    # Also check unique-token Jaccard/overlap to prevent common stopword coincidence
     u_ref, u_asr = set(ref_counts), set(asr_counts)
     u_overlap = len(u_ref & u_asr) / max(1, min(len(u_ref), len(u_asr)))
-
     score = round(0.6 * f1 + 0.4 * u_overlap, 4)
-    return (score >= min_overlap and u_overlap >= 0.28), score
+    return score, u_overlap
+
+
+def verify_reference_against_asr(
+    candidate_text: str,
+    asr_text: str,
+    *,
+    min_overlap: float = 0.30,
+) -> tuple[bool, float]:
+    """Verify that candidate reference lyrics genuinely match what ASR heard in the audio."""
+    exact_score, exact_u = _token_overlap_score(
+        _tokenize_for_verify(candidate_text, phonetic=False),
+        _tokenize_for_verify(asr_text, phonetic=False),
+    )
+    phon_score, phon_u = _token_overlap_score(
+        _tokenize_for_verify(candidate_text, phonetic=True),
+        _tokenize_for_verify(asr_text, phonetic=True),
+    )
+    if phon_score > exact_score and phon_u >= 0.32:
+        blended = round(max(exact_score, 0.25 * exact_score + 0.75 * phon_score), 4)
+        return (blended >= min_overlap and phon_u >= 0.32), blended
+    return (exact_score >= min_overlap and exact_u >= 0.28), exact_score
 
 
 def estimate_lrc_time_offset(
@@ -170,21 +259,27 @@ def estimate_lrc_time_offset(
 
     diffs: list[float] = []
     for lrc in lrc_lines:
-        lt = _tokenize_for_verify(str(lrc.get("text") or ""))
-        if len(lt) < 3:
+        lt_exact = set(_tokenize_for_verify(str(lrc.get("text") or ""), phonetic=False))
+        lt_phon = set(_tokenize_for_verify(str(lrc.get("text") or ""), phonetic=True))
+        if len(lt_phon) < 3:
             continue
-        l_set = set(lt)
         l_start = float(lrc["start"])
         best_sim, best_diff = 0.0, 0.0
         for seg in asr_segments:
-            st = _tokenize_for_verify(str(seg.get("text") or ""))
-            if len(st) < 3:
+            s_txt = str(seg.get("text") or "")
+            st_phon = set(_tokenize_for_verify(s_txt, phonetic=True))
+            if len(st_phon) < 3:
                 continue
             s_start = float(seg.get("start") or 0.0)
             if abs(s_start - l_start) > 18.0:
                 continue
-            s_set = set(st)
-            sim = len(l_set & s_set) / max(1, min(len(l_set), len(s_set)))
+            sim_p = len(lt_phon & st_phon) / max(1, min(len(lt_phon), len(st_phon)))
+            sim_e = 0.0
+            if len(lt_exact) >= 3:
+                st_exact = set(_tokenize_for_verify(s_txt, phonetic=False))
+                if len(st_exact) >= 3:
+                    sim_e = len(lt_exact & st_exact) / max(1, min(len(lt_exact), len(st_exact)))
+            sim = max(sim_e, sim_p)
             if sim > best_sim:
                 best_sim = sim
                 best_diff = s_start - l_start
@@ -195,7 +290,6 @@ def estimate_lrc_time_offset(
         return 0.0
     diffs.sort()
     mid = diffs[len(diffs) // 2]
-    # Ignore tiny jitter < 0.35s so clean LRC timestamps remain untouched
     if abs(mid) < 0.35:
         return 0.0
     return round(max(-12.0, min(12.0, mid)), 2)
@@ -213,6 +307,7 @@ def fetch_lrclib_candidates(
         return []
 
     by_id: dict[Any, dict[str, Any]] = {}
+    has_strong_hit = False
     for q in queries:
         url = "https://lrclib.net/api/search?q=" + urllib.parse.quote(q)
         req = urllib.request.Request(url, headers={"User-Agent": "HarmonyAuralis/1.0"})
@@ -232,7 +327,11 @@ def fetch_lrclib_candidates(
                 continue
             cid = item.get("id") or (item.get("trackName"), item.get("artistName"), item.get("duration"))
             by_id.setdefault(cid, item)
-        if by_id:
+            if item.get("syncedLyrics"):
+                d_val = item.get("duration")
+                if not duration or not d_val or abs(float(d_val) - float(duration)) <= 25.0:
+                    has_strong_hit = True
+        if has_strong_hit:
             break
 
     cands = list(by_id.values())
@@ -244,7 +343,7 @@ def fetch_lrclib_candidates(
         return (has_synced, dur_diff)
 
     cands.sort(key=_rank_key)
-    return cands[:8]
+    return cands[:10]
 
 
 def find_verified_reference_lyrics(

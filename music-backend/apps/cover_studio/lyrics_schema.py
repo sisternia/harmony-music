@@ -17,7 +17,6 @@ from __future__ import annotations
 import hashlib
 import importlib.metadata
 import json
-import os
 import re
 import shutil
 import time
@@ -27,7 +26,7 @@ from typing import Any
 import numpy as np
 
 SCHEMA_VERSION = 2
-PIPELINE_CONFIG_VERSION = "songscription-v5-pure-vocal-asr"
+PIPELINE_CONFIG_VERSION = "songscription-v7-multilang-orthography"
 
 EVENT_TYPES: tuple[str, ...] = ("lyric", "vocable", "humming", "unknown_vocal")
 VOCAL_ROLES: tuple[str, ...] = ("lead", "backing", "unknown")
@@ -681,34 +680,6 @@ def cleanup_debug_audio(debug_root: Path, *, max_sessions: int = 5, max_age_hour
             shutil.rmtree(d, ignore_errors=True)
             removed += 1
     return removed
-
-
-def maybe_save_debug_clip(
-    debug_root: Path,
-    session_key: str,
-    clip_name: str,
-    audio_16k: np.ndarray,
-    *,
-    max_clips: int = 12,
-) -> str | None:
-    """Save a bounded 16kHz WAV diagnostic clip ONLY when `SONGSCRIPTION_DEBUG_AUDIO=true`."""
-    if os.environ.get("SONGSCRIPTION_DEBUG_AUDIO", "").strip().lower() not in ("1", "true", "yes"):
-        return None
-    try:
-        import soundfile as sf
-
-        cleanup_debug_audio(debug_root)
-        target_dir = debug_root / re.sub(r"[^a-zA-Z0-9_-]", "", session_key)[:24]
-        target_dir.mkdir(parents=True, exist_ok=True)
-        existing = list(target_dir.glob("*.wav"))
-        if len(existing) >= max_clips:
-            return None
-        safe_clip = re.sub(r"[^a-zA-Z0-9_.-]", "_", clip_name)
-        out_path = target_dir / (safe_clip if safe_clip.endswith(".wav") else f"{safe_clip}.wav")
-        sf.write(str(out_path), np.clip(audio_16k, -1.0, 1.0).astype(np.float32), 16000, subtype="PCM_16")
-        return str(out_path)
-    except Exception:
-        return None
 
 
 # ================================================================== Evaluation Metrics (Section 9)

@@ -746,20 +746,45 @@ def _repair_elements(
                 final_pedals.append((cur, end))
         pedals = [(round(a, 3), round(b, 3)) for a, b in final_pedals if b > a + 0.05]
 
-    # 8. Final safety re-pass on same-pitch overlaps after quantization/hand-folding
+    # 8. Final safety re-pass on same-pitch duplicates & overlaps introduced by quantization/hand-folding
     if options.fix_overlaps:
+        dup_win_sec = options.duplicate_window_ms / 1000.0
         gap_sec = options.rearticulate_gap_ms / 1000.0
         by_pitch_final: dict[int, list[_NoteItem]] = {}
         for n in notes:
             if not n.removed:
                 by_pitch_final.setdefault(n.pitch, []).append(n)
         for plist in by_pitch_final.values():
-            plist.sort(key=lambda x: x.onset)
-            for i in range(len(plist) - 1):
-                cur, nxt = plist[i], plist[i + 1]
-                max_end = nxt.onset - gap_sec
-                if cur.onset + cur.duration > max_end:
-                    cur.duration = max(0.025, max_end - cur.onset)
+            plist.sort(key=lambda x: (x.onset, -x.velocity))
+            kept_final: list[_NoteItem] = []
+            for n in plist:
+                if kept_final and (n.onset - kept_final[-1].onset) <= dup_win_sec:
+                    if n.orig_idx not in manual_keeps:
+                        kept_final[-1].duration = max(kept_final[-1].duration, (n.onset + n.duration) - kept_final[-1].onset)
+                        kept_final[-1].velocity = max(kept_final[-1].velocity, n.velocity)
+                        n.removed = True
+                        if "duplicate_removed" not in n.reasons:
+                            n.reasons.append("duplicate_removed")
+                        actions["overlaps_fixed"] += 1
+                        continue
+                if kept_final:
+                    prev = kept_final[-1]
+                    max_end = n.onset - gap_sec
+                    if prev.onset + prev.duration > max_end:
+                        prev.duration = max(0.025, max_end - prev.onset)
+                kept_final.append(n)
+
+    # Secondary cleanup of micro-ghost fragments created only after overlap trimming
+    if options.remove_ghost_notes:
+        min_dur_sec = options.min_duration_ms / 1000.0
+        for n in notes:
+            if n.removed or n.orig_idx in manual_keeps:
+                continue
+            if n.duration < min_dur_sec and n.velocity < max(options.min_velocity + 28, 46):
+                n.removed = True
+                if "ghost_removed" not in n.reasons:
+                    n.reasons.append("ghost_removed")
+                actions["ghosts_removed"] += 1
 
     # 9. Apply explicit user manual deletes / updates last
     by_idx = {n.orig_idx: n for n in notes}

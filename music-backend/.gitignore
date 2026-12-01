@@ -20,3 +20,7 @@ __pycache__/
 .venv/
 db.sqlite3
 *.sqlite3
+
+.usage.db*
+.pytest_cache/
+.ruff_cache/

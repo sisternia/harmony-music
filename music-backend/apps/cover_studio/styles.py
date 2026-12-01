@@ -18,8 +18,6 @@ from pathlib import Path
 
 from .project import now, read_json, write_json
 
-STYLE_STATES = ("queued", "running", "done", "error", "cancelled")
-
 
 class StyleStore:
     def __init__(self, root: Path) -> None:
@@ -31,11 +29,22 @@ class StyleStore:
             raise KeyError(style_id)
         return self.dir / f"{style_id}.json"
 
-    def create(self, name: str, model: dict, takes: list[dict], init: list[int]) -> dict:
+    def create(
+        self,
+        name: str,
+        model: dict,
+        takes: list[dict],
+        init: list[int],
+        *,
+        owner_id: int | None = None,
+        owner_email: str | None = None,
+    ) -> dict:
         style = {
             "id": uuid.uuid4().hex[:12],
             "name": name,
             "created": now(),
+            "owner_id": owner_id,
+            "owner_email": owner_email,
             "state": "queued",
             "error": None,
             "model": model,

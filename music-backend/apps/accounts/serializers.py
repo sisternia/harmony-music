@@ -82,6 +82,20 @@ class ResetPasswordRequestSerializer(AccountEmailMixin, serializers.Serializer):
         return attrs
 
 
+class ChangePasswordSerializer(serializers.Serializer):
+
+    current_password = serializers.CharField(write_only=True)
+    new_password = serializers.CharField(write_only=True, validators=[validate_password])
+    confirm_new_password = serializers.CharField(write_only=True)
+
+    def validate(self, attrs):
+        if attrs["new_password"] != attrs["confirm_new_password"]:
+            raise serializers.ValidationError(
+                {"confirm_new_password": "Passwords do not match."}
+            )
+        return attrs
+
+
 class AdminUpdateUserRoleSerializer(serializers.Serializer):
 
     user_id = serializers.IntegerField()

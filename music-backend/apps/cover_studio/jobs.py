@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import queue
 import threading
+import time
 import traceback
 import uuid
 from collections.abc import Callable
@@ -90,7 +91,7 @@ class LiveTranscription:
 @dataclass
 class Job:
     id: str
-    kind: str  # transcribe | generate | score | style (style は曲に属さないので project が "")
+    kind: str  # transcribe | generate | score | style | lyrics | songscription
     project: str
     takes: list[str] = field(default_factory=list)
     state: str = "queued"  # queued | running | done | error | cancelled
@@ -101,6 +102,10 @@ class Job:
     created: str = field(default_factory=now)
     started: str | None = None
     finished: str | None = None
+    owner_id: int | None = None
+    compute_backend: str | None = None
+    duration_sec: float = 0.0
+    _started_mono: float | None = field(default=None, repr=False, compare=False)
     _stop: threading.Event = field(default_factory=threading.Event, repr=False, compare=False)
     _ended: threading.Event = field(default_factory=threading.Event, repr=False, compare=False)
     # 採譜の途中経過 (LiveTranscription)。大きいので to_dict には入れず、別の API で差分だけ返す
@@ -124,9 +129,15 @@ class Job:
 class Runner:
     """handle(job) で中身を実行し、on_end(job) で後片付け (取り消し・失敗をプロジェクトに書く) をする"""
 
-    def __init__(self, handle: Callable[[Job], None], on_end: Callable[[Job], None]) -> None:
+    def __init__(
+        self,
+        handle: Callable[[Job], None],
+        on_end: Callable[[Job], None],
+        on_start: Callable[[Job], None] | None = None,
+    ) -> None:
         self._handle = handle
         self._on_end = on_end
+        self._on_start = on_start
         self._jobs: dict[str, Job] = {}
         self._queue: queue.Queue[str | None] = queue.Queue()
         self._lock = threading.Lock()
@@ -143,8 +154,24 @@ class Runner:
         self._queue.put(None)
         self._thread.join(timeout=30)
 
-    def submit(self, kind: str, project: str, takes: list[str] | None = None) -> Job:
-        job = Job(uuid.uuid4().hex[:12], kind, project, list(takes or []))
+    def submit(
+        self,
+        kind: str,
+        project: str,
+        takes: list[str] | None = None,
+        *,
+        job_id: str | None = None,
+        owner_id: int | None = None,
+        compute_backend: str | None = None,
+    ) -> Job:
+        job = Job(
+            job_id or uuid.uuid4().hex[:12],
+            kind,
+            project,
+            list(takes or []),
+            owner_id=owner_id,
+            compute_backend=compute_backend,
+        )
         with self._lock:
             self._jobs[job.id] = job
             finished = [j.id for j in self._jobs.values() if not j.active]
@@ -185,10 +212,12 @@ class Runner:
 
     def _end(self, job: Job, state: str) -> None:
         job.state, job.finished = state, now()
+        if job._started_mono is not None:
+            job.duration_sec = round(max(0.0, time.monotonic() - job._started_mono), 3)
         try:
             self._on_end(job)
         except Exception:
-            log.exception("ジョブの後片付けに失敗しました")
+            log.exception("Không thể hoàn tất dọn dẹp tác vụ")
         job._ended.set()
 
     def _work(self) -> None:
@@ -201,7 +230,12 @@ class Runner:
             job = self._jobs.get(job_id)
             if job is None or job.state != "queued":
                 continue
-            job.state, job.started = "running", now()
+            job.state, job.started, job._started_mono = "running", now(), time.monotonic()
+            if self._on_start is not None:
+                try:
+                    self._on_start(job)
+                except Exception:
+                    log.exception("Không thể ghi nhận bắt đầu tác vụ")
             try:
                 self._handle(job)
             except Cancelled:

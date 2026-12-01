@@ -206,6 +206,8 @@ class SongscriptionStore:
         requested_language: str = "auto",
         model_id: str = DEFAULT_MODEL_ID,
         isolate_vocals: bool = True,
+        owner_id: int | None = None,
+        owner_email: str | None = None,
     ) -> dict:
         with self._lock:
             sid = uuid.uuid4().hex[:12]
@@ -223,6 +225,8 @@ class SongscriptionStore:
                 "id": sid,
                 "title": title.strip() or safe_name(source_audio.stem),
                 "created": now(),
+                "owner_id": owner_id,
+                "owner_email": owner_email,
                 "state": "queued",
                 "mode": "align" if mode == "align" else "extract",
                 "error": None,

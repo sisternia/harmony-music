@@ -76,6 +76,17 @@ LANGUAGE_NAMES: dict[str, str] = {
     "ru": "Tiếng Nga (Russian)",
     "th": "Tiếng Thái (Thai)",
     "id": "Tiếng Indonesia (Indonesian)",
+    "ar": "Tiếng Ả Rập (Arabic)",
+    "hi": "Tiếng Hindi (Hindi)",
+    "el": "Tiếng Hy Lạp (Greek)",
+    "fa": "Tiếng Ba Tư (Persian)",
+    "tr": "Tiếng Thổ Nhĩ Kỳ (Turkish)",
+    "ms": "Tiếng Mã Lai (Malay)",
+    "fil": "Tiếng Philippines (Filipino)",
+    "nl": "Tiếng Hà Lan (Dutch)",
+    "pl": "Tiếng Ba Lan (Polish)",
+    "sv": "Tiếng Thụy Điển (Swedish)",
+    "uk": "Tiếng Ukraina (Ukrainian)",
 }
 
 HALLUCINATION_PATTERNS = re.compile(
@@ -118,10 +129,61 @@ SECTION_CANONICAL: dict[str, str] = {
 }
 
 VI_DIACRITICS = re.compile(r"[ăâđêôơưĂÂĐÊÔƠƯáàảãạấầẩẫậắằẳẵặéèẻẽẹếềểễệíìỉĩịóòỏõọốồổỗộớờởỡợúùủũụứừửữựýỳỷỹỵ]")
-JA_KANA = re.compile(r"[\u3040-\u30ff]")
-KO_HANGUL = re.compile(r"[\uac00-\ud7af]")
-ZH_HAN = re.compile(r"[\u4e00-\u9fff]")
+JA_KANA = re.compile(r"[\u3040-\u30ff\uff66-\uff9f]")
+KO_HANGUL = re.compile(r"[\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]")
+ZH_HAN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 CJK_CHAR = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+TH_THAI = re.compile(r"[\u0e00-\u0e7f]")
+CYRILLIC_CHAR = re.compile(r"[\u0400-\u04ff]")
+ARABIC_CHAR = re.compile(r"[\u0600-\u06ff]")
+DEVANAGARI_CHAR = re.compile(r"[\u0900-\u097f]")
+GREEK_CHAR = re.compile(r"[\u0370-\u03ff]")
+
+_NON_LATIN_LANG_CODES = frozenset({"ja", "ko", "zh", "yue", "th", "ru", "uk", "mk", "ar", "fa", "hi", "el"})
+
+
+def is_japanese_exclusive_kanji(ch: str) -> bool:
+    """True for Kanji present in Japanese JIS (Shift-JIS) but absent from both GB2312 and Big5
+    (Japanese-only Kokuji & Shinjitai such as 桜, 駅, 広, 気, 読, 売, 黒, 転, 軽, 払, 咲, 働, 込, 戻, 頼, 択)."""
+    if not ch or not ("\u4e00" <= ch <= "\u9fff"):
+        return False
+    try:
+        ch.encode("shift_jis")
+    except UnicodeEncodeError:
+        return False
+    for enc in ("gb2312", "big5"):
+        try:
+            ch.encode(enc)
+            return False
+        except UnicodeEncodeError:
+            pass
+    return True
+
+
+def is_simplified_chinese_exclusive(ch: str) -> bool:
+    """True for Simplified Chinese Hanzi present in GB2312 but absent from both Shift-JIS and Big5
+    (e.g. 选, 择, 这, 们, 为, 说, 对, 还, 让, 给, 现, 样, 爱, 风, 飞, 话, 门, 问, 间, 开, 关, 东, 见, 时)."""
+    if not ch or not ("\u4e00" <= ch <= "\u9fff"):
+        return False
+    try:
+        ch.encode("gb2312")
+    except UnicodeEncodeError:
+        return False
+    for enc in ("shift_jis", "big5"):
+        try:
+            ch.encode(enc)
+            return False
+        except UnicodeEncodeError:
+            pass
+    return True
+
+
+def has_japanese_exclusive_kanji(text: str) -> bool:
+    return any(is_japanese_exclusive_kanji(ch) for ch in text)
+
+
+def has_simplified_chinese_exclusive(text: str) -> bool:
+    return any(is_simplified_chinese_exclusive(ch) for ch in text)
 
 _DLL_INIT_LOCK = threading.Lock()
 _DLL_INITIALIZED = False
@@ -162,17 +224,37 @@ def language_label(code: str | None) -> str:
 
 
 def infer_segment_script_lang(text: str, fallback: str) -> str:
-    if JA_KANA.search(text):
+    norm = unicodedata.normalize("NFC", str(text or ""))
+    fb = (fallback or "").strip().lower()
+    if JA_KANA.search(norm):
         return "ja"
-    if KO_HANGUL.search(text):
+    if KO_HANGUL.search(norm):
         return "ko"
-    if VI_DIACRITICS.search(text):
+    if TH_THAI.search(norm):
+        return "th"
+    if CYRILLIC_CHAR.search(norm):
+        return fb if fb in ("ru", "uk", "mk", "bg", "sr") else "ru"
+    if ARABIC_CHAR.search(norm):
+        return fb if fb in ("ar", "fa", "ur") else "ar"
+    if DEVANAGARI_CHAR.search(norm):
+        return "hi"
+    if GREEK_CHAR.search(norm):
+        return "el"
+    if VI_DIACRITICS.search(norm):
         return "vi"
-    if ZH_HAN.search(text) and fallback not in ("ja", "ko"):
+    if ZH_HAN.search(norm):
+        has_jp_k = has_japanese_exclusive_kanji(norm)
+        has_zh_s = has_simplified_chinese_exclusive(norm)
+        if has_jp_k and not has_zh_s:
+            return "ja"
+        if has_zh_s and not has_jp_k:
+            return "zh"
+        if fb in ("ja", "ko", "zh", "yue"):
+            return fb
         return "zh"
-    if re.search(r"[A-Za-z]", text) and not re.search(r"[^\x00-\x7f]", text):
-        return "en" if fallback in ("ja", "ko", "zh", "th", "ru") else fallback
-    return fallback or "en"
+    if re.search(r"[A-Za-z]", norm) and not re.search(r"[^\x00-\x7f]", norm):
+        return "en" if fb in _NON_LATIN_LANG_CODES else (fb or "en")
+    return fb or "en"
 
 
 def _ffmpeg_executable() -> str:
@@ -1887,7 +1969,7 @@ def sanitize_edited_segments(raw_segments: list[dict], fallback_lang: str = "en"
         raw_language = seg.get("language") if "language" in seg else seg.get("lang")
         language = (
             None if (raw_language in ("", None) and ev_type in ("humming", "unknown_vocal"))
-            else (inferred_lang or infer_segment_script_lang(txt, fallback_lang)) if raw_language in ("", None)
+            else infer_segment_script_lang(txt, inferred_lang or fallback_lang) if raw_language in ("", None)
             else str(raw_language).strip().lower()
         )
         orig_words = seg.get("words") if isinstance(seg.get("words"), list) else []
