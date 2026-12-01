@@ -1,6 +1,10 @@
 .venv*
 .transkun/
 .tsumugi/
+.chrome-piano-inspect/
+.agents/
+.pytest_cache/
+.ruff_cache/
 .vscode
 .idea/
 Dataset/
