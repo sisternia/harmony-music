@@ -1,10 +1,13 @@
 import { Stack, usePathname } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { useLayoutEffect } from "react";
+import { useEffect, useLayoutEffect } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import StudioDOM from "@/components/dom/StudioDOM";
 import { colors } from "@/theme/colors";
 import { getApiBase } from "@/components/dom/StudioRouteScreen";
+
+const FAVICON_HREF = "/images/favicon.png?v=ha3";
+const APPLE_TOUCH_ICON_HREF = "/images/favicon-192.png?v=ha3";
 
 function isStudioWebRoute(path: string): boolean {
   return (
@@ -25,6 +28,23 @@ function isStudioWebRoute(path: string): boolean {
 export default function RootLayout() {
   const path = usePathname();
   const showWebStudio = Platform.OS === "web" && isStudioWebRoute(path);
+
+  useEffect(() => {
+    if (Platform.OS !== "web" || typeof document === "undefined") return;
+    const upsertLink = (rel: string, href: string, type?: string) => {
+      let el = document.head.querySelector<HTMLLinkElement>(`link[rel="${rel}"]`);
+      if (!el) {
+        el = document.createElement("link");
+        el.rel = rel;
+        document.head.appendChild(el);
+      }
+      if (type) el.type = type;
+      if (el.getAttribute("href") !== href) el.setAttribute("href", href);
+    };
+    upsertLink("icon", FAVICON_HREF, "image/png");
+    upsertLink("shortcut icon", FAVICON_HREF, "image/png");
+    upsertLink("apple-touch-icon", APPLE_TOUCH_ICON_HREF);
+  }, []);
 
   useLayoutEffect(() => {
     if (Platform.OS !== "web") return;

@@ -1085,16 +1085,16 @@ async function fetchWithAutoRefresh(url: string, init?: RequestInit): Promise<Re
   return res;
 }
 
-function buildResolveMediaUrl(url: string): string {
+function buildMediaQueryUrl(url: string, key: string, value: string): string {
   const stripToken = Boolean(loadAuthSession()?.access);
   try {
     const parsed = new URL(url, typeof window !== "undefined" ? window.location.origin : "http://localhost");
     if (stripToken) parsed.searchParams.delete("token");
-    parsed.searchParams.set("resolve", "1");
+    parsed.searchParams.set(key, value);
     return parsed.toString();
   } catch {
     const sep = url.includes("?") ? "&" : "?";
-    return `${url}${sep}resolve=1`;
+    return `${url}${sep}${key}=${value}`;
   }
 }
 
@@ -1102,16 +1102,24 @@ function buildResolveMediaUrl(url: string): string {
  * Fetch binary/text media (Original audio, MusicXML, MIDI) safely across Cloudflare R2.
  * Resolves the R2 SigV4 presigned URL via JSON first, then fetches directly from R2 so
  * the browser sends the real page Origin (avoiding WHATWG Fetch tainted `Origin: null`
- * on cross-origin 307 redirects). Falls back transparently to 1-hop local responses.
+ * on cross-origin 307 redirects). Falls back transparently to backend direct streaming
+ * if R2 CORS rejects the current origin.
  */
 export async function fetchMedia(url: string, init?: RequestInit): Promise<Response> {
-  const res = await fetchWithAutoRefresh(buildResolveMediaUrl(url), init);
+  const res = await fetchWithAutoRefresh(buildMediaQueryUrl(url, "resolve", "1"), init);
   if (!res.ok) return res;
   const ct = (res.headers.get("content-type") || "").toLowerCase();
   if (ct.includes("application/json")) {
     const payload = (await res.json()) as { url?: string | null };
     if (payload.url) {
-      return fetch(payload.url, { signal: init?.signal });
+      try {
+        const directRes = await fetch(payload.url, { signal: init?.signal });
+        if (directRes.ok) return directRes;
+      } catch (err) {
+        if (init?.signal?.aborted) throw err;
+        // Fallback when R2 CORS policy has not yet whitelisted the active domain
+      }
+      return fetchWithAutoRefresh(buildMediaQueryUrl(url, "direct", "1"), init);
     }
   }
   return res;

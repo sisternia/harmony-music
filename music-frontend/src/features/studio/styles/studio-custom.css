@@ -247,8 +247,15 @@
   color: var(--text);
 }
 
+.create-clean .segmented {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+
 .create-advanced-body {
   padding-top: 10px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* Collapsible params in right TakeDetail */

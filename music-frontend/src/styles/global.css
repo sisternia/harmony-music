@@ -551,6 +551,7 @@ input[type="range"]:disabled {
 .create-scroll {
   flex: 1;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 16px 16px 8px;
 }
 .panel-title {
@@ -680,9 +681,12 @@ input[type="range"]:disabled {
   margin-bottom: 10px;
 }
 .seed {
-  display: inline-flex;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+  width: 100%;
+  max-width: 100%;
   font-size: 12px;
   color: var(--text-2);
 }
@@ -690,7 +694,10 @@ input[type="range"]:disabled {
   accent-color: var(--accent);
 }
 .seed input[type="number"] {
-  width: 104px;
+  flex: 1 1 84px;
+  min-width: 0;
+  max-width: 104px;
+  margin-left: auto;
   padding: 3px 6px;
   font-size: 12px;
 }
@@ -2119,7 +2126,16 @@ button.preset {
 .styles .btn {
   display: inline-flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 6px;
+  width: 100%;
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+  line-height: 1.4;
+}
+.styles .btn > svg {
+  flex-shrink: 0;
 }
 
 /* 楽譜化 (テイクの詳細の欄) */

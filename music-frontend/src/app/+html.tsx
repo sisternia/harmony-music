@@ -15,6 +15,10 @@ export default function Root({ children }: { children: ReactNode }) {
         <meta httpEquiv="X-UA-Compatible" content="IE=edge" />
         <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no" />
         <meta name="theme-color" content={colors.background} />
+        <link rel="icon" type="image/png" sizes="64x64" href="/images/favicon.png?v=ha3" />
+        <link rel="icon" type="image/png" sizes="192x192" href="/images/favicon-192.png?v=ha3" />
+        <link rel="shortcut icon" href="/favicon.ico?v=ha3" />
+        <link rel="apple-touch-icon" href="/images/favicon-192.png?v=ha3" />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         <link
