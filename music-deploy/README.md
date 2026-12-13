@@ -1,56 +1,96 @@
-# Harmony Auralis — `music-deploy` (Docker & Cloud Deployment)
+# Harmony Auralis — `music-deploy` (Docker, Cloudflare Tunnel & CI/CD)
 
-Thư mục `music-deploy/` nằm ngang hàng với `music-backend/` và `music-frontend/`, gom toàn bộ cấu hình đóng gói container và triển khai production cho hệ thống 3 dịch vụ:
+Thư mục `music-deploy/` nằm ngang hàng với `music-backend/` và `music-frontend/`, gom toàn bộ cấu hình đóng gói container, Cloudflare Tunnel và quy trình triển khai CI/CD cho hệ thống 3 dịch vụ:
 
 | Dịch vụ | Dockerfile | Cổng mặc định | Kiểm tra sức khỏe | Vai trò |
 | :--- | :--- | :---: | :--- | :--- |
 | **`accounts`** | `music-deploy/Dockerfile.accounts` | `:8000` | `GET /healthz` | Django Accounts, OTP, JWT, RBAC (chạy qua `gunicorn`) |
-| **`studio`** | `music-deploy/Dockerfile.studio` | `:8100` | `GET /healthz` | FastAPI Cover Studio, Inline MIDI Editor, 4 Trình độ & Viterbi Fingering, R2 Storage, Modal L4 Offloading |
-| **`frontend`** | `music-deploy/Dockerfile.frontend` | `:8081` → `:80` | `GET /healthz` | Expo Router Web static export phục vụ bởi Nginx (`nginx.conf`, hỗ trợ SPA `/landing`, `/piano`, `/p/*`...) |
+| **`studio`** | `music-deploy/Dockerfile.studio` | `:8100` | `GET /healthz` | FastAPI Cover Studio, Inline MIDI Editor, 4 Trình độ & Viterbi Fingering, R2 Storage, Modal L4 Offloading, PayOS |
+| **`frontend`** | `music-deploy/Dockerfile.frontend` | `:8081` → `:80` | `GET /healthz` | Expo Router Web static export phục vụ bởi Nginx (`nginx.conf`, SPA `/` Landing, `/studio`, `/piano`, `/songscription`, `/p/*`, `/profile`, `/admin`) |
+| **`tunnel`** *(tùy chọn)* | `cloudflare/cloudflared:latest` | nội bộ Docker | Cloudflare Zero Trust | Kết nối HTTPS công khai qua Cloudflare Tunnel (`--profile tunnel`) |
+| **`watchtower`** *(tùy chọn)* | `containrrr/watchtower:latest` | nội bộ Docker | Poll GHCR | Tự động kéo image mới từ GHCR và restart không gián đoạn (`--profile autodeploy`) |
 
 ---
 
-## 1. Chạy toàn hệ thống bằng 1 lệnh (`docker compose`)
+## 1. Chạy local / WSL bằng Docker Compose
 
-> Nếu máy cá nhân chưa cài Docker, GitHub Actions (`.github/workflows/ci.yml`) vẫn tự động kiểm chứng `docker compose config` và `docker build` cho cả 3 ảnh mỗi lần bạn push lên GitHub.
-
-```powershell
+```bash
 # 1. Tạo tệp biến môi trường triển khai
-copy music-deploy\.env.deploy.example music-deploy\.env
+cp music-deploy/.env.deploy.example music-deploy/.env
 
-# 2. Mở music-deploy\.env và thay SECRET_KEY bằng chuỗi ngẫu nhiên dài >= 32 ký tự
-#    (Tùy chọn bật COMMERCIAL_SAFE_MODE=True, USE_MODAL_GPU=True, hoặc S3/R2)
+# 2. Mở music-deploy/.env và cấu hình SECRET_KEY (>= 32 ký tự), R2, Modal, SMTP, PayOS, CLOUDFLARE_TUNNEL_TOKEN
 
-# 3. Khởi chạy toàn bộ 3 dịch vụ
-docker compose -f music-deploy/docker-compose.yml --env-file music-deploy/.env up --build -d
+# 3. Khởi chạy local (không Tunnel)
+docker compose -f music-deploy/docker-compose.yml --env-file music-deploy/.env up -d --build
+
+# Hoặc khởi chạy kèm Cloudflare Tunnel ra tên miền công khai (https://harmony-auralis.site)
+docker compose -f music-deploy/docker-compose.yml --env-file music-deploy/.env --profile tunnel up -d --build
 ```
 
 Sau khi chạy xong:
-- **Trang đích Marketing:** `http://localhost:8081/landing`
-- **Ứng dụng Studio:** `http://localhost:8081`
-- **Healthchecks:**
-  - `http://localhost:8000/healthz` (Accounts + DB check)
-  - `http://localhost:8100/healthz` (Cover Studio + Compute/Compliance status)
-  - `http://localhost:8081/healthz` (Frontend Nginx)
+- **Trang chủ (Landing Page):** `http://localhost:8081/` (hoặc `https://harmony-auralis.site`)
+- **Phòng thu (Tạo bản nhạc mới):** `http://localhost:8081/studio` (hoặc `https://harmony-auralis.site/studio`)
+- **Healthchecks:** `/healthz` trên `:8000`, `:8100`, `:8081`
 
 Tạo tài khoản Quản trị viên (Admin) trong container:
 
-```powershell
-docker compose -f music-deploy/docker-compose.yml exec accounts python manage.py create_account_admin admin@harmonyauralis.vn
-```
-
-Dừng hệ thống (giữ nguyên dữ liệu volume `accounts_data` và `studio_data`):
-
-```powershell
-docker compose -f music-deploy/docker-compose.yml down
+```bash
+docker compose -f music-deploy/docker-compose.yml --env-file music-deploy/.env exec accounts python manage.py create_account_admin admin@harmony-auralis.site
 ```
 
 ---
 
-## 2. Lưu ý triển khai Cloud (Railway / Render / VPS — chuẩn bị cho `P0-06`)
+## 2. Quy trình CI/CD tự động (GitHub Actions + GHCR)
 
-1. **Tách nhẹ GPU:** `Dockerfile.studio` cài PyTorch bản CPU (`requirements-studio-cloud.txt`) để dung lượng ảnh nhẹ và khởi động nhanh; các tác vụ AI nặng chạy trên **Modal NVIDIA L4** (`USE_MODAL_GPU=True`, `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET`).
-2. **Bảo mật bắt buộc khi lên mạng:** Đặt `ENVIRONMENT=production`, `DEBUG=False`, `SECRET_KEY` ngẫu nhiên mạnh (`>= 32` ký tự, dùng chung giữa `accounts` và `studio`), và đặt `CORS_ALLOWED_ORIGINS` đúng domain HTTPS frontend của bạn.
-3. **Chế độ Commercial-Safe:** Đặt `COMMERCIAL_SAFE_MODE=True` khi triển khai bản kinh doanh/học viện để tự động khóa trọng số nghiên cứu `CC BY-NC 4.0` và tải YouTube.
-4. **Dữ liệu bền vững:** Khuyến nghị gắn PostgreSQL (`DB_NAME`, `DB_HOST`...) cho `accounts` và Cloudflare R2 (`STORAGE_BACKEND=s3`, `S3_*`) cho `studio`.
+```text
+git push main
+  └──▶ Harmony Auralis CI (.github/workflows/ci.yml)
+         ├── Backend Django Accounts tests
+         ├── Backend Cover Studio 178 unit tests
+         ├── Frontend theme:check + typecheck + lint + unit tests + Expo web export
+         └── Docker Compose validation + 3-image build check
+               │ (chỉ chạy CD khi CI PASS 100%)
+               ▼
+       Harmony Auralis CD (.github/workflows/cd.yml)
+         ├── 1. Build & Push 3 image lên GHCR (ghcr.io/<owner>/harmony-auralis-{accounts,studio,frontend}:latest & :sha-<7>)
+         ├── 2. Tự động deploy Modal L4 GPU (nếu modal_app.py thay đổi & đã cấu hình secret Modal)
+         ├── 3. Tự động SSH deploy lên VPS (nếu đã cấu hình secret VPS_HOST/VPS_USER/VPS_SSH_KEY)
+         └── 4. Live HTTPS Smoke Test (/healthz trên Frontend, Studio API, Accounts Auth)
+```
 
+### Cách A: Tự động cập nhật ngay trên WSL (hoặc VPS) bằng Watchtower (`--autodeploy`)
+
+Mỗi khi CI/CD push image mới lên GHCR, `watchtower` sẽ tự kéo về và cập nhật container sau ~2 phút:
+
+```bash
+chmod +x music-deploy/deploy.sh
+./music-deploy/deploy.sh --autodeploy
+```
+
+*(Nếu repository ở chế độ Private, chạy 1 lần `echo "<GITHUB_PAT_read_packages>" | docker login ghcr.io -u sisternia --password-stdin` trong WSL trước khi chạy lệnh trên.)*
+
+### Cách B: Tự động SSH deploy lên Linux VPS 24/7
+
+Vào GitHub repo → **Settings → Secrets and variables → Actions** và khai báo:
+
+| Loại | Tên | Mô tả |
+| :--- | :--- | :--- |
+| **Variable** *(tùy chọn)* | `APP_BASE_URL` | Mặc định `https://harmony-auralis.site` |
+| **Variable** *(tùy chọn)* | `EXPO_PUBLIC_API_URL` | Mặc định `https://api.harmony-auralis.site` |
+| **Variable** *(tùy chọn)* | `EXPO_PUBLIC_ACCOUNTS_API_URL` | Mặc định `https://auth.harmony-auralis.site` |
+| **Secret** *(VPS)* | `VPS_HOST`, `VPS_USER`, `VPS_SSH_KEY` | IP/Domain VPS, user SSH và private key SSH |
+| **Secret** *(VPS, tùy chọn)* | `VPS_PORT`, `VPS_APP_DIR` | Mặc định `22` và `/opt/harmony-auralis` |
+| **Secret** *(Modal, tùy chọn)* | `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET` | Tự chạy `modal deploy` khi `modal_app.py` thay đổi |
+
+### Triển khai thủ công / rollback theo phiên bản cụ thể
+
+```bash
+# Kéo và chạy bản mới nhất từ GHCR
+./music-deploy/deploy.sh
+
+# Rollback về một commit cụ thể đã build trên GHCR
+IMAGE_TAG=sha-abc1234 ./music-deploy/deploy.sh
+
+# Build trực tiếp từ mã nguồn trên máy
+./music-deploy/deploy.sh --local-build
+```

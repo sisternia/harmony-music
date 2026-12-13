@@ -1,0 +1,36 @@
+# Harmony Auralis — Production / CD Override (Pull pre-built images from GHCR)
+# Usage:
+#   docker compose -f music-deploy/docker-compose.yml -f music-deploy/docker-compose.prod.yml \
+#     --env-file music-deploy/.env --profile tunnel up -d
+#
+# Add `--profile autodeploy` to enable Watchtower automatic rolling updates whenever CD pushes new GHCR images.
+
+services:
+  accounts:
+    image: ghcr.io/${GHCR_OWNER:-sisternia}/harmony-auralis-accounts:${IMAGE_TAG:-latest}
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"
+
+  studio:
+    image: ghcr.io/${GHCR_OWNER:-sisternia}/harmony-auralis-studio:${IMAGE_TAG:-latest}
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"
+
+  frontend:
+    image: ghcr.io/${GHCR_OWNER:-sisternia}/harmony-auralis-frontend:${IMAGE_TAG:-latest}
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"
+
+  watchtower:
+    image: containrrr/watchtower:latest
+    profiles: ["autodeploy"]
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      WATCHTOWER_CLEANUP: "true"
+      WATCHTOWER_LABEL_ENABLE: "true"
+      WATCHTOWER_POLL_INTERVAL: "${WATCHTOWER_POLL_INTERVAL:-120}"
+      WATCHTOWER_ROLLING_RESTART: "true"
+      TZ: "Asia/Ho_Chi_Minh"
+
