@@ -1,6 +1,6 @@
 import { useRouter, type Href } from "expo-router";
-import { useCallback, useRef, useState } from "react";
-import { loadAuthSession } from "../../auth/api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { loadAuthSession, subscribeAuthSession, type AuthUserSession } from "../../auth/api";
 import { Icon } from "../../../components/ui/StudioIcon";
 import "../styles/landing.css";
 
@@ -39,14 +39,14 @@ const LEVEL_DEMOS: Record<
     span: "≤ 8 bán âm",
     noteCount: "1.254 nốt (−61%)",
     notes: [
-      { id: "b1", left: 4, width: 16, top: 24, hand: "rh", label: "G4", finger: 5 },
-      { id: "b2", left: 22, width: 14, top: 44, hand: "rh", label: "E4", finger: 3 },
-      { id: "b3", left: 38, width: 18, top: 34, hand: "rh", label: "F4", finger: 4 },
-      { id: "b4", left: 58, width: 16, top: 54, hand: "rh", label: "D4", finger: 2 },
-      { id: "b5", left: 76, width: 19, top: 64, hand: "rh", label: "C4", finger: 1 },
-      { id: "b6", left: 4, width: 30, top: 118, hand: "lh", label: "C3", finger: 5 },
-      { id: "b7", left: 38, width: 32, top: 132, hand: "lh", label: "G2", finger: 5 },
-      { id: "b8", left: 74, width: 21, top: 118, hand: "lh", label: "C3", finger: 1 },
+      { id: "b1", left: 4, width: 16, top: 22, hand: "rh", label: "G4", finger: 5 },
+      { id: "b2", left: 22, width: 14, top: 42, hand: "rh", label: "E4", finger: 3 },
+      { id: "b3", left: 38, width: 18, top: 32, hand: "rh", label: "F4", finger: 4 },
+      { id: "b4", left: 58, width: 16, top: 52, hand: "rh", label: "D4", finger: 2 },
+      { id: "b5", left: 76, width: 19, top: 62, hand: "rh", label: "C4", finger: 1 },
+      { id: "b6", left: 4, width: 30, top: 112, hand: "lh", label: "C3", finger: 5 },
+      { id: "b7", left: 38, width: 32, top: 126, hand: "lh", label: "G2", finger: 5 },
+      { id: "b8", left: 74, width: 21, top: 112, hand: "lh", label: "C3", finger: 1 },
     ],
   },
   intermediate: {
@@ -58,16 +58,16 @@ const LEVEL_DEMOS: Record<
     span: "≤ 12 bán âm",
     noteCount: "2.180 nốt (−33%)",
     notes: [
-      { id: "i1", left: 4, width: 14, top: 18, hand: "rh", label: "Ab4", finger: 5 },
-      { id: "i2", left: 20, width: 12, top: 38, hand: "rh", label: "F4", finger: 3 },
-      { id: "i3", left: 34, width: 14, top: 28, hand: "rh", label: "G4", finger: 4 },
-      { id: "i4", left: 50, width: 12, top: 48, hand: "rh", label: "Eb4", finger: 2 },
-      { id: "i5", left: 64, width: 14, top: 24, hand: "rh", label: "Ab4", finger: 5 },
-      { id: "i6", left: 80, width: 15, top: 56, hand: "rh", label: "C4", finger: 1 },
-      { id: "i7", left: 4, width: 22, top: 108, hand: "lh", label: "Ab3", finger: 1 },
-      { id: "i8", left: 4, width: 22, top: 134, hand: "lh", label: "Ab2", finger: 5 },
-      { id: "i9", left: 34, width: 24, top: 122, hand: "lh", label: "Eb3", finger: 2 },
-      { id: "i10", left: 64, width: 31, top: 134, hand: "lh", label: "Ab2", finger: 5 },
+      { id: "i1", left: 4, width: 14, top: 16, hand: "rh", label: "Ab4", finger: 5 },
+      { id: "i2", left: 20, width: 12, top: 36, hand: "rh", label: "F4", finger: 3 },
+      { id: "i3", left: 34, width: 14, top: 26, hand: "rh", label: "G4", finger: 4 },
+      { id: "i4", left: 50, width: 12, top: 46, hand: "rh", label: "Eb4", finger: 2 },
+      { id: "i5", left: 64, width: 14, top: 22, hand: "rh", label: "Ab4", finger: 5 },
+      { id: "i6", left: 80, width: 15, top: 54, hand: "rh", label: "C4", finger: 1 },
+      { id: "i7", left: 4, width: 22, top: 102, hand: "lh", label: "Ab3", finger: 1 },
+      { id: "i8", left: 4, width: 22, top: 128, hand: "lh", label: "Ab2", finger: 5 },
+      { id: "i9", left: 34, width: 24, top: 116, hand: "lh", label: "Eb3", finger: 2 },
+      { id: "i10", left: 64, width: 31, top: 128, hand: "lh", label: "Ab2", finger: 5 },
     ],
   },
   concert: {
@@ -79,18 +79,18 @@ const LEVEL_DEMOS: Record<
     span: "≤ 15 bán âm",
     noteCount: "3.140 nốt (−4%)",
     notes: [
-      { id: "c1", left: 4, width: 12, top: 12, hand: "rh", label: "C5", finger: 5 },
-      { id: "c2", left: 4, width: 12, top: 34, hand: "rh", label: "Ab4", finger: 2 },
-      { id: "c3", left: 18, width: 10, top: 24, hand: "rh", label: "Bb4", finger: 4 },
-      { id: "c4", left: 30, width: 12, top: 16, hand: "rh", label: "C5", finger: 5 },
-      { id: "c5", left: 44, width: 14, top: 42, hand: "rh", label: "G4", finger: 3 },
-      { id: "c6", left: 60, width: 12, top: 20, hand: "rh", label: "C5", finger: 5 },
-      { id: "c7", left: 74, width: 21, top: 32, hand: "rh", label: "Ab4", finger: 4 },
-      { id: "c8", left: 4, width: 18, top: 102, hand: "lh", label: "Eb3", finger: 1 },
-      { id: "c9", left: 4, width: 18, top: 136, hand: "lh", label: "Ab2", finger: 5 },
-      { id: "c10", left: 26, width: 22, top: 118, hand: "lh", label: "C3", finger: 2 },
-      { id: "c11", left: 52, width: 20, top: 136, hand: "lh", label: "Db2", finger: 5 },
-      { id: "c12", left: 74, width: 21, top: 108, hand: "lh", label: "Eb3", finger: 1 },
+      { id: "c1", left: 4, width: 12, top: 10, hand: "rh", label: "C5", finger: 5 },
+      { id: "c2", left: 4, width: 12, top: 32, hand: "rh", label: "Ab4", finger: 2 },
+      { id: "c3", left: 18, width: 10, top: 22, hand: "rh", label: "Bb4", finger: 4 },
+      { id: "c4", left: 30, width: 12, top: 14, hand: "rh", label: "C5", finger: 5 },
+      { id: "c5", left: 44, width: 14, top: 40, hand: "rh", label: "G4", finger: 3 },
+      { id: "c6", left: 60, width: 12, top: 18, hand: "rh", label: "C5", finger: 5 },
+      { id: "c7", left: 74, width: 21, top: 30, hand: "rh", label: "Ab4", finger: 4 },
+      { id: "c8", left: 4, width: 18, top: 96, hand: "lh", label: "Eb3", finger: 1 },
+      { id: "c9", left: 4, width: 18, top: 130, hand: "lh", label: "Ab2", finger: 5 },
+      { id: "c10", left: 26, width: 22, top: 112, hand: "lh", label: "C3", finger: 2 },
+      { id: "c11", left: 52, width: 20, top: 130, hand: "lh", label: "Db2", finger: 5 },
+      { id: "c12", left: 74, width: 21, top: 102, hand: "lh", label: "Eb3", finger: 1 },
     ],
   },
   vocal: {
@@ -102,14 +102,14 @@ const LEVEL_DEMOS: Record<
     span: "≤ 10 bán âm",
     noteCount: "1.690 nốt (−48%)",
     notes: [
-      { id: "v1", left: 6, width: 22, top: 60, hand: "rh", label: "Eb4", finger: 3 },
-      { id: "v2", left: 6, width: 22, top: 82, hand: "rh", label: "C4", finger: 1 },
-      { id: "v3", left: 32, width: 24, top: 52, hand: "rh", label: "F4", finger: 4 },
-      { id: "v4", left: 32, width: 24, top: 74, hand: "rh", label: "Db4", finger: 2 },
-      { id: "v5", left: 60, width: 32, top: 60, hand: "rh", label: "Eb4", finger: 3 },
-      { id: "v6", left: 6, width: 24, top: 126, hand: "lh", label: "Ab2", finger: 5 },
-      { id: "v7", left: 32, width: 24, top: 136, hand: "lh", label: "Db2", finger: 5 },
-      { id: "v8", left: 60, width: 32, top: 126, hand: "lh", label: "Eb2", finger: 5 },
+      { id: "v1", left: 6, width: 22, top: 56, hand: "rh", label: "Eb4", finger: 3 },
+      { id: "v2", left: 6, width: 22, top: 78, hand: "rh", label: "C4", finger: 1 },
+      { id: "v3", left: 32, width: 24, top: 48, hand: "rh", label: "F4", finger: 4 },
+      { id: "v4", left: 32, width: 24, top: 70, hand: "rh", label: "Db4", finger: 2 },
+      { id: "v5", left: 60, width: 32, top: 56, hand: "rh", label: "Eb4", finger: 3 },
+      { id: "v6", left: 6, width: 24, top: 120, hand: "lh", label: "Ab2", finger: 5 },
+      { id: "v7", left: 32, width: 24, top: 130, hand: "lh", label: "Db2", finger: 5 },
+      { id: "v8", left: 60, width: 32, top: 120, hand: "lh", label: "Eb2", finger: 5 },
     ],
   },
 };
@@ -150,6 +150,91 @@ const SONGSCRIPTION_LINES = [
   { id: 3, time: "0:22.5 – 0:27.2", text: "Every quiet melody finds its way back home", lang: "EN", conf: "99%" },
 ];
 
+const AUDIENCE_ITEMS = [
+  {
+    num: "01",
+    icon: "piano" as const,
+    title: "Người tự học Piano",
+    body: "Không còn nản lòng trước bản nhạc quá khó. Đưa ngay bài hát yêu thích về trình độ Nhập môn ít phím đen, có sẵn số ngón tay 1–5 và chế độ chờ nốt dẫn dắt từng nhịp.",
+  },
+  {
+    num: "02",
+    icon: "score" as const,
+    title: "Giáo viên & Học viện nhạc",
+    body: "Chuẩn bị học liệu nhanh gấp 10 lần: tạo đồng thời 4 phiên bản theo trình độ học viên, xuất bản nhạc hai khuông chuẩn in ấn trong tích tắc và chia sẻ liên kết cho cả lớp.",
+  },
+  {
+    num: "03",
+    icon: "music" as const,
+    title: "Ca sĩ Cover & Nhà sáng tạo",
+    body: "Tạo bản Đệm hát gọn thoáng để nổi bật giọng ca, chỉnh sửa chi tiết từng nốt MIDI ngay trên web và tách lời karaoke đa ngôn ngữ chuẩn từng giây bằng Songscription AI.",
+  },
+];
+
+const FEATURE_ITEMS = [
+  {
+    num: "01",
+    icon: "layers" as const,
+    title: "Chuyển soạn 4 Trình độ & Gợi ý ngón tay",
+    body: "Tự động nhận diện giọng bài hát, chuyển về giọng ít phím đen cho người mới, điều chỉnh độ dày hợp âm theo 4 cấp độ và tính sẵn thế bấm ngón 1–5 theo cỡ bàn tay.",
+    meta: "Nhập môn → Đệm hát · Cỡ tay Nhỏ / Vừa / Lớn · Chấm độ thoải mái",
+  },
+  {
+    num: "02",
+    icon: "edit" as const,
+    title: "Chỉnh sửa nốt nhạc trực tiếp trên web",
+    body: "Chuyển sang chế độ Chỉnh sửa ngay trong bản phối: kéo đổi cao độ, kéo mép đổi trường độ, nhấp đúp thêm nốt mới và dùng Tự sửa lỗi 1 chạm làm gọn nốt thừa.",
+    meta: "Thêm / Xóa / Kéo nốt · Tự sửa lỗi 1 chạm · Khôi phục bản gốc",
+  },
+  {
+    num: "03",
+    icon: "piano" as const,
+    title: "Đàn Piano 88 phím & Trợ lý luyện đàn",
+    body: "Mở bản phối bằng 1 cú nhấp lên sân khấu Piano 88 phím âm thanh đại dương cầm. Hỗ trợ chế độ chờ bấm đúng nốt, tập chậm theo tốc độ mong muốn và kết nối đàn Piano điện.",
+    meta: "Kết nối đàn Piano điện · Chế độ chờ nốt · Chấm điểm theo nhịp",
+    highlight: true,
+  },
+  {
+    num: "04",
+    icon: "sparkle" as const,
+    title: "Songscription — Tách lời & Karaoke đa ngôn ngữ",
+    body: "Tự động tách sạch giọng hát khỏi nhạc nền, nhận diện lời bài hát đa ngôn ngữ (Việt, Nhật, Anh), đánh dấu câu cần rà soát và chạy chữ đồng bộ từng từ theo nhịp nhạc.",
+    meta: "Việt · Anh · Nhật · Đồng bộ từng từ · Xuất LRC / SRT / TXT",
+  },
+  {
+    num: "05",
+    icon: "score" as const,
+    title: "Bản nhạc 2 khuông & Chia sẻ 1 chạm",
+    body: "Dựng bản nhạc hai khuông khóa Sol và khóa Fa kèm đầy đủ số ngón tay ngay tức thì, hiển thị sắc nét để in ấn và tạo liên kết cho học viên mở tập không cần tài khoản.",
+    meta: "2 khuông chuẩn in ấn · Số ngón 1–5 · Link công khai",
+  },
+  {
+    num: "06",
+    icon: "chip" as const,
+    title: "Xử lý đám mây nhanh gọn trên mọi máy",
+    body: "Toàn bộ quá trình phân tích âm thanh và chuyển soạn diễn ra trên nền tảng đám mây bảo mật. Làm nhạc mượt mà trên laptop thông thường và đồng bộ thư viện mọi nơi.",
+    meta: "Chạy ngay trên trình duyệt · Lưu trữ đám mây · Sẵn sàng lớp học",
+  },
+];
+
+const WORKFLOW_STEPS = [
+  {
+    num: "01",
+    title: "Nhập bản nhạc của bạn",
+    body: "Tải lên tệp âm thanh (MP3, WAV, FLAC), tệp MIDI có sẵn hoặc dán liên kết bài hát. Hệ thống xử lý tự động trên đám mây và cập nhật tiến trình trực tiếp.",
+  },
+  {
+    num: "02",
+    title: "Cá nhân hóa theo trình độ",
+    body: "Chọn 1 trong 4 trình độ chơi, chọn cỡ bàn tay để tự động gợi ý số ngón 1–5 và tinh chỉnh lại bất kỳ nốt nào theo ý muốn.",
+  },
+  {
+    num: "03",
+    title: "Luyện tập, in Sheet & chia sẻ",
+    body: "Mở bản phối trên Đàn Piano 88 phím để tập cùng trợ lý chấm điểm, tải bản nhạc về in ấn hoặc gửi liên kết cho học viên và bạn bè.",
+  },
+];
+
 const FAQ_ITEMS = [
   {
     q: "Người mới học chưa đọc thạo bản nhạc có dùng Harmony Auralis được không?",
@@ -178,6 +263,10 @@ export function LandingPage() {
   const rootRef = useRef<HTMLDivElement>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
 
+  const [authUser, setAuthUser] = useState<AuthUserSession | null>(() => loadAuthSession());
+  const [scrollProgress, setScrollProgress] = useState(0);
+  const [navElevated, setNavElevated] = useState(false);
+
   const [showcaseTab, setShowcaseTab] = useState<ShowcaseTab>("arrange");
   const [demoLevel, setDemoLevel] = useState<DemoLevel>("beginner");
   const [editorAutoFix, setEditorAutoFix] = useState(true);
@@ -187,12 +276,80 @@ export function LandingPage() {
   const [yearlyBilling, setYearlyBilling] = useState(true);
   const [openFaq, setOpenFaq] = useState<number | null>(0);
 
+  const isLoggedIn = Boolean(authUser?.access);
+  const isAdmin = (authUser?.role || "").toUpperCase() === "ADMIN";
+  const workspaceHref = isAdmin ? "/admin" : "/studio";
+  const accountHref = isAdmin ? "/admin/account" : "/profile";
+  const userHandle = authUser?.email ? authUser.email.split("@")[0] : "";
+  const userInitial = authUser?.email ? authUser.email.trim()[0].toUpperCase() : "H";
+
+  useEffect(() => {
+    return subscribeAuthSession(() => setAuthUser(loadAuthSession()));
+  }, []);
+
+  // Track scroll progress bar + subtle header elevation
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    let raf = 0;
+    const onScroll = () => {
+      if (raf) return;
+      raf = window.requestAnimationFrame(() => {
+        raf = 0;
+        const max = Math.max(1, el.scrollHeight - el.clientHeight);
+        setScrollProgress(Math.min(1, Math.max(0, el.scrollTop / max)));
+        setNavElevated(el.scrollTop > 10);
+      });
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      el.removeEventListener("scroll", onScroll);
+      if (raf) window.cancelAnimationFrame(raf);
+    };
+  }, []);
+
+  // Scroll-triggered staggered section & row reveals
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const targets = Array.from(el.querySelectorAll<HTMLElement>("[data-reveal]"));
+    if (!targets.length) return;
+
+    if (typeof IntersectionObserver === "undefined") {
+      targets.forEach((node) => node.classList.add("is-visible"));
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            entry.target.classList.add("is-visible");
+            observer.unobserve(entry.target);
+          }
+        }
+      },
+      { root: el, rootMargin: "0px 0px -40px 0px", threshold: 0.08 },
+    );
+
+    targets.forEach((node) => observer.observe(node));
+    return () => observer.disconnect();
+  }, []);
+
   const go = useCallback(
     (to: string) => {
       router.push(to as Href);
     },
     [router],
   );
+
+  const openWorkspace = useCallback(() => {
+    if (isAdmin) {
+      go("/admin");
+    } else {
+      go("/studio");
+    }
+  }, [go, isAdmin]);
 
   const startPlanCheckout = useCallback(
     (sku: string) => {
@@ -269,17 +426,18 @@ export function LandingPage() {
   return (
     <div className="lp-root" ref={rootRef}>
       <div className="lp-ambient" aria-hidden="true">
-        <svg className="lp-staff-bg" viewBox="0 0 1440 320" fill="none" stroke="currentColor" strokeWidth="1.1">
-          <path d="M0 95 Q 360 45, 720 95 T 1440 95" />
-          <path d="M0 118 Q 360 68, 720 118 T 1440 118" />
-          <path d="M0 141 Q 360 91, 720 141 T 1440 141" />
-          <path d="M0 164 Q 360 114, 720 164 T 1440 164" />
-          <path d="M0 187 Q 360 137, 720 187 T 1440 187" />
+        <div className="lp-ambient-glow" />
+        <svg className="lp-staff-bg" viewBox="0 0 1440 280" fill="none" stroke="currentColor" strokeWidth="1.05">
+          <path d="M0 78 Q 360 28, 720 78 T 1440 78" />
+          <path d="M0 100 Q 360 50, 720 100 T 1440 100" />
+          <path d="M0 122 Q 360 72, 720 122 T 1440 122" />
+          <path d="M0 144 Q 360 94, 720 144 T 1440 144" />
+          <path d="M0 166 Q 360 116, 720 166 T 1440 166" />
         </svg>
       </div>
 
-      {/* Sticky Editorial Header */}
-      <header className="lp-nav">
+      {/* Sticky Editorial Navigation */}
+      <header className={`lp-nav ${navElevated ? "is-elevated" : ""}`}>
         <div className="lp-container lp-nav-inner">
           <button
             type="button"
@@ -344,67 +502,97 @@ export function LandingPage() {
           </nav>
 
           <div className="lp-nav-actions">
-            <button type="button" className="lp-btn lp-btn-ghost" onClick={() => go("/auth?mode=login")}>
-              Đăng nhập
-            </button>
-            <button type="button" className="lp-btn lp-btn-primary" onClick={() => go("/studio")}>
-              Mở Studio miễn phí
-            </button>
+            {isLoggedIn ? (
+              <>
+                <button
+                  type="button"
+                  className="lp-account-link"
+                  onClick={() => go(accountHref)}
+                  title={`${authUser?.email ?? ""} · Mở hồ sơ tài khoản`}
+                >
+                  <span className="lp-account-avatar" aria-hidden="true">
+                    {userInitial}
+                  </span>
+                  <span>{userHandle}</span>
+                </button>
+                <button type="button" className="lp-btn lp-btn-primary" onClick={openWorkspace}>
+                  {isAdmin ? "Vào trang Quản trị" : "Mở Studio"}
+                </button>
+              </>
+            ) : (
+              <>
+                <button type="button" className="lp-btn lp-btn-ghost" onClick={() => go("/auth?mode=login")}>
+                  Đăng nhập
+                </button>
+                <button type="button" className="lp-btn lp-btn-primary" onClick={() => go("/studio")}>
+                  Mở Studio miễn phí
+                </button>
+              </>
+            )}
           </div>
+        </div>
+        <div className="lp-scroll-progress" aria-hidden="true">
+          <span style={{ transform: `scaleX(${scrollProgress})` }} />
         </div>
       </header>
 
       {/* Hero Section */}
       <section className="lp-hero">
         <div className="lp-container">
-          <span className="lp-eyebrow">
-            <span className="lp-eyebrow-dot" aria-hidden="true" />
-            HARMONY AURALIS · AI PIANO &amp; MUSIC STUDIO
-          </span>
+          <div className="lp-hero-intro">
+            <span className="lp-eyebrow lp-enter lp-delay-1">
+              <span className="lp-eyebrow-dot" aria-hidden="true" />
+              HARMONY AURALIS · AI PIANO &amp; MUSIC STUDIO
+            </span>
 
-          <h1 className="lp-hero-title">
-            Biến mọi giai điệu thành <em>bản nhạc Piano</em> của riêng bạn.
-          </h1>
+            <h1 className="lp-hero-title lp-enter lp-delay-2">
+              Biến mọi giai điệu thành <em>bản nhạc Piano</em> của riêng bạn.
+            </h1>
 
-          <p className="lp-hero-sub">
-            Tự động chuyển soạn 4 trình độ kèm gợi ý ngón tay (1–5), chỉnh sửa trực tiếp từng nốt nhạc, tách lời karaoke
-            đa ngôn ngữ và luyện tập ngay trên đàn Piano 88 phím — tất cả trên trình duyệt.
-          </p>
+            <p className="lp-hero-sub lp-enter lp-delay-3">
+              Tự động chuyển soạn 4 trình độ kèm gợi ý ngón tay (1–5), chỉnh sửa trực tiếp từng nốt nhạc, tách lời
+              karaoke đa ngôn ngữ và luyện tập ngay trên đàn Piano 88 phím — tất cả trên trình duyệt.
+            </p>
 
-          <div className="lp-hero-ctas">
-            <button type="button" className="lp-btn lp-btn-primary lp-btn-lg" onClick={() => go("/studio")}>
-              <Icon name="sparkle" size={18} /> Bắt đầu miễn phí ngay
-            </button>
-            <button type="button" className="lp-btn lp-btn-lg" onClick={() => go("/piano")}>
-              <Icon name="piano" size={18} /> Thử Đàn Piano 88 phím
-            </button>
+            <div className="lp-hero-ctas lp-enter lp-delay-4">
+              <button type="button" className="lp-btn lp-btn-primary lp-btn-lg" onClick={openWorkspace}>
+                <Icon name="sparkle" size={17} />
+                {isLoggedIn ? (isAdmin ? "Vào trang Quản trị" : "Vào Studio của tôi") : "Bắt đầu miễn phí ngay"}
+              </button>
+              <button type="button" className="lp-btn lp-btn-lg" onClick={() => go("/piano")}>
+                <Icon name="piano" size={17} /> Thử Đàn Piano 88 phím
+              </button>
+            </div>
+
+            <p className="lp-hero-footnote lp-enter lp-delay-4">
+              {isLoggedIn
+                ? `Đang đăng nhập với ${authUser?.email} · Sẵn sàng tiếp tục không gian làm việc của bạn`
+                : "Tặng ngay 50 credit miễn phí khi tạo tài khoản · Không cần cài phần mềm · Hỗ trợ kết nối đàn Piano điện"}
+            </p>
           </div>
 
-          <p className="lp-hero-footnote">
-            Tặng ngay 50 credit miễn phí khi tạo tài khoản · Không cần cài phần mềm · Hỗ trợ kết nối đàn Piano điện
-          </p>
-
-          <div className="lp-metrics-strip" role="list" aria-label="Năng lực cốt lõi">
-            <div className="lp-metric-item" role="listitem">
+          {/* Open Editorial Hairline Metrics Ledger (No Box / No Card) */}
+          <div className="lp-metrics-ledger lp-enter lp-delay-5" role="list" aria-label="Năng lực cốt lõi">
+            <div className="lp-metric-col" role="listitem">
               <strong>4 Trình độ</strong>
               <span>Nhập môn → Biểu diễn &amp; Đệm hát</span>
             </div>
-            <div className="lp-metric-item" role="listitem">
+            <div className="lp-metric-col" role="listitem">
               <strong>Ngón tay 1–5</strong>
               <span>Tự động gợi ý theo cỡ bàn tay</span>
             </div>
-            <div className="lp-metric-item" role="listitem">
+            <div className="lp-metric-col" role="listitem">
               <strong>Đàn 88 Phím</strong>
               <span>Luyện tập trực tiếp &amp; In bản nhạc</span>
             </div>
-            <div className="lp-metric-item" role="listitem">
+            <div className="lp-metric-col" role="listitem">
               <strong>Đa ngôn ngữ</strong>
               <span>Tách lời chuẩn Việt · Anh · Nhật</span>
             </div>
           </div>
 
-          {/* Interactive Live Product Showcase Stage */}
-          <div className="lp-stage" aria-label="Bản xem trước tương tác Harmony Auralis Studio">
+          {/* Single Interactive Live Product Showcase Frame */}
+          <div className="lp-stage lp-enter lp-delay-6" aria-label="Bản xem trước tương tác Harmony Auralis Studio">
             <div className="lp-stage-chrome">
               <div className="lp-stage-dots" aria-hidden="true">
                 <i />
@@ -451,18 +639,18 @@ export function LandingPage() {
                 </button>
               </div>
 
-              <span className="lp-stage-live-pill">Tương tác trực tiếp</span>
+              <span className="lp-stage-live">Tương tác trực tiếp</span>
             </div>
 
-            <div className="lp-stage-body">
+            <div className="lp-stage-body" key={showcaseTab}>
               {showcaseTab === "arrange" && (
-                <div>
+                <div className="lp-stage-panel">
                   <div className="lp-demo-head">
                     <div className="lp-demo-title">
                       <h3>Chuyển soạn thông minh &amp; gợi ý ngón tay ({levelData.name})</h3>
                       <p>{levelData.subtitle}</p>
                     </div>
-                    <div className="lp-level-pills" role="group" aria-label="Chọn trình độ mẫu">
+                    <div className="lp-level-tabs" role="group" aria-label="Chọn trình độ mẫu">
                       {(["beginner", "intermediate", "concert", "vocal"] as DemoLevel[]).map((lvl) => (
                         <button
                           key={lvl}
@@ -478,11 +666,17 @@ export function LandingPage() {
 
                   <div className="lp-roll-mock">
                     <div className="lp-roll-grid" aria-label="Minh họa phân tay và số ngón 1 đến 5">
-                      {levelData.notes.map((n) => (
+                      <span className="lp-roll-playhead" aria-hidden="true" />
+                      {levelData.notes.map((n, idx) => (
                         <div
                           key={n.id}
                           className={`lp-note-bar ${n.hand}`}
-                          style={{ left: `${n.left}%`, width: `${n.width}%`, top: `${n.top}px` }}
+                          style={{
+                            left: `${n.left}%`,
+                            width: `${n.width}%`,
+                            top: `${n.top}px`,
+                            animationDelay: `${idx * 28}ms`,
+                          }}
                         >
                           <span>{n.label}</span>
                           <span className="lp-finger-dot">{n.finger}</span>
@@ -492,19 +686,19 @@ export function LandingPage() {
                   </div>
 
                   <div className="lp-demo-stats">
-                    <div className="lp-stat-box accent">
+                    <div className="lp-stat-cell accent">
                       <small>Giọng bài hát</small>
                       <strong>{levelData.keyLabel}</strong>
                     </div>
-                    <div className="lp-stat-box">
+                    <div className="lp-stat-cell">
                       <small>Điểm độ khó</small>
                       <strong>{levelData.difficulty}</strong>
                     </div>
-                    <div className="lp-stat-box ok">
+                    <div className="lp-stat-cell ok">
                       <small>Độ thoải mái bàn tay</small>
                       <strong>{levelData.comfort}</strong>
                     </div>
-                    <div className="lp-stat-box">
+                    <div className="lp-stat-cell">
                       <small>Tầm với · Mật độ</small>
                       <strong>
                         {levelData.span} · {levelData.noteCount}
@@ -515,13 +709,13 @@ export function LandingPage() {
               )}
 
               {showcaseTab === "editor" && (
-                <div>
+                <div className="lp-stage-panel">
                   <div className="lp-demo-head">
                     <div className="lp-demo-title">
                       <h3>Chỉnh sửa nốt nhạc trực tiếp ngay trong Piano &amp; Bản phối</h3>
                       <p>Kéo đổi cao độ, kéo mép đổi độ dài, nhấp đúp thêm nốt mới và bật Tự sửa lỗi 1 chạm.</p>
                     </div>
-                    <div className="lp-level-pills">
+                    <div className="lp-level-tabs">
                       <button
                         type="button"
                         className={editorAutoFix ? "on" : ""}
@@ -534,47 +728,48 @@ export function LandingPage() {
 
                   <div className="lp-roll-mock">
                     <div className="lp-roll-grid">
-                      <div className="lp-note-bar rh" style={{ left: "5%", width: "16%", top: "24px" }}>
+                      <span className="lp-roll-playhead" aria-hidden="true" />
+                      <div className="lp-note-bar rh" style={{ left: "5%", width: "16%", top: "22px" }}>
                         <span>C5</span>
                       </div>
                       <div
                         className={`lp-note-bar ${editorAutoFix ? "fixed" : "rh"}`}
-                        style={{ left: editorAutoFix ? "25%" : "23%", width: "15%", top: "48px" }}
+                        style={{ left: editorAutoFix ? "25%" : "23%", width: "15%", top: "46px" }}
                       >
                         <span>{editorAutoFix ? "A4 · Đã căn nhịp" : "A4 · Lệch nhịp"}</span>
                       </div>
                       <div
                         className={`lp-note-bar ${editorAutoFix ? "ghost" : "rh"}`}
-                        style={{ left: "43%", width: "9%", top: "18px" }}
+                        style={{ left: "43%", width: "9%", top: "16px" }}
                       >
                         <span>{editorAutoFix ? "Bỏ rác" : "15ms"}</span>
                       </div>
-                      <div className="lp-note-bar added" style={{ left: "55%", width: "17%", top: "36px" }}>
+                      <div className="lp-note-bar added" style={{ left: "55%", width: "17%", top: "34px" }}>
                         <span>+ G4 · Nốt mới</span>
                       </div>
-                      <div className="lp-note-bar lh" style={{ left: "5%", width: "36%", top: "126px" }}>
+                      <div className="lp-note-bar lh" style={{ left: "5%", width: "36%", top: "120px" }}>
                         <span>F3</span>
                       </div>
-                      <div className="lp-note-bar lh" style={{ left: "46%", width: "44%", top: "112px" }}>
+                      <div className="lp-note-bar lh" style={{ left: "46%", width: "44%", top: "106px" }}>
                         <span>C3 · Đã làm sạch pedal</span>
                       </div>
                     </div>
                   </div>
 
                   <div className="lp-demo-stats">
-                    <div className="lp-stat-box ok">
+                    <div className="lp-stat-cell ok">
                       <small>Chất lượng bản MIDI</small>
                       <strong>{editorAutoFix ? "89 → 100 / 100" : "89 / 100"}</strong>
                     </div>
-                    <div className="lp-stat-box">
+                    <div className="lp-stat-cell">
                       <small>Thao tác chỉnh tay</small>
                       <strong>Kéo · Đổi độ dài · Thêm nốt</strong>
                     </div>
-                    <div className="lp-stat-box">
+                    <div className="lp-stat-cell">
                       <small>Chế độ lưu an toàn</small>
                       <strong>Lưu Take mới / Khôi phục gốc</strong>
                     </div>
-                    <div className="lp-stat-box accent">
+                    <div className="lp-stat-cell accent">
                       <small>Nghe thử A/B</small>
                       <strong>So sánh Bản gốc ↔ Sau sửa</strong>
                     </div>
@@ -583,25 +778,25 @@ export function LandingPage() {
               )}
 
               {showcaseTab === "piano" && (
-                <div className="lp-piano-stage">
+                <div className="lp-stage-panel lp-piano-stage">
                   <div className="lp-piano-stage-top">
                     <div>
                       <h4>Đàn Piano 88 phím &amp; AI Piano Coach</h4>
                       <span>Hỗ trợ chế độ chờ nốt (Wait Mode), luyện tay trái/phải và chấm điểm thời gian thực</span>
                     </div>
-                    <div className="lp-coach-pills">
-                      <span className="lp-coach-pill hi">96% Chính xác</span>
-                      <span className="lp-coach-pill">Chuỗi 24 nốt</span>
-                      <span className="lp-coach-pill">Tốc độ 0.85x</span>
+                    <div className="lp-coach-tags">
+                      <span className="lp-coach-tag hi">96% Chính xác</span>
+                      <span className="lp-coach-tag">Chuỗi 24 nốt</span>
+                      <span className="lp-coach-tag">Tốc độ 0.85x</span>
                     </div>
                   </div>
 
                   <div className="lp-waterfall-preview" aria-hidden="true">
-                    <div className="lp-fall-bar lh" style={{ left: "7.5%", top: "14px", height: "42px" }} />
-                    <div className="lp-fall-bar lh" style={{ left: "21.8%", top: "34px", height: "38px" }} />
-                    <div className="lp-fall-bar" style={{ left: "50.3%", top: "8px", height: "36px" }} />
-                    <div className="lp-fall-bar" style={{ left: "64.6%", top: "42px", height: "34px" }} />
-                    <div className="lp-fall-bar" style={{ left: "78.8%", top: "20px", height: "44px" }} />
+                    <div className="lp-fall-bar lh" style={{ left: "7.5%", top: "10px", height: "38px" }} />
+                    <div className="lp-fall-bar lh" style={{ left: "21.8%", top: "30px", height: "34px", animationDelay: "0.7s" }} />
+                    <div className="lp-fall-bar" style={{ left: "50.3%", top: "6px", height: "34px", animationDelay: "0.35s" }} />
+                    <div className="lp-fall-bar" style={{ left: "64.6%", top: "36px", height: "32px", animationDelay: "1.1s" }} />
+                    <div className="lp-fall-bar" style={{ left: "78.8%", top: "16px", height: "40px", animationDelay: "1.5s" }} />
                   </div>
 
                   <div className="lp-mini-keyboard" role="group" aria-label="Bàn phím Piano tương tác thử âm">
@@ -633,11 +828,7 @@ export function LandingPage() {
 
                   <div className="lp-piano-hint">
                     <span>{lastPlayedLabel}</span>
-                    <button
-                      type="button"
-                      className="lp-btn lp-btn-dark-outline"
-                      onClick={() => go("/piano")}
-                    >
+                    <button type="button" className="lp-btn lp-btn-dark-outline" onClick={() => go("/piano")}>
                       Mở toàn bộ 88 phím →
                     </button>
                   </div>
@@ -645,7 +836,7 @@ export function LandingPage() {
               )}
 
               {showcaseTab === "songscription" && (
-                <div className="lp-ss-mock">
+                <div className="lp-stage-panel lp-ss-mock">
                   <div className="lp-ss-lines" role="list" aria-label="Mẫu lời bài hát đồng bộ Songscription">
                     {SONGSCRIPTION_LINES.map((line) => (
                       <button
@@ -665,18 +856,16 @@ export function LandingPage() {
                     ))}
                   </div>
 
-                  <div className="lp-ss-meta-card">
+                  <div className="lp-ss-aside">
                     <div>
                       <h4>Songscription Đa ngôn ngữ</h4>
                       <p>
                         Tự động tách sạch giọng hát khỏi nhạc nền, nhận diện chính xác từng câu chữ và đồng bộ thời gian
                         theo từng từ để hát karaoke, làm phụ đề hoặc học ngoại ngữ qua bài hát.
                       </p>
-                    </div>
-                    <div className="lp-ss-badges">
-                      <span>Tiếng Việt · Anh · Nhật</span>
-                      <span>Tách giọng hát sạch</span>
-                      <span>Xuất lời karaoke &amp; phụ đề</span>
+                      <p className="lp-ss-inline-meta">
+                        Tiếng Việt · Anh · Nhật &nbsp;/&nbsp; Tách giọng hát sạch &nbsp;/&nbsp; Xuất LRC, SRT, TXT
+                      </p>
                     </div>
                     <button type="button" className="lp-btn" onClick={() => go("/songscription")}>
                       Mở Songscription →
@@ -689,228 +878,103 @@ export function LandingPage() {
         </div>
       </section>
 
-      {/* Audience Section */}
+      {/* Audience Section — Open 3-Column Hairline Strip (No Floating Cards) */}
       <section className="lp-section lp-section-alt">
         <div className="lp-container">
-          <div className="lp-section-head centered">
-            <span className="lp-kicker">DÀNH CHO AI?</span>
-            <h2>Thiết kế cho từng hành trình âm nhạc</h2>
-            <p>Dù bạn mới chạm tay vào phím đàn hay đang giảng dạy tại học viện, Harmony Auralis đều thích nghi theo bạn.</p>
+          <div className="lp-section-head lp-split-head" data-reveal>
+            <div>
+              <span className="lp-kicker">DÀNH CHO AI?</span>
+              <h2>Thiết kế cho từng hành trình âm nhạc</h2>
+            </div>
+            <p>
+              Dù bạn mới chạm tay vào phím đàn hay đang giảng dạy tại học viện, Harmony Auralis đều thích nghi theo bàn
+              tay và tốc độ của bạn.
+            </p>
           </div>
 
-          <div className="lp-audience-grid">
-            <article className="lp-audience-card">
-              <div className="lp-icon-badge">
-                <Icon name="piano" size={22} />
-              </div>
-              <h3>Người tự học Piano</h3>
-              <p>
-                Không còn nản lòng trước bản nhạc quá khó. Đưa ngay bài hát yêu thích về trình độ Nhập môn ít phím đen,
-                có sẵn số ngón tay 1–5 và chế độ chờ nốt (Wait Mode) dẫn dắt từng nhịp.
-              </p>
-            </article>
-
-            <article className="lp-audience-card">
-              <div className="lp-icon-badge">
-                <Icon name="score" size={22} />
-              </div>
-              <h3>Giáo viên &amp; Học viện nhạc</h3>
-              <p>
-                Chuẩn bị học liệu nhanh gấp 10 lần: tạo đồng thời 4 phiên bản theo trình độ học viên, xuất bản nhạc hai
-                khuông chuẩn in ấn trong tích tắc và chia sẻ liên kết luyện tập cho cả lớp.
-              </p>
-            </article>
-
-            <article className="lp-audience-card">
-              <div className="lp-icon-badge">
-                <Icon name="music" size={22} />
-              </div>
-              <h3>Ca sĩ Cover &amp; Nhà sáng tạo</h3>
-              <p>
-                Tạo bản Đệm hát gọn thoáng để nổi bật giọng ca, chỉnh sửa chi tiết từng nốt MIDI ngay trên web và tách
-                lời karaoke đa ngôn ngữ chuẩn từng giây bằng Songscription AI.
-              </p>
-            </article>
+          <div className="lp-audience-strip" data-reveal>
+            {AUDIENCE_ITEMS.map((item) => (
+              <article key={item.num} className="lp-audience-col">
+                <div className="lp-audience-meta">
+                  <span className="lp-editorial-num">{item.num}</span>
+                  <span className="lp-icon-mark" aria-hidden="true">
+                    <Icon name={item.icon} size={18} />
+                  </span>
+                </div>
+                <h3>{item.title}</h3>
+                <p>{item.body}</p>
+              </article>
+            ))}
           </div>
         </div>
       </section>
 
-      {/* Core Features Bento Grid */}
+      {/* Core Features — Architectural Flush 2x3 Hairline Matrix (Zero Bento Cards) */}
       <section id="tinh-nang" className="lp-section">
         <div className="lp-container">
-          <div className="lp-section-head">
-            <span className="lp-kicker">6 TÍNH NĂNG NỔI BẬT</span>
-            <h2>Một phòng thu AI khép kín — từ bản thu đầu tiên đến lúc làm chủ phím đàn</h2>
+          <div className="lp-section-head lp-split-head" data-reveal>
+            <div>
+              <span className="lp-kicker">6 TÍNH NĂNG NỔI BẬT</span>
+              <h2>Một phòng thu AI khép kín — từ bản thu đầu tiên đến lúc làm chủ phím đàn</h2>
+            </div>
             <p>
               Không chỉ tách nốt thô, Harmony Auralis giải quyết trọn vẹn bài toán khó nhất của người chơi đàn: làm sao
               để bản nhạc thật sự <em>chơi được bằng đôi tay con người</em>.
             </p>
           </div>
 
-          <div className="lp-bento">
-            <article className="lp-bento-card is-tinted lp-span-7">
-              <div className="lp-bento-top">
-                <div className="lp-icon-badge">
-                  <Icon name="layers" size={22} />
+          <div className="lp-feature-matrix" data-reveal>
+            {FEATURE_ITEMS.map((feat) => (
+              <article key={feat.num} className={`lp-feature-cell ${feat.highlight ? "is-accent" : ""}`}>
+                <div className="lp-feature-head">
+                  <span className="lp-icon-mark" aria-hidden="true">
+                    <Icon name={feat.icon} size={18} />
+                  </span>
+                  <span className="lp-editorial-num">{feat.num}</span>
                 </div>
-                <h3>Chuyển soạn 4 Trình độ &amp; Gợi ý ngón tay thông minh</h3>
-                <p>
-                  Tự động nhận diện giọng bài hát, chuyển về giọng ít phím đen cho người mới, điều chỉnh độ dày hợp âm
-                  theo 4 cấp độ (Nhập môn, Trung cấp, Biểu diễn, Đệm hát) và tính sẵn thế bấm ngón tay 1–5 tự nhiên theo
-                  cỡ bàn tay nhỏ, vừa hoặc lớn.
-                </p>
-              </div>
-              <div className="lp-bento-tags">
-                <span>Nhập môn · Trung cấp · Biểu diễn · Đệm hát</span>
-                <span>Cỡ tay Nhỏ / Vừa / Lớn</span>
-                <span>Chấm điểm độ thoải mái</span>
-              </div>
-            </article>
-
-            <article className="lp-bento-card lp-span-5">
-              <div className="lp-bento-top">
-                <div className="lp-icon-badge">
-                  <Icon name="edit" size={22} />
-                </div>
-                <h3>Chỉnh sửa nốt nhạc trực tiếp trên trình duyệt</h3>
-                <p>
-                  Chuyển sang chế độ Chỉnh sửa ngay trong bản phối: kéo đổi cao độ, kéo mép đổi trường độ, nhấp đúp thêm
-                  nốt mới và dùng Tự sửa lỗi 1 chạm để làm gọn các nốt thừa hoặc lệch nhịp.
-                </p>
-              </div>
-              <div className="lp-bento-tags">
-                <span>Thêm / Xóa / Kéo nốt</span>
-                <span>Tự sửa lỗi 1 chạm</span>
-                <span>Khôi phục bản gốc dễ dàng</span>
-              </div>
-            </article>
-
-            <article className="lp-bento-card is-dark lp-span-5">
-              <div className="lp-bento-top">
-                <div className="lp-icon-badge">
-                  <Icon name="piano" size={22} />
-                </div>
-                <h3>Đàn Piano 88 phím &amp; Trợ lý luyện đàn</h3>
-                <p>
-                  Mở bản phối bằng 1 cú nhấp lên sân khấu Piano 88 phím âm thanh đại dương cầm sống động. Hỗ trợ chế độ
-                  chờ bấm đúng nốt, tập chậm theo tốc độ mong muốn, kết nối đàn Piano điện thật và chấm điểm từng đoạn.
-                </p>
-              </div>
-              <div className="lp-bento-tags">
-                <span>Kết nối đàn Piano điện</span>
-                <span>Chế độ chờ nốt &amp; tập chậm</span>
-                <span>Chấm điểm chính xác</span>
-              </div>
-            </article>
-
-            <article className="lp-bento-card lp-span-7">
-              <div className="lp-bento-top">
-                <div className="lp-icon-badge">
-                  <Icon name="sparkle" size={22} />
-                </div>
-                <h3>Songscription — Tách lời &amp; Đồng bộ Karaoke đa ngôn ngữ</h3>
-                <p>
-                  Tự động tách sạch giọng hát khỏi nhạc nền, ghi lại lời bài hát đa ngôn ngữ (Việt, Nhật, Anh), đánh dấu
-                  những câu cần kiểm tra lại và chạy chữ đồng bộ từng từ theo đúng nhịp nhạc.
-                </p>
-              </div>
-              <div className="lp-bento-tags">
-                <span>Hỗ trợ Việt · Anh · Nhật</span>
-                <span>Đồng bộ chữ theo nhạc</span>
-                <span>Xuất LRC · SRT · TXT</span>
-              </div>
-            </article>
-
-            <article className="lp-bento-card lp-span-6">
-              <div className="lp-bento-top">
-                <div className="lp-icon-badge">
-                  <Icon name="score" size={22} />
-                </div>
-                <h3>Xem bản nhạc 2 khuông &amp; Chia sẻ chỉ với 1 chạm</h3>
-                <p>
-                  Dựng bản nhạc hai khuông khóa Sol và khóa Fa kèm đầy đủ số ngón tay ngay tức thì, hiển thị sắc nét để
-                  xem hoặc in ấn, đồng thời tạo liên kết công khai giúp bạn bè và học viên mở tập ngay không cần tài
-                  khoản.
-                </p>
-              </div>
-              <div className="lp-bento-tags">
-                <span>Bản nhạc 2 khuông chuẩn</span>
-                <span>Xem &amp; in ấn sắc nét</span>
-                <span>Chia sẻ link không cần đăng nhập</span>
-              </div>
-            </article>
-
-            <article className="lp-bento-card lp-span-6">
-              <div className="lp-bento-top">
-                <div className="lp-icon-badge">
-                  <Icon name="chip" size={22} />
-                </div>
-                <h3>Xử lý đám mây nhanh gọn &amp; Không cần máy cấu hình cao</h3>
-                <p>
-                  Toàn bộ quá trình phân tích âm thanh và chuyển soạn diễn ra trên nền tảng đám mây bảo mật. Bạn có thể
-                  làm nhạc mượt mà ngay trên laptop thông thường và đồng bộ thư viện mọi lúc mọi nơi.
-                </p>
-              </div>
-              <div className="lp-bento-tags">
-                <span>Chạy ngay trên trình duyệt</span>
-                <span>Lưu trữ đám mây an toàn</span>
-                <span>Sẵn sàng cho lớp học &amp; trung tâm</span>
-              </div>
-            </article>
+                <h3>{feat.title}</h3>
+                <p>{feat.body}</p>
+                <span className="lp-feature-meta">{feat.meta}</span>
+              </article>
+            ))}
           </div>
         </div>
       </section>
 
-      {/* 3-Step Workflow */}
+      {/* 3-Step Workflow — Open Horizontal Timeline (No Boxes) */}
       <section id="quy-trinh" className="lp-section lp-section-alt">
         <div className="lp-container">
-          <div className="lp-section-head centered">
+          <div className="lp-section-head centered" data-reveal>
             <span className="lp-kicker">QUY TRÌNH 3 BƯỚC</span>
             <h2>Từ ý tưởng âm nhạc đến lúc tự tin chơi trọn bài</h2>
             <p>Không cần cài phần mềm làm nhạc phức tạp hay sở hữu máy tính cấu hình cao.</p>
           </div>
 
-          <div className="lp-steps">
-            <article className="lp-step-card">
-              <span className="lp-step-num">01</span>
-              <h3>Nhập bản nhạc của bạn</h3>
-              <p>
-                Tải lên tệp âm thanh (MP3, WAV, FLAC), tệp MIDI có sẵn hoặc dán liên kết bài hát. Hệ thống xử lý tự động
-                trên đám mây và cập nhật tiến trình trực tiếp.
-              </p>
-            </article>
-
-            <article className="lp-step-card">
-              <span className="lp-step-num">02</span>
-              <h3>Cá nhân hóa theo trình độ</h3>
-              <p>
-                Chọn 1 trong 4 trình độ chơi, chọn cỡ bàn tay để tự động gợi ý số ngón 1–5 và tinh chỉnh lại bất kỳ nốt
-                nào theo ý muốn.
-              </p>
-            </article>
-
-            <article className="lp-step-card">
-              <span className="lp-step-num">03</span>
-              <h3>Luyện tập, in Sheet &amp; chia sẻ</h3>
-              <p>
-                Mở bản phối trên Đàn Piano 88 phím để tập cùng trợ lý chấm điểm, tải âm thanh hoặc bản nhạc về in ấn,
-                hay sao chép liên kết gửi cho học viên và bạn bè.
-              </p>
-            </article>
+          <div className="lp-timeline" data-reveal>
+            <div className="lp-timeline-track" aria-hidden="true" />
+            {WORKFLOW_STEPS.map((step) => (
+              <article key={step.num} className="lp-timeline-step">
+                <span className="lp-timeline-marker">{step.num}</span>
+                <h3>{step.title}</h3>
+                <p>{step.body}</p>
+              </article>
+            ))}
           </div>
         </div>
       </section>
 
-      {/* Honest Positioning Comparison */}
+      {/* Honest Positioning Comparison — Open Editorial Table */}
       <section id="so-sanh" className="lp-section">
         <div className="lp-container">
-          <div className="lp-section-head centered">
-            <span className="lp-kicker">ĐỊNH VỊ KHÁC BIỆT</span>
-            <h2>Vì sao người học và giáo viên chọn Harmony Auralis?</h2>
+          <div className="lp-section-head lp-split-head" data-reveal>
+            <div>
+              <span className="lp-kicker">ĐỊNH VỊ KHÁC BIỆT</span>
+              <h2>Vì sao người học và giáo viên chọn Harmony Auralis?</h2>
+            </div>
             <p>Kết hợp sự tự do của công cụ chuyển nhạc AI với trải nghiệm luyện tập chuẩn học thuật.</p>
           </div>
 
-          <div className="lp-compare-wrap">
+          <div className="lp-compare-wrap" data-reveal>
             <table className="lp-compare">
               <thead>
                 <tr>
@@ -925,7 +989,7 @@ export function LandingPage() {
                   <td>Tự do nhập bài hát / tệp MIDI của riêng bạn</td>
                   <td className="is-brand">
                     <span className="lp-check-yes">
-                      <Icon name="check" size={16} /> Không giới hạn bài
+                      <Icon name="check" size={15} /> Không giới hạn bài
                     </span>
                   </td>
                   <td className="lp-check-mid">Có</td>
@@ -935,7 +999,7 @@ export function LandingPage() {
                   <td>Chuyển soạn thích ứng 4 trình độ &amp; dịch giọng dễ chơi</td>
                   <td className="is-brand">
                     <span className="lp-check-yes">
-                      <Icon name="check" size={16} /> Tự động 4 cấp độ
+                      <Icon name="check" size={15} /> Tự động 4 cấp độ
                     </span>
                   </td>
                   <td className="lp-check-mid">Chỉ xuất 1 bản thô</td>
@@ -945,7 +1009,7 @@ export function LandingPage() {
                   <td>Gợi ý số ngón tay (1–5) theo cỡ bàn tay + Bản nhạc 2 khuông</td>
                   <td className="is-brand">
                     <span className="lp-check-yes">
-                      <Icon name="check" size={16} /> Nhỏ / Vừa / Lớn
+                      <Icon name="check" size={15} /> Nhỏ / Vừa / Lớn
                     </span>
                   </td>
                   <td className="lp-check-mid">Không hỗ trợ</td>
@@ -955,7 +1019,7 @@ export function LandingPage() {
                   <td>Chỉnh sửa, thêm nốt &amp; tự sửa lỗi nốt nhạc ngay trên web</td>
                   <td className="is-brand">
                     <span className="lp-check-yes">
-                      <Icon name="check" size={16} /> Chỉnh sửa trực tiếp
+                      <Icon name="check" size={15} /> Chỉnh sửa trực tiếp
                     </span>
                   </td>
                   <td className="lp-check-mid">Cần cài phần mềm ngoài</td>
@@ -965,7 +1029,7 @@ export function LandingPage() {
                   <td>Tích hợp Đàn Piano 88 phím chấm điểm + Tách lời đa ngôn ngữ</td>
                   <td className="is-brand">
                     <span className="lp-check-yes">
-                      <Icon name="check" size={16} /> Tất cả trong 1
+                      <Icon name="check" size={15} /> Tất cả trong 1
                     </span>
                   </td>
                   <td className="lp-check-mid">Không có luyện tập</td>
@@ -977,13 +1041,15 @@ export function LandingPage() {
         </div>
       </section>
 
-      {/* Transparent Pricing */}
+      {/* Transparent Pricing — Unified Architectural 3-Column Ledger */}
       <section id="bang-gia" className="lp-section lp-section-alt">
         <div className="lp-container">
-          <div className="lp-section-head centered">
-            <span className="lp-kicker">GÓI DỊCH VỤ &amp; CREDIT</span>
-            <h2>Bắt đầu miễn phí, nâng cấp khi nhu cầu lớn hơn</h2>
-            <p>Cơ chế Credit minh bạch — tự động hoàn lại credit nếu quá trình xử lý gặp sự cố hoặc bị hủy.</p>
+          <div className="lp-pricing-top" data-reveal>
+            <div className="lp-section-head">
+              <span className="lp-kicker">GÓI DỊCH VỤ &amp; CREDIT</span>
+              <h2>Bắt đầu miễn phí, nâng cấp khi nhu cầu lớn hơn</h2>
+              <p>Cơ chế Credit minh bạch — tự động hoàn lại credit nếu quá trình xử lý gặp sự cố hoặc bị hủy.</p>
+            </div>
 
             <div className="lp-billing-toggle" role="group" aria-label="Chu kỳ thanh toán">
               <button
@@ -998,13 +1064,13 @@ export function LandingPage() {
                 className={yearlyBilling ? "on" : ""}
                 onClick={() => setYearlyBilling(true)}
               >
-                Theo năm <span className="lp-save-pill">−20%</span>
+                Theo năm <span className="lp-save-tag">−20%</span>
               </button>
             </div>
           </div>
 
-          <div className="lp-pricing-grid">
-            <article className="lp-price-card">
+          <div className="lp-pricing-ledger" data-reveal>
+            <article className="lp-price-col">
               <div>
                 <div className="lp-price-head">
                   <h3>Miễn phí</h3>
@@ -1014,51 +1080,57 @@ export function LandingPage() {
                   <strong>0đ</strong>
                   <span>/ tháng</span>
                 </div>
-                <span className="lp-credit-pill">Tặng 50 credit dùng thử</span>
+                <span className="lp-credit-tag">Tặng 50 credit dùng thử</span>
                 <ul className="lp-price-list">
                   <li>
-                    <Icon name="check" size={16} /> Tập đàn Piano 88 phím, chỉnh nốt &amp; xuất bản nhạc tức thì
+                    <Icon name="check" size={15} /> Tập đàn Piano 88 phím, chỉnh nốt &amp; xuất bản nhạc tức thì
                   </li>
                   <li>
-                    <Icon name="check" size={16} /> Chuyển soạn từng trình độ (4 cấp) &amp; gợi ý số ngón (1–5)
+                    <Icon name="check" size={15} /> Chuyển soạn từng trình độ (4 cấp) &amp; gợi ý số ngón (1–5)
                   </li>
                   <li>
-                    <Icon name="check" size={16} /> Tạo tối đa 2 phiên bản mỗi lượt · Hàng đợi tiêu chuẩn
+                    <Icon name="check" size={15} /> Tạo tối đa 2 phiên bản mỗi lượt · Hàng đợi tiêu chuẩn
                   </li>
                   <li>
-                    <Icon name="check" size={16} /> 500 MB lưu trữ · 3 link chia sẻ · 2 bài tách lời Songscription
+                    <Icon name="check" size={15} /> 500 MB lưu trữ · 3 link chia sẻ · 2 bài tách lời Songscription
                   </li>
                 </ul>
               </div>
-              <button type="button" className="lp-btn" onClick={() => go("/auth?mode=register")}>
-                Tạo tài khoản miễn phí
+              <button
+                type="button"
+                className="lp-btn"
+                onClick={() => (isLoggedIn ? openWorkspace() : go("/auth?mode=register"))}
+              >
+                {isLoggedIn ? (isAdmin ? "Vào trang Quản trị" : "Mở Studio ngay") : "Tạo tài khoản miễn phí"}
               </button>
             </article>
 
-            <article className="lp-price-card is-popular">
-              <span className="lp-popular-badge">Phổ biến nhất</span>
+            <article className="lp-price-col is-popular">
               <div>
                 <div className="lp-price-head">
-                  <h3>Pro Studio</h3>
+                  <div className="lp-price-title-row">
+                    <h3>Pro Studio</h3>
+                    <span className="lp-popular-tag">Phổ biến</span>
+                  </div>
                   <p>Dành cho người chơi thường xuyên, ca sĩ cover và người sáng tạo nhạc.</p>
                 </div>
                 <div className="lp-price-val">
                   <strong>{yearlyBilling ? "119.000đ" : "149.000đ"}</strong>
                   <span>/ tháng</span>
                 </div>
-                <span className="lp-credit-pill">500 credit mỗi tháng</span>
+                <span className="lp-credit-tag">500 credit mỗi tháng</span>
                 <ul className="lp-price-list">
                   <li>
-                    <Icon name="check" size={16} /> Bao gồm toàn bộ tính năng của gói Miễn phí
+                    <Icon name="check" size={15} /> Bao gồm toàn bộ tính năng của gói Miễn phí
                   </li>
                   <li>
-                    <Icon name="check" size={16} /> Ưu tiên hàng đợi xử lý cao &amp; tạo cùng lúc 3 phiên bản mỗi lượt
+                    <Icon name="check" size={15} /> Ưu tiên hàng đợi xử lý cao &amp; tạo cùng lúc 3 phiên bản mỗi lượt
                   </li>
                   <li>
-                    <Icon name="check" size={16} /> Tách lời &amp; đồng bộ karaoke đa ngôn ngữ không giới hạn
+                    <Icon name="check" size={15} /> Tách lời &amp; đồng bộ karaoke đa ngôn ngữ không giới hạn
                   </li>
                   <li>
-                    <Icon name="check" size={16} /> 2 GB lưu trữ thư viện &amp; chia sẻ link luyện tập không giới hạn
+                    <Icon name="check" size={15} /> 2 GB lưu trữ thư viện &amp; chia sẻ link luyện tập không giới hạn
                   </li>
                 </ul>
               </div>
@@ -1067,11 +1139,11 @@ export function LandingPage() {
                 className="lp-btn lp-btn-primary"
                 onClick={() => startPlanCheckout(yearlyBilling ? "pro_yearly" : "pro_monthly")}
               >
-                Bắt đầu với Pro
+                {isLoggedIn ? "Nâng cấp Pro Studio" : "Bắt đầu với Pro"}
               </button>
             </article>
 
-            <article className="lp-price-card">
+            <article className="lp-price-col">
               <div>
                 <div className="lp-price-head">
                   <h3>Học viện (Academy)</h3>
@@ -1081,19 +1153,19 @@ export function LandingPage() {
                   <strong>{yearlyBilling ? "550.000đ" : "690.000đ"}</strong>
                   <span>/ tháng</span>
                 </div>
-                <span className="lp-credit-pill">3.000 credit mỗi tháng</span>
+                <span className="lp-credit-tag">3.000 credit mỗi tháng</span>
                 <ul className="lp-price-list">
                   <li>
-                    <Icon name="check" size={16} /> Bao gồm toàn bộ tính năng của gói Pro Studio + ưu tiên cao nhất
+                    <Icon name="check" size={15} /> Bao gồm toàn bộ tính năng của gói Pro Studio + ưu tiên cao nhất
                   </li>
                   <li>
-                    <Icon name="check" size={16} /> Tạo trọn bộ học liệu 4 trình độ &amp; 4 bản nhạc chỉ với 1 chạm
+                    <Icon name="check" size={15} /> Tạo trọn bộ học liệu 4 trình độ &amp; 4 bản nhạc chỉ với 1 chạm
                   </li>
                   <li>
-                    <Icon name="check" size={16} /> 10 GB lưu trữ thư viện giảng dạy &amp; chia sẻ không giới hạn
+                    <Icon name="check" size={15} /> 10 GB lưu trữ thư viện giảng dạy &amp; chia sẻ không giới hạn
                   </li>
                   <li>
-                    <Icon name="check" size={16} /> Đáp ứng chuẩn giảng dạy thương mại &amp; hỗ trợ kỹ thuật riêng
+                    <Icon name="check" size={15} /> Đáp ứng chuẩn giảng dạy thương mại &amp; hỗ trợ kỹ thuật riêng
                   </li>
                 </ul>
               </div>
@@ -1102,30 +1174,32 @@ export function LandingPage() {
                 className="lp-btn"
                 onClick={() => startPlanCheckout(yearlyBilling ? "academy_yearly" : "academy_monthly")}
               >
-                Đăng ký gói Học viện
+                {isLoggedIn ? "Nâng cấp gói Học viện" : "Đăng ký gói Học viện"}
               </button>
             </article>
           </div>
-          <p className="lp-pricing-note" style={{ textAlign: "center", marginTop: 18, fontSize: 13, opacity: 0.78 }}>
+
+          <p className="lp-pricing-note">
             Cần thêm lượt xử lý linh hoạt? Bạn cũng có thể nạp lẻ các gói Credit không hết hạn bất cứ lúc nào trong Hồ
             sơ (nạp lẻ chỉ cộng credit, không thay đổi gói hay quyền lợi gói hiện tại).
           </p>
         </div>
       </section>
 
-      {/* FAQ */}
+      {/* FAQ — Clean Editorial Hairline Accordion (Zero Boxed Cards) */}
       <section id="faq" className="lp-section">
-        <div className="lp-container">
-          <div className="lp-section-head centered">
+        <div className="lp-container lp-faq-layout" data-reveal>
+          <div className="lp-section-head">
             <span className="lp-kicker">CÂU HỎI THƯỜNG GẶP</span>
             <h2>Giải đáp nhanh trước khi bạn bắt đầu</h2>
+            <p>Những điều người mới học, ca sĩ cover và giáo viên âm nhạc thường quan tâm nhất.</p>
           </div>
 
           <div className="lp-faq-list">
             {FAQ_ITEMS.map((item, idx) => {
               const isOpen = openFaq === idx;
               return (
-                <div key={item.q} className={`lp-faq-item ${isOpen ? "open" : ""}`}>
+                <div key={item.q} className={`lp-faq-row ${isOpen ? "open" : ""}`}>
                   <button
                     type="button"
                     className="lp-faq-q"
@@ -1133,9 +1207,13 @@ export function LandingPage() {
                     onClick={() => setOpenFaq(isOpen ? null : idx)}
                   >
                     <span>{item.q}</span>
-                    <Icon name="chevron" size={18} />
+                    <Icon name="chevron" size={17} />
                   </button>
-                  {isOpen && <p className="lp-faq-a">{item.a}</p>}
+                  <div className="lp-faq-panel" aria-hidden={!isOpen}>
+                    <div className="lp-faq-panel-inner">
+                      <p className="lp-faq-a">{item.a}</p>
+                    </div>
+                  </div>
                 </div>
               );
             })}
@@ -1143,18 +1221,30 @@ export function LandingPage() {
         </div>
       </section>
 
-      {/* Final Dark Grand-Stage CTA Banner */}
-      <section className="lp-section">
-        <div className="lp-container">
-          <div className="lp-cta-banner">
+      {/* Full-Bleed Dark Grand-Stage CTA Band (Not a Floating Rounded Box) */}
+      <section className="lp-cta-band" data-reveal>
+        <div className="lp-container lp-cta-inner">
+          <div>
             <h2>Bản nhạc yêu thích của bạn chỉ cách một cú nhấp chuột.</h2>
             <p>
-              Mở Harmony Auralis ngay hôm nay để chuyển soạn, tinh chỉnh nốt và chạm tay vào phím đàn 88 phím miễn phí.
+              {isLoggedIn
+                ? "Quay lại không gian phòng thu để tiếp tục chuyển soạn, chỉnh nốt và luyện tập trên đàn Piano 88 phím."
+                : "Mở Harmony Auralis ngay hôm nay để chuyển soạn, tinh chỉnh nốt và chạm tay vào phím đàn 88 phím miễn phí."}
             </p>
-            <div className="lp-cta-actions">
-              <button type="button" className="lp-btn lp-btn-light lp-btn-lg" onClick={() => go("/studio")}>
-                Mở Studio miễn phí
+          </div>
+          <div className="lp-cta-actions">
+            <button type="button" className="lp-btn lp-btn-light lp-btn-lg" onClick={openWorkspace}>
+              {isLoggedIn ? (isAdmin ? "Vào trang Quản trị" : "Mở Studio ngay") : "Mở Studio miễn phí"}
+            </button>
+            {isLoggedIn ? (
+              <button
+                type="button"
+                className="lp-btn lp-btn-dark-outline lp-btn-lg"
+                onClick={() => go(accountHref)}
+              >
+                Hồ sơ &amp; Gói dịch vụ
               </button>
+            ) : (
               <button
                 type="button"
                 className="lp-btn lp-btn-dark-outline lp-btn-lg"
@@ -1162,12 +1252,12 @@ export function LandingPage() {
               >
                 Đăng ký nhận 50 credit
               </button>
-            </div>
+            )}
           </div>
         </div>
       </section>
 
-      {/* Footer */}
+      {/* Compact Editorial Footer */}
       <footer className="lp-footer">
         <div className="lp-container">
           <div className="lp-footer-grid">
@@ -1208,21 +1298,32 @@ export function LandingPage() {
             <div className="lp-footer-col">
               <h4>Tài khoản</h4>
               <ul>
+                {!isLoggedIn && (
+                  <>
+                    <li>
+                      <button type="button" onClick={() => go("/auth?mode=register")}>
+                        Đăng ký miễn phí
+                      </button>
+                    </li>
+                    <li>
+                      <button type="button" onClick={() => go("/auth?mode=login")}>
+                        Đăng nhập
+                      </button>
+                    </li>
+                  </>
+                )}
                 <li>
-                  <button type="button" onClick={() => go("/auth?mode=register")}>
-                    Đăng ký miễn phí
-                  </button>
-                </li>
-                <li>
-                  <button type="button" onClick={() => go("/auth?mode=login")}>
-                    Đăng nhập
-                  </button>
-                </li>
-                <li>
-                  <button type="button" onClick={() => go("/profile")}>
+                  <button type="button" onClick={() => go(accountHref)}>
                     Hồ sơ &amp; Ví Credit
                   </button>
                 </li>
+                {isLoggedIn && (
+                  <li>
+                    <button type="button" onClick={() => go(workspaceHref)}>
+                      {isAdmin ? "Trang Quản trị" : "Không gian Studio"}
+                    </button>
+                  </li>
+                )}
               </ul>
             </div>
 
@@ -1275,4 +1376,3 @@ export function LandingPage() {
     </div>
   );
 }
-
