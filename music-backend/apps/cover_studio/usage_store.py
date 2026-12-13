@@ -39,8 +39,8 @@ from .payos_client import (
     read_billing_env,
 )
 
-# Default starting credits for new accounts (enough for generous onboarding & thesis demo)
-DEFAULT_INITIAL_CREDITS = 100
+# Default starting credits for new accounts (controlled onboarding bonus)
+DEFAULT_INITIAL_CREDITS = 50
 
 # Credit cost per AI job kind (base cost for <= 4 minutes)
 JOB_CREDIT_COSTS: dict[str, int] = {
@@ -67,7 +67,7 @@ COMPUTE_RATE_USD_PER_SEC: dict[str, float] = {
 }
 
 PLAN_MONTHLY_CREDITS: dict[str, int] = {
-    "free": 100,
+    "free": 50,
     "pro": 500,
     "academy": 3000,
 }
@@ -77,7 +77,7 @@ PLAN_ENTITLEMENTS: dict[str, dict[str, Any]] = {
     "free": {
         "plan": "free",
         "label": "Miễn phí",
-        "monthly_credits": 100,
+        "monthly_credits": 50,
         "queue_priority": 0,
         "queue_label": "Tiêu chuẩn",
         "priority_queue": False,
@@ -511,7 +511,7 @@ class UsageStore:
                     email TEXT NOT NULL DEFAULT '',
                     plan TEXT NOT NULL DEFAULT 'free',
                     plan_expires_at TEXT,
-                    credits_balance INTEGER NOT NULL DEFAULT 100,
+                    credits_balance INTEGER NOT NULL DEFAULT 50,
                     credits_used INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL

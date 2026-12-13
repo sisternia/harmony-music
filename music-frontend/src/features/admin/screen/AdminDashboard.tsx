@@ -1633,7 +1633,7 @@ export function AdminDashboard({
                   value={walletPlan}
                   onChange={e => setWalletPlan(e.target.value as WalletPlan)}
                 >
-                  <option value="free">Miễn phí (100 credit/tháng)</option>
+                  <option value="free">Miễn phí (50 credit khởi tạo)</option>
                   <option value="pro">Pro (500 credit/tháng)</option>
                   <option value="academy">Học viện (3.000 credit/tháng)</option>
                 </select>

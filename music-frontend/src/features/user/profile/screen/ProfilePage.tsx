@@ -5,7 +5,6 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react
 import {
   clearAuthSession,
   loadAuthSession,
-  refreshAuthSession,
   saveAuthSession,
   subscribeAuthSession,
   type AuthUserSession,
@@ -47,7 +46,7 @@ const BACKEND_LABELS: Record<string, string> = {
 };
 
 const PLAN_CONFIG: Record<string, { label: string; monthly: number }> = {
-  free: { label: "Gói Miễn phí", monthly: 100 },
+  free: { label: "Gói Miễn phí", monthly: 50 },
   pro: { label: "Gói Pro", monthly: 500 },
   academy: { label: "Gói Học viện", monthly: 3000 },
 };
@@ -333,7 +332,6 @@ export function ProfilePage({
 
   // Subtle transient status notice (never shifts layout)
   const [notice, setNotice] = useState("");
-  const [refreshingSession, setRefreshingSession] = useState(false);
   const [revokingToken, setRevokingToken] = useState<string | null>(null);
 
   // Web MIDI probe state
@@ -469,20 +467,6 @@ export function ProfilePage({
   const handleLogout = () => {
     clearAuthSession();
     navigate("/");
-  };
-
-  const handleRefreshJwt = async () => {
-    setRefreshingSession(true);
-    try {
-      const next = await refreshAuthSession();
-      setNotice(
-        next
-          ? "Đã đồng bộ lại phiên đăng nhập."
-          : "Không thể kết nối máy chủ tài khoản để làm mới phiên lúc này.",
-      );
-    } finally {
-      setRefreshingSession(false);
-    }
   };
 
   const handleChangePassword = async (e: FormEvent) => {
@@ -1237,12 +1221,12 @@ export function ProfilePage({
                 )}
               </article>
 
-              {/* Account Identity & Session — Clean Hairlines, No Nested Boxes */}
+              {/* Account Identity — Clean Hairlines, No Nested Boxes */}
               <article className="profile-surface">
                 <div className="profile-surface-head">
                   <div>
-                    <h2>Thông tin phiên đăng nhập</h2>
-                    <p>Xác thực thống nhất JWT giữa Accounts và Cover Studio</p>
+                    <h2>Thông tin tài khoản</h2>
+                    <p>Thông tin định danh và trạng thái xác thực tài khoản của bạn</p>
                   </div>
                 </div>
 
@@ -1272,21 +1256,9 @@ export function ProfilePage({
                     <span className="profile-row-label">Cập nhật gần nhất</span>
                     <strong className="profile-row-strong">{formatDateTime(meQuery.data?.update_time)}</strong>
                   </div>
-                  <div className="profile-hairline-row">
-                    <span className="profile-row-label">Chế độ phiên</span>
-                    <strong className="profile-row-strong">Tự động duy trì đăng nhập</strong>
-                  </div>
                 </div>
 
-                <div className="profile-surface-foot spread">
-                  <button
-                    type="button"
-                    className="profile-text-btn"
-                    disabled={refreshingSession}
-                    onClick={() => void handleRefreshJwt()}
-                  >
-                    {refreshingSession ? "Đang đồng bộ..." : "Làm mới phiên"}
-                  </button>
+                <div className="profile-surface-foot">
                   <button
                     type="button"
                     className="profile-text-btn danger"

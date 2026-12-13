@@ -636,7 +636,7 @@ export function ProfileBillingSection({
             "Miễn phí",
             "Dành cho người mới làm quen và tự luyện Piano tại nhà.",
             "0đ",
-            "100 credit khởi đầu",
+            "50 credit khởi đầu",
           )}
           {renderPlanCard(
             "pro",

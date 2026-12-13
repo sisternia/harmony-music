@@ -165,7 +165,7 @@ const FAQ_ITEMS = [
   },
   {
     q: "Hệ thống Credit hoạt động ra sao nếu quá trình xử lý bị lỗi hoặc tôi bấm dừng?",
-    a: "Tài khoản mới được tặng sẵn 100 credit để trải nghiệm. Nếu bạn bấm dừng giữa chừng hoặc quá trình xử lý gặp sự cố, hệ thống sẽ tự động hoàn lại toàn bộ credit đã tạm giữ cho lượt đó.",
+    a: "Tài khoản mới được tặng sẵn 50 credit để trải nghiệm. Nếu bạn bấm dừng giữa chừng hoặc quá trình xử lý gặp sự cố, hệ thống sẽ tự động hoàn lại toàn bộ credit đã tạm giữ cho lượt đó.",
   },
   {
     q: "Giáo viên và Trung tâm âm nhạc có thể dùng cho giảng dạy không?",
@@ -381,7 +381,7 @@ export function LandingPage() {
           </div>
 
           <p className="lp-hero-footnote">
-            Tặng ngay 100 credit miễn phí khi tạo tài khoản · Không cần cài phần mềm · Hỗ trợ kết nối đàn Piano điện
+            Tặng ngay 50 credit miễn phí khi tạo tài khoản · Không cần cài phần mềm · Hỗ trợ kết nối đàn Piano điện
           </p>
 
           <div className="lp-metrics-strip" role="list" aria-label="Năng lực cốt lõi">
@@ -1014,7 +1014,7 @@ export function LandingPage() {
                   <strong>0đ</strong>
                   <span>/ tháng</span>
                 </div>
-                <span className="lp-credit-pill">Tặng 100 credit dùng thử</span>
+                <span className="lp-credit-pill">Tặng 50 credit dùng thử</span>
                 <ul className="lp-price-list">
                   <li>
                     <Icon name="check" size={16} /> Tập đàn Piano 88 phím, chỉnh nốt &amp; xuất bản nhạc tức thì
@@ -1160,7 +1160,7 @@ export function LandingPage() {
                 className="lp-btn lp-btn-dark-outline lp-btn-lg"
                 onClick={() => go("/auth?mode=register")}
               >
-                Đăng ký nhận 100 credit
+                Đăng ký nhận 50 credit
               </button>
             </div>
           </div>
