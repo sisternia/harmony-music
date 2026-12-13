@@ -3,6 +3,7 @@ import { StatusBar } from "expo-status-bar";
 import { useEffect, useLayoutEffect } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import StudioDOM from "@/components/dom/StudioDOM";
+import { ServerMaintenanceGate } from "@/components/layout/ServerMaintenanceGate";
 import { colors } from "@/theme/colors";
 import { getApiBase } from "@/components/dom/StudioRouteScreen";
 
@@ -82,6 +83,7 @@ export default function RootLayout() {
       <View style={showWebStudio ? styles.hiddenStack : styles.stackVisible}>
         <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }} />
       </View>
+      {Platform.OS === "web" && <ServerMaintenanceGate path={path} />}
     </View>
   );
 }

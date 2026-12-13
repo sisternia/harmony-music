@@ -794,6 +794,209 @@
   white-space: nowrap;
 }
 
+/* Admin Server Open / Close Control Card */
+.admin-server-pill-btn {
+  cursor: pointer;
+}
+
+.admin-server-pill-btn.is-closed {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.admin-server-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.admin-server-dot.open {
+  background: var(--ok);
+}
+
+.admin-server-dot.closed {
+  background: var(--danger);
+}
+
+.admin-server-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.admin-server-card.is-closed {
+  border-color: var(--danger);
+}
+
+.admin-server-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.admin-server-title-group {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.admin-server-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+
+.admin-server-title-row h2 {
+  margin: 0;
+}
+
+.admin-server-desc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+
+.admin-server-cta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.admin-btn-danger {
+  border-color: var(--danger);
+  background: var(--danger);
+  color: var(--on-accent);
+}
+
+.admin-btn-danger:hover:not(:disabled) {
+  filter: brightness(0.94);
+}
+
+.admin-btn-ok {
+  border-color: var(--ok);
+  background: var(--ok);
+  color: var(--on-accent);
+}
+
+.admin-btn-ok:hover:not(:disabled) {
+  filter: brightness(0.94);
+}
+
+.admin-server-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 12px;
+}
+
+.admin-server-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.admin-server-textarea {
+  resize: vertical;
+  min-height: 54px;
+  padding: 8px 10px;
+  line-height: 1.45;
+  font-family: inherit;
+}
+
+.admin-server-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.admin-server-meta {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.admin-server-meta strong {
+  color: var(--text);
+}
+
+.admin-server-foot-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.admin-server-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.admin-server-check input {
+  accent-color: var(--danger);
+}
+
+.admin-server-confirm {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--panel-2);
+}
+
+.admin-server-confirm-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.admin-server-confirm-copy strong {
+  font-size: 13px;
+  color: var(--text);
+}
+
+.admin-server-confirm-copy span {
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.admin-server-confirm-btns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (max-width: 820px) {
+  .admin-server-fields {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 1080px) {
   .admin-kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));

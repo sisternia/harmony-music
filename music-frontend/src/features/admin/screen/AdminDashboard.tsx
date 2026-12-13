@@ -9,8 +9,10 @@ import {
   type AuthUserSession,
 } from "@/features/auth/api";
 import { api } from "@/features/studio/api";
+import { emitServerStatusChanged } from "@/components/layout/ServerMaintenanceGate";
 import { formatVnd } from "@/features/studio/utils/credits";
 import { ProfilePage } from "@/features/user/profile";
+import { AdminServerControlCard } from "../components/AdminServerControlCard";
 import {
   adminApi,
   mergeAccountsAndWallets,
@@ -269,6 +271,15 @@ export function AdminDashboard({
     retry: false,
   });
 
+  const serverStatusQuery = useQuery({
+    queryKey: ["admin-server-status", authUser?.user_id],
+    queryFn: adminApi.getServerStatus,
+    enabled: isAdmin,
+    refetchInterval: 10_000,
+    retry: false,
+  });
+  const [serverToggleBusy, setServerToggleBusy] = useState(false);
+
   const mergedUsers = useMemo(
     () => mergeAccountsAndWallets(accountsQuery.data ?? [], analyticsQuery.data?.wallets ?? []),
     [accountsQuery.data, analyticsQuery.data?.wallets],
@@ -338,6 +349,7 @@ export function AdminDashboard({
         jobsQuery.refetch(),
         projectsQuery.refetch(),
         configQuery.refetch(),
+        serverStatusQuery.refetch(),
       ]);
       showToast("Đã cập nhật dữ liệu quản trị mới nhất.");
     } finally {
@@ -355,6 +367,35 @@ export function AdminDashboard({
       showToast(err instanceof Error ? err.message : "Không thể giải phóng bộ nhớ GPU.", "error");
     } finally {
       setUnloadBusy(false);
+    }
+  };
+
+  const handleSetServerStatus = async (payload: {
+    is_closed: boolean;
+    message: string;
+    estimated_reopen: string;
+    cancel_queued_jobs: boolean;
+  }) => {
+    setServerToggleBusy(true);
+    try {
+      const updated = await adminApi.setServerStatus(payload);
+      qc.setQueryData(["admin-server-status", authUser?.user_id], updated);
+      emitServerStatusChanged(updated);
+      void configQuery.refetch();
+      void jobsQuery.refetch();
+      if (updated.is_closed) {
+        const extra =
+          updated.cancelled_queued_jobs && updated.cancelled_queued_jobs > 0
+            ? ` (đã hủy ${updated.cancelled_queued_jobs} tác vụ đang chờ)`
+            : "";
+        showToast(`Đã tạm đóng server đối với người dùng thường${extra}.`);
+      } else {
+        showToast("Đã mở lại server — toàn bộ người dùng có thể truy cập bình thường.");
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Không thể cập nhật trạng thái server.", "error");
+    } finally {
+      setServerToggleBusy(false);
     }
   };
 
@@ -618,6 +659,15 @@ export function AdminDashboard({
             <p>{meta.subtitle}</p>
           </div>
           <div className="admin-header-actions">
+            <button
+              type="button"
+              className={`admin-engine-pill admin-server-pill-btn ${serverStatusQuery.data?.is_closed ? "is-closed" : "is-open"}`}
+              title="Trạng thái đóng/mở máy chủ hiện tại (nhấn để đi tới mục điều khiển)"
+              onClick={() => navigate("/admin")}
+            >
+              <span className={`admin-server-dot ${serverStatusQuery.data?.is_closed ? "closed" : "open"}`} />
+              <span>{serverStatusQuery.data?.is_closed ? "Server đang đóng" : "Server đang mở"}</span>
+            </button>
             <div className="admin-engine-pill" title="Trạng thái hạ tầng xử lý AI hiện tại">
               <span className={`admin-engine-dot ${configQuery.data?.busy || activeJobs.length > 0 ? "busy" : ""}`} />
               <span>
@@ -661,6 +711,14 @@ export function AdminDashboard({
         {/* SECTION 1: OVERVIEW */}
         {section === "overview" && (
           <>
+            <AdminServerControlCard
+              status={serverStatusQuery.data ?? configQuery.data?.server_status}
+              loading={serverStatusQuery.isPending}
+              busy={serverToggleBusy}
+              formatDateTime={formatDateTime}
+              onSubmit={handleSetServerStatus}
+            />
+
             <section className="admin-kpi-grid" aria-label="Chỉ số tổng quan">
               <article className="admin-kpi-card">
                 <span className="admin-kpi-label">Tài khoản đăng ký</span>

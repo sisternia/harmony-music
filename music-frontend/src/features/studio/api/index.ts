@@ -202,6 +202,18 @@ export type WalletTransaction = {
   created_at: string;
 };
 
+export type ServerStatus = {
+  is_closed: boolean;
+  status: "open" | "closed";
+  message: string;
+  estimated_reopen: string;
+  updated_at: string | null;
+  updated_by: string;
+  active_jobs_count?: number;
+  queued_jobs_count?: number;
+  cancelled_queued_jobs?: number;
+};
+
 export type Config = {
   models: ModelEntry[];
   // 楽譜化のモデル (先頭が既定)
@@ -220,6 +232,7 @@ export type Config = {
   youtube_import_allowed?: boolean;
   compliance?: ComplianceProfile;
   credit_pricing?: CreditPricingMeta;
+  server_status?: ServerStatus;
 };
 
 export type UsageJobLog = {
@@ -1350,6 +1363,14 @@ export const api = {
   listMyRefunds: (limit = 30) => request<{ refunds: RefundRequestRecord[] }>(`/api/billing/refunds?limit=${limit}`),
   myStorage: () => request<MyStorageUsage>("/api/storage/me"),
   myShares: () => request<{ shares: AdminPublicShareRecord[]; limit?: number | null; plan?: string }>("/api/shares/me"),
+  systemStatus: () => request<ServerStatus>("/api/system/status"),
+  adminGetServerStatus: () => request<ServerStatus>("/api/admin/server-status"),
+  adminSetServerStatus: (body: {
+    is_closed: boolean;
+    message?: string;
+    estimated_reopen?: string;
+    cancel_queued_jobs?: boolean;
+  }) => request<ServerStatus>("/api/admin/server-status", json("POST", body)),
   adminUsage: () => request<AdminUsageAnalytics>("/api/admin/usage"),
   adminTopupWallet: (userId: number, body: { add_credits: number; plan?: string; email?: string }) =>
     request<UserUsageSummary["wallet"]>(`/api/admin/wallets/${userId}/credits`, json("POST", body)),

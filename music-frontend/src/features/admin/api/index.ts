@@ -13,6 +13,7 @@ import {
   type PaymentOrder,
   type ProjectSummary,
   type RefundRequestRecord,
+  type ServerStatus,
   type StudioJob,
   type UsageJobLog,
 } from "@/features/studio/api";
@@ -53,6 +54,7 @@ export type {
   PaymentOrder,
   ProjectSummary,
   RefundRequestRecord,
+  ServerStatus,
   StudioJob,
   UsageJobLog,
 };
@@ -145,6 +147,13 @@ export const adminApi = {
   deleteProject: (projectId: string) => api.deleteProject(projectId),
   revokeShare: (token: string) => api.revokeShare(token),
   getConfig: () => api.config(),
+  getServerStatus: () => api.adminGetServerStatus(),
+  setServerStatus: (payload: {
+    is_closed: boolean;
+    message?: string;
+    estimated_reopen?: string;
+    cancel_queued_jobs?: boolean;
+  }) => api.adminSetServerStatus(payload),
   unloadEngine: () => api.unload(),
 };
 
