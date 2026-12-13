@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type ProjectSummary } from "../api";
+import { estimateJobCreditsLocal, probeAudioFileDuration } from "../utils/credits";
 import { loadAuthSession, subscribeAuthSession, type AuthUserSession } from "../../auth/api";
 import AuthDialog from "../../auth/screen/AuthDialog";
 import { songStatus } from "../../../components/studio/NewSong";
@@ -59,11 +60,13 @@ export function Library({
   path,
   navigate,
   youtubeSupported,
+  commercialSafe = false,
   isVisible = true,
 }: {
   path: string;
   navigate: (to: string) => void;
   youtubeSupported: boolean;
+  commercialSafe?: boolean;
   isVisible?: boolean;
 }) {
   const qc = useQueryClient();
@@ -83,6 +86,7 @@ export function Library({
   const [collapsed, setCollapsed] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
   const [file, setFile] = useState<File | null>(null);
+  const [fileDuration, setFileDuration] = useState<number | null>(null);
   const [title, setTitle] = useState("");
   const [youtube, setYoutube] = useState("");
   const [search, setSearch] = useState("");
@@ -97,6 +101,10 @@ export function Library({
 
   const chooseFile = (candidate?: File) => {
     if (!candidate) return;
+    if (commercialSafe && !MIDI.test(candidate.name)) {
+      setError("Chế độ Commercial-Safe chỉ nhận tệp MIDI (.mid/.midi) hợp pháp tại đây. Để trích xuất lời từ âm thanh bản quyền, hãy mở mục Songscription.");
+      return;
+    }
     if (!AUDIO.test(candidate.name) && !MIDI.test(candidate.name)) {
       setError("Chỉ hỗ trợ file âm thanh hoặc MIDI.");
       return;
@@ -106,6 +114,10 @@ export function Library({
       return;
     }
     setFile(candidate);
+    setFileDuration(null);
+    if (AUDIO.test(candidate.name)) {
+      void probeAudioFileDuration(candidate).then(dur => setFileDuration(dur));
+    }
     setYoutube("");
     setTitle(candidate.name.replace(/\.[^.]+$/, ""));
     setError("");
@@ -113,11 +125,19 @@ export function Library({
 
   const createProject = async () => {
     if (!file && !youtube.trim()) {
-      setError("Hãy chọn file âm thanh, MIDI hoặc dán link YouTube.");
+      setError(
+        commercialSafe
+          ? "Hãy chọn tệp MIDI (.mid/.midi) hợp pháp để bắt đầu."
+          : "Hãy chọn file âm thanh, MIDI hoặc dán link YouTube.",
+      );
       return;
     }
     if (!file && !youtubeSupported) {
-      setError("Backend đang chạy phiên bản cũ. Hãy khởi động lại backend bằng lệnh python -m cover_studio rồi thử lại link YouTube.");
+      setError(
+        commercialSafe
+          ? "Chế độ Commercial-Safe đã tắt nhập link YouTube để đảm bảo tuân thủ bản quyền."
+          : "Backend đang chạy phiên bản cũ. Hãy khởi động lại backend bằng lệnh python -m cover_studio rồi thử lại link YouTube.",
+      );
       return;
     }
     setBusy(true);
@@ -214,14 +234,14 @@ export function Library({
           ) : view === "new" ? (
           <div className="studio-new">
             <div className="studio-topline">
-              <span>YOUR PERSONAL MUSIC STUDIO</span>
+              <span>PHÒNG THU ÂM NHẠC CÁ NHÂN</span>
               <span>
                 Âm nhạc, theo cách của bạn <i>✦</i>
               </span>
             </div>
             <div className="studio-welcome">
               <img src={logo} alt="Harmony Auralis" />
-              <span className="studio-eyebrow">FROM SOUND TO SOMETHING BEAUTIFUL</span>
+              <span className="studio-eyebrow">TỪ GIAI ĐIỆU ĐẾN BẢN NHẠC HOÀN CHỈNH</span>
               <h1>
                 Hôm nay, bạn muốn
                 <br />
@@ -261,6 +281,14 @@ export function Library({
                 ))}
               </div>
               <div className="transcription-entry">
+                {commercialSafe && (
+                  <div className="commercial-safe-banner" role="status">
+                    <strong>Chế độ Thương mại</strong>
+                    <span>
+                      Đang bật luồng 100% hợp pháp thương mại: nhập tệp MIDI (.mid) để chỉnh sửa, chuyển soạn 4 trình độ, đánh số ngón và tập Piano. Dùng <b>Songscription</b> cho tệp âm thanh bản quyền.
+                    </span>
+                  </div>
+                )}
                 <div
                   className={`upload-zone ${dragging ? "dragging" : ""}`}
                   onDragOver={event => {
@@ -288,14 +316,14 @@ export function Library({
                     <path d="M24 39V24m-6 6 6-6 6 6" />
                   </svg>
                   <button type="button" onClick={() => fileInput.current?.click()}>
-                    {file ? file.name : "Nhập file âm thanh hoặc bản nhạc"}
+                    {file ? file.name : commercialSafe ? "Nhập file MIDI (.mid/.midi)" : "Nhập file âm thanh hoặc bản nhạc"}
                   </button>
                   <span>Hoặc kéo và thả file vào đây</span>
-                  <small>Âm thanh hoặc MIDI · tối đa 100 MB</small>
+                  <small>{commercialSafe ? "Tệp MIDI hợp pháp (.mid, .midi) · tối đa 100 MB" : "Âm thanh hoặc MIDI · tối đa 100 MB"}</small>
                   <input
                     ref={fileInput}
                     type="file"
-                    accept=".mp3,.wav,.flac,.m4a,.ogg,.opus,.aac,.mid,.midi"
+                    accept={commercialSafe ? ".mid,.midi" : ".mp3,.wav,.flac,.m4a,.ogg,.opus,.aac,.mid,.midi"}
                     onChange={event => {
                       chooseFile(event.target.files?.[0]);
                       event.target.value = "";
@@ -311,27 +339,42 @@ export function Library({
                     placeholder="Tên bản nhạc"
                   />
                 )}
-                <div className="upload-divider">
-                  <span>HOẶC</span>
-                </div>
-                <label className="youtube-field">
-                  <span aria-hidden="true">▶</span>
-                  <input
-                    value={youtube}
-                    onChange={event => {
-                      setYoutube(event.target.value);
-                      if (event.target.value) {
-                        setFile(null);
-                        setTitle("");
-                      }
-                    }}
-                    placeholder="Dán link YouTube tại đây"
-                    aria-label="Link YouTube"
-                  />
-                </label>
-                <p>Tối đa 20 phút mỗi bài. Chuyển nhạc có thể mất vài phút; phổ AI có thể cần chỉnh lại một số nốt.</p>
+                {!commercialSafe && (
+                  <>
+                    <div className="upload-divider">
+                      <span>HOẶC</span>
+                    </div>
+                    <label className="youtube-field">
+                      <span aria-hidden="true">▶</span>
+                      <input
+                        value={youtube}
+                        onChange={event => {
+                          setYoutube(event.target.value);
+                          if (event.target.value) {
+                            setFile(null);
+                            setFileDuration(null);
+                            setTitle("");
+                          }
+                        }}
+                        placeholder="Dán link YouTube tại đây"
+                        aria-label="Link YouTube"
+                      />
+                    </label>
+                  </>
+                )}
+                <p>
+                  {file && MIDI.test(file.name)
+                    ? "Nhập tệp MIDI trực tiếp: Miễn phí (0 credit)."
+                    : file
+                      ? `Dự kiến chi phí tách nốt: ${estimateJobCreditsLocal("transcribe", { durationSec: fileDuration }).summaryText}.`
+                      : youtube.trim()
+                        ? `Dự kiến chi phí tách nốt: ${estimateJobCreditsLocal("transcribe").summaryText}.`
+                        : commercialSafe
+                          ? "Tải lên tệp MIDI để mở ngay trình chỉnh sửa nốt, chuyển soạn 4 trình độ, gợi ý ngón tay và xuất bản nhạc tức thì."
+                          : "Tối đa 20 phút mỗi bài (tính credit theo bậc 4 phút). Phổ AI có thể chỉnh lại từng nốt dễ dàng."}
+                </p>
                 <button className="upload-submit" type="button" disabled={busy} onClick={() => void createProject()}>
-                  {busy ? "Đang tải lên…" : "Chuyển thành piano"}
+                  {busy ? "Đang tải lên…" : commercialSafe ? "Mở trong Studio" : "Chuyển thành piano"}
                 </button>
                 {error && (
                   <div className="upload-error" role="alert">
@@ -354,8 +397,8 @@ export function Library({
               </span>
             </div>
             <footer className="studio-page-footer">
-              <span>CRAFTED FOR THE WAY YOU MAKE MUSIC.</span>
-              <span>Harmony Auralis Studio</span>
+              <span>THIẾT KẾ CHO CÁCH BẠN SÁNG TẠO ÂM NHẠC.</span>
+              <span>Harmony Auralis</span>
             </footer>
           </div>
         ) : (
@@ -363,9 +406,9 @@ export function Library({
           <div className="songscription-studio ss-library-page">
             <header className="ss-lib-header">
               <div className="ss-lib-title-block">
-                <span className="studio-eyebrow">HARMONY AURALIS · PIANO LIBRARY</span>
+                <span className="studio-eyebrow">HARMONY AURALIS · THƯ VIỆN BẢN NHẠC</span>
                 <h1>
-                  Projects — <em>Những bản nhạc của bạn</em>
+                  Dự án — <em>Những bản nhạc của bạn</em>
                 </h1>
                 <p className="ss-lib-subtitle">
                   Quản lý, tìm kiếm và mở lại toàn bộ các bản nhạc đã tải lên và chuyển soạn trên Harmony Auralis.
@@ -524,7 +567,6 @@ export function Library({
                               <span>
                                 <strong>{project.takes}</strong> bản phối
                                 {project.favorites > 0 && ` · ★ ${project.favorites} yêu thích`}
-                                {project.lyrics?.state === "done" && " · Có lời bài hát"}
                               </span>
                             </div>
                           </div>
@@ -569,6 +611,7 @@ export function Library({
               navigate={navigate}
               projects={allProjects}
               youtubeSupported={youtubeSupported}
+              commercialSafe={commercialSafe}
               isActiveView={isVisible && isSongscriptionRoute}
             />
           </div>

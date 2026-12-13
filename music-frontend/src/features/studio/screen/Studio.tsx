@@ -2,16 +2,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, urls, type Config, type ContinueFrom, type ProjectDetail, type Take } from "../api";
-import { CreatePanel, takeLabel, type Draft } from "../../../components/studio/CreatePanel";
+import { CreatePanel, resolveDefaultCoverModel, takeLabel, type Draft } from "../../../components/studio/CreatePanel";
 import { Icon } from "../../../components/ui/StudioIcon";
 import { LiveTranscription } from "../../../components/piano/LiveTranscription";
-import { LyricsPanel } from "../../../components/lyrics/LyricsPanel";
 import { PianoRoll } from "../../../components/piano/PianoRoll";
+import { PianoRollEditor } from "../../../components/piano/PianoRollEditor";
 import { PlayerBar, usePlayerState } from "../../../components/piano/PlayerBar";
 import { ScoreViewer } from "../../../components/piano/ScoreViewer";
 import { TakeCard, TakeDetail } from "../../../components/studio/Takes";
 import { AdaptiveDifficultyStudio } from "../components/AdaptiveDifficultyStudio";
-import { SmartMidiRepair } from "../components/SmartMidiRepair";
 import { requestPianoPractice } from "../../user/piano/utils/projectMidiSong";
 import { progressText, useT } from "../../../i18n";
 import { formatTime } from "../utils/params";
@@ -39,15 +38,25 @@ const PHONE_MAX_WIDTH = 820;
 const isPhone = () => window.matchMedia(`(max-width: ${PHONE_MAX_WIDTH}px)`).matches;
 
 function loadDraft(pid: string, config: Config): Draft {
-  const fallback: Draft = { params: { ...config.defaults }, model: null, count: 2, seedLocked: false, seed: null };
+  const defaultModelId = resolveDefaultCoverModel(config.models)?.id ?? null;
+  const fallback: Draft = {
+    params: { ...config.defaults },
+    model: defaultModelId,
+    count: 2,
+    seedLocked: false,
+    seed: null,
+  };
   try {
     // 以前は曲ごとに覚えていたので、共通のものがまだなければその曲のものを使う
     const raw = localStorage.getItem(DRAFT_KEY) ?? localStorage.getItem(`cover-studio:draft:${pid}`);
     const saved = JSON.parse(raw ?? "null");
     if (saved) {
-      const draft: Draft = { ...fallback, ...saved, params: { ...config.defaults, ...saved.params } };
-      // 覚えていたモデルがもうなければ (消した・別の環境) 既定のモデルにする
-      if (draft.model && !config.models.some((m) => m.id === draft.model)) draft.model = null;
+      const draft: Draft = {
+        ...fallback,
+        ...saved,
+        model: defaultModelId,
+        params: { ...config.defaults, ...saved.params },
+      };
       return draft;
     }
   } catch {
@@ -74,6 +83,13 @@ export function Studio({ pid, config, navigate }: { pid: string; config: Config;
     refetchInterval: (q) => (q.state.data?.busy ? 1000 : false),
   });
   const data = project.data;
+  const usageQuery = useQuery({
+    queryKey: ["usage-me"],
+    queryFn: api.myUsage,
+    staleTime: 30_000,
+    retry: false,
+  });
+  const entitlements = usageQuery.data?.entitlements;
   useEffect(() => {
     if (data?.title) document.title = `${data.title} - Harmony Auralis`;
   }, [data?.title]);
@@ -87,7 +103,8 @@ export function Studio({ pid, config, navigate }: { pid: string; config: Config;
   const [selected, setSelected] = useState<string | null>(null);
   const [filter, setFilter] = useState<"all" | "favorite">("all");
   const [showSource, setShowSource] = useState(false);
-  const [centerView, setCenterView] = useState<"piano" | "arrange" | "repair" | "lyrics">("piano");
+  const [centerView, setCenterView] = useState<"piano" | "arrange">("piano");
+  const [rollMode, setRollMode] = useState<"view" | "edit">("view");
   const [createOpen, setCreateOpen] = useState<boolean | null>(null);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement>(null);
@@ -125,7 +142,8 @@ export function Studio({ pid, config, navigate }: { pid: string; config: Config;
 
   const takes = useMemo(() => data?.takes ?? [], [data?.takes]);
   const doneTakes = useMemo(() => takes.filter((t) => t.state === "done"), [takes]);
-  const showCreatePanel = createOpen ?? takes.length === 0;
+  const showCreatePanel =
+    createOpen ?? (takes.length === 0 && (!config.commercial_safe_mode || config.models.length > 0));
   const shown = filter === "favorite" ? takes.filter((t) => t.favorite) : takes;
   const effectiveSelected =
     selected && takes.some((t) => t.id === selected) ? selected : (doneTakes[0]?.id ?? null);
@@ -140,10 +158,10 @@ export function Studio({ pid, config, navigate }: { pid: string; config: Config;
   });
 
   useEffect(() => {
-    if (centerView === "repair" || centerView === "arrange") return;
+    if (centerView === "arrange" || (centerView === "piano" && rollMode === "edit")) return;
     if (takeView.data) player.setNotes(takeView.data.notes);
     else if (selectedState && selectedState !== "done") player.setNotes([]);
-  }, [centerView, takeView.data, selectedState, player]);
+  }, [centerView, rollMode, takeView.data, selectedState, player]);
 
   useEffect(() => {
     void player.setOriginal(data?.audio ? urls.audio(pid) : null);
@@ -178,15 +196,19 @@ export function Studio({ pid, config, navigate }: { pid: string; config: Config;
     }
   };
 
+  const defaultModelId = resolveDefaultCoverModel(config.models)?.id ?? null;
+
   const generate = useMutation({
-    mutationFn: () =>
-      api.generate(pid, {
+    mutationFn: () => {
+      const maxTakes = entitlements?.max_takes_per_batch ?? 3;
+      return api.generate(pid, {
         params: draft.params,
-        model: draft.model,
-        count: draft.count,
+        model: defaultModelId,
+        count: Math.min(draft.count, maxTakes),
         seed: draft.seedLocked ? draft.seed : null,
         continue_from: continueFrom,
-      }),
+      });
+    },
     onSuccess: (detail) => {
       refresh(detail);
       setContinueFrom(null);
@@ -214,7 +236,7 @@ export function Studio({ pid, config, navigate }: { pid: string; config: Config;
       if (take.favorite) void qc.invalidateQueries({ queryKey: ["styles"] });
     });
   const reuse = (take: Take) => {
-    setDraft({ ...draft, params: { ...config.defaults, ...take.params }, model: take.model.id, seed: take.seed });
+    setDraft({ ...draft, params: { ...config.defaults, ...take.params }, model: defaultModelId, seed: take.seed });
     setCreateOpen(true);
     if (isPhone()) setTab("create");
   };
@@ -266,7 +288,9 @@ export function Studio({ pid, config, navigate }: { pid: string; config: Config;
   const disabledReason = !data?.source
     ? t.waitForSource
     : !config.models.length
-      ? t.noModels
+      ? config.commercial_safe_mode
+        ? "Chế độ Commercial-Safe: trọng số AI tạo phối CC BY-NC đang tắt."
+        : t.noModels
       : null;
   const takeById = useMemo(() => new Map(takes.map((t) => [t.id, t])), [takes]);
 
@@ -320,6 +344,9 @@ export function Studio({ pid, config, navigate }: { pid: string; config: Config;
           onClearContinue={() => setContinueFrom(null)}
           onGenerate={() => generate.mutate()}
           onClose={takes.length > 0 ? () => setCreateOpen(false) : undefined}
+          onOpenBilling={() => navigate("/profile?tab=billing")}
+          entitlements={entitlements}
+          sourceDuration={sourceView.data?.duration ?? null}
           generating={generate.isPending}
           disabled={disabledReason}
         />
@@ -327,13 +354,7 @@ export function Studio({ pid, config, navigate }: { pid: string; config: Config;
         {/* has-roll: 巻物があるときだけ、巻物を固定して一覧だけをスクロールさせる */}
         <section
           className={`center ${
-            centerView === "repair"
-              ? "is-repair-mode"
-              : centerView === "arrange"
-                ? "is-arrange-mode"
-                : data.source || centerView === "lyrics"
-                  ? "has-roll"
-                  : ""
+            centerView === "arrange" ? "is-arrange-mode" : data.source ? "has-roll" : ""
           }`}
         >
           <div className="song-head studio-header-card">
@@ -342,14 +363,14 @@ export function Studio({ pid, config, navigate }: { pid: string; config: Config;
                 type="button"
                 className="studio-back-btn"
                 onClick={() => navigate("/projects")}
-                title="Quay lại danh sách Projects"
+                title="Quay lại danh sách dự án"
               >
-                ← Projects
+                ← Dự án
               </button>
               <h1>{data.title}</h1>
             </div>
             <div className="song-actions">
-              <div className="studio-mode-tabs" role="tablist" aria-label="Chế độ làm việc Studio">
+              <div className="studio-mode-tabs" role="tablist" aria-label="Chế độ làm việc phòng thu">
                 <button
                   type="button"
                   role="tab"
@@ -357,7 +378,7 @@ export function Studio({ pid, config, navigate }: { pid: string; config: Config;
                   className={centerView === "piano" ? "on" : ""}
                   onClick={() => setCenterView("piano")}
                 >
-                  Piano &amp; Takes
+                  Piano &amp; Bản phối
                 </button>
                 <button
                   type="button"
@@ -368,28 +389,6 @@ export function Studio({ pid, config, navigate }: { pid: string; config: Config;
                   onClick={() => setCenterView("arrange")}
                 >
                   4 Trình độ &amp; Ngón tay
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={centerView === "repair"}
-                  className={centerView === "repair" ? "on" : ""}
-                  disabled={!data.source && doneTakes.length === 0}
-                  onClick={() => setCenterView("repair")}
-                >
-                  Smart MIDI Repair
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={centerView === "lyrics"}
-                  className={centerView === "lyrics" ? "on" : ""}
-                  onClick={() => setCenterView("lyrics")}
-                >
-                  AI Lyrics
-                  {data.lyrics?.segment_count ? (
-                    <span className="studio-tab-badge">{data.lyrics.segment_count}</span>
-                  ) : null}
                 </button>
               </div>
 
@@ -471,6 +470,8 @@ export function Studio({ pid, config, navigate }: { pid: string; config: Config;
               project={data}
               selectedTake={selectedTake}
               player={player}
+              entitlements={entitlements}
+              onOpenBilling={() => navigate("/profile?tab=billing")}
               onSelectTake={(tid) => setSelected(tid)}
               onProjectUpdated={(detail) => {
                 refresh(detail);
@@ -482,28 +483,12 @@ export function Studio({ pid, config, navigate }: { pid: string; config: Config;
                 navigate("/piano");
               }}
             />
-          ) : centerView === "repair" ? (
-            <SmartMidiRepair
-              pid={pid}
-              project={data}
-              selectedTake={selectedTake}
-              player={player}
-              onSelectTake={tid => setSelected(tid)}
-              onProjectUpdated={detail => {
-                refresh(detail);
-                void qc.invalidateQueries({ queryKey: ["take-view", pid] });
-                void qc.invalidateQueries({ queryKey: ["source-view", pid] });
-              }}
-              onSwitchToPiano={() => setCenterView("piano")}
-            />
-          ) : centerView === "lyrics" ? (
-            <LyricsPanel pid={pid} project={data} player={player} />
           ) : (
             <>
               {!data.source ? (
                 <TranscribePanel project={data} pid={pid} player={player} onChange={refresh} onError={setError} />
               ) : (
-                <div className={`roll-card ${rollOpen ? "" : "collapsed"}`}>
+                <div className={`roll-card ${rollOpen ? "" : "collapsed"} ${rollMode === "edit" ? "is-editing" : ""}`}>
                   <div className="roll-head">
                     <span className="roll-title">
                       <span className="roll-title-text">
@@ -511,6 +496,28 @@ export function Studio({ pid, config, navigate }: { pid: string; config: Config;
                       </span>
                       <span className="spinner small" style={{ visibility: takeView.isFetching ? "visible" : "hidden" }} />
                     </span>
+                    <div className="segmented small roll-mode-switch" role="tablist" aria-label="Chế độ Piano Roll">
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={rollMode === "view"}
+                        className={rollMode === "view" ? "on" : ""}
+                        onClick={() => setRollMode("view")}
+                      >
+                        Nghe
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={rollMode === "edit"}
+                        className={rollMode === "edit" ? "on" : ""}
+                        disabled={!data.source && selectedTake?.state !== "done"}
+                        onClick={() => setRollMode("edit")}
+                        title="Chuyển sang chế độ chỉnh sửa trực tiếp các nốt MIDI"
+                      >
+                        Chỉnh sửa
+                      </button>
+                    </div>
                     {/* 携帯だけに出る巻物の開閉 (広い画面では styles.css が隠す) */}
                     <button
                       className={`roll-toggle ${rollOpen ? "open" : ""}`}
@@ -521,18 +528,38 @@ export function Studio({ pid, config, navigate }: { pid: string; config: Config;
                       <Icon name="chevron" size={14} />
                       {rollOpen ? t.rollCollapse : t.rollExpand}
                     </button>
-                    <label className="check">
-                      <input type="checkbox" checked={showSource} onChange={(e) => setShowSource(e.target.checked)} />
-                      Hiện MIDI gốc
-                    </label>
+                    {rollMode === "view" && (
+                      <label className="check">
+                        <input type="checkbox" checked={showSource} onChange={(e) => setShowSource(e.target.checked)} />
+                        Hiện MIDI gốc
+                      </label>
+                    )}
                   </div>
-                  <PianoRoll
-                    player={player}
-                    cover={selectedTake?.state === "done" ? (takeView.data ?? null) : null}
-                    source={sourceView.data ?? null}
-                    showSource={showSource}
-                    continueAt={continueFrom?.seconds ?? null}
-                  />
+                  {rollMode === "edit" ? (
+                    <PianoRollEditor
+                      key={`${pid}:${selectedTake?.state === "done" ? selectedTake.id : "source"}`}
+                      pid={pid}
+                      target={selectedTake?.state === "done" ? "take" : "source"}
+                      takeId={selectedTake?.state === "done" ? selectedTake.id : null}
+                      targetLabel={selectedTake ? takeLabel(selectedTake, t) : t.sourceMidiTitle}
+                      player={player}
+                      onSaved={(detail, createdTakeId) => {
+                        refresh(detail);
+                        if (createdTakeId) setSelected(createdTakeId);
+                        void qc.invalidateQueries({ queryKey: ["take-view", pid] });
+                        void qc.invalidateQueries({ queryKey: ["source-view", pid] });
+                      }}
+                      onError={setError}
+                    />
+                  ) : (
+                    <PianoRoll
+                      player={player}
+                      cover={selectedTake?.state === "done" ? (takeView.data ?? null) : null}
+                      source={sourceView.data ?? null}
+                      showSource={showSource}
+                      continueAt={continueFrom?.seconds ?? null}
+                    />
+                  )}
                   {player.loop && (
                     <div className="roll-hint muted small">
                       <button className="link" onClick={() => player.setLoop(null)}>
@@ -640,7 +667,10 @@ export function Studio({ pid, config, navigate }: { pid: string; config: Config;
                 selectedTake.score?.job && run(async () => (await api.cancelJob(selectedTake.score!.job!), refresh()))
               }
               onOpenScore={() => setScoreOpen(selectedTake.id)}
-              onRepair={() => setCenterView("repair")}
+              onEditRoll={() => {
+                setCenterView("piano");
+                setRollMode("edit");
+              }}
               onArrange={() => setCenterView("arrange")}
               onPracticePiano={() => {
                 requestPianoPractice({ projectId: pid, takeId: selectedTake.id });
@@ -681,7 +711,7 @@ export function Studio({ pid, config, navigate }: { pid: string; config: Config;
           player.originalLoading
             ? t.loadingAudio
             : selectedTake
-              ? `seed ${selectedTake.seed}`
+              ? t.notes(selectedTake.notes)
               : data.audio
                 ? t.original
                 : t.chooseTake

@@ -1,10 +1,22 @@
 // Clean, minimalist Piano Cover generator panel (simple presets up front, advanced ML knobs tucked away)
 import { useState } from "react";
-import type { Config, ContinueFrom, Params, Take } from "../../features/studio/api";
+import type { Config, ContinueFrom, Params, PlanEntitlements, Take } from "../../features/studio/api";
 import { useT } from "../../i18n";
+import { estimateJobCreditsLocal } from "../../features/studio/utils/credits";
 import { CHANNEL_CFG, GROUPS, LENGTHS, formatTime, formatValue, type SliderDef } from "../../features/studio/utils/params";
 import { Icon } from "../ui/StudioIcon";
 import { StyleSection } from "./StyleSection";
+
+export const DEFAULT_COVER_MODEL_ID = "hub:anime-song/tsumugi-piano-cover-v2";
+
+export function resolveDefaultCoverModel(models: Config["models"]) {
+  return (
+    models.find((m) => m.id === DEFAULT_COVER_MODEL_ID) ??
+    models.find((m) => m.label.includes("anime-song/tsumugi-piano-cover-v2")) ??
+    models[0] ??
+    null
+  );
+}
 
 export type Draft = {
   params: Params;
@@ -51,20 +63,41 @@ type Props = {
   onClearContinue: () => void;
   onGenerate: () => void;
   onClose?: () => void;
+  onOpenBilling?: () => void;
+  entitlements?: PlanEntitlements;
+  sourceDuration?: number | null;
   generating: boolean;
   disabled: string | null;
 };
 
 export function CreatePanel(props: Props) {
-  const { config, draft, onChange, disabled } = props;
+  const { config, draft, onChange, disabled, entitlements } = props;
   const t = useT();
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [proHintOpen, setProHintOpen] = useState(false);
+
+  const maxTakes = entitlements?.max_takes_per_batch ?? 3;
+  const effectiveCount = Math.min(draft.count, maxTakes);
 
   const defaults = config.defaults;
   const params = draft.params;
   const set = (patch: Partial<Params>) => onChange({ ...draft, params: { ...params, ...patch } });
-  const model = config.models.find((m) => m.id === draft.model) ?? config.models[0];
+  const model = resolveDefaultCoverModel(config.models) ?? undefined;
   const maxChannel = model?.num_channels ? model.num_channels - 1 : undefined;
+
+  const rawEffDuration =
+    params.seconds != null && props.sourceDuration != null
+      ? Math.min(params.seconds, props.sourceDuration)
+      : (params.seconds ?? props.sourceDuration ?? null);
+  const effectiveDuration =
+    rawEffDuration != null && props.continueFrom
+      ? Math.max(1, rawEffDuration - props.continueFrom.seconds)
+      : rawEffDuration;
+  const creditEstimate = estimateJobCreditsLocal("generate", {
+    count: effectiveCount,
+    durationSec: effectiveDuration,
+    pricing: config.credit_pricing,
+  });
 
   const activePreset =
     COVER_PRESETS.find((pr) =>
@@ -110,6 +143,16 @@ export function CreatePanel(props: Props) {
             </button>
           )}
         </div>
+
+        {config.commercial_safe_mode && config.models.length === 0 && (
+          <div className="commercial-safe-note" role="status">
+            <strong>Chế độ Commercial-Safe</strong>
+            <p>
+              Trọng số tạo phối nghiên cứu (CC BY-NC 4.0) đang được tắt để đảm bảo tuân thủ thương mại. Hãy dùng chế độ{" "}
+              <b>Chỉnh sửa</b> ngay trên Piano Roll và tab <b>4 Trình độ &amp; Ngón tay</b>, hoặc nạp checkpoint thương mại riêng.
+            </p>
+          </div>
+        )}
 
         {props.continueFrom && (
           <div className="continue-card">
@@ -161,17 +204,41 @@ export function CreatePanel(props: Props) {
         <div className="field">
           <label>Số phiên bản tạo cùng lúc</label>
           <div className="segmented small">
-            {[1, 2, 3].map((n) => (
-              <button
-                key={n}
-                type="button"
-                className={draft.count === n ? "on" : ""}
-                onClick={() => onChange({ ...draft, count: n })}
-              >
-                {n} bản
-              </button>
-            ))}
+            {[1, 2, 3].map((n) => {
+              const locked = n > maxTakes;
+              return (
+                <button
+                  key={n}
+                  type="button"
+                  className={effectiveCount === n ? "on" : ""}
+                  title={locked ? "Quyền lợi gói Pro Studio / Học viện" : undefined}
+                  onClick={() => {
+                    if (locked) {
+                      setProHintOpen(true);
+                      return;
+                    }
+                    setProHintOpen(false);
+                    onChange({ ...draft, count: n });
+                  }}
+                >
+                  {locked ? `${n} bản · Pro` : `${n} bản`}
+                </button>
+              );
+            })}
           </div>
+          {proHintOpen && maxTakes < 3 && (
+            <p className="muted small" style={{ margin: "6px 0 0", lineHeight: 1.45 }}>
+              Gói {entitlements?.label ?? "Miễn phí"} tạo tối đa {maxTakes} bản mỗi lượt. Nâng cấp{" "}
+              {props.onOpenBilling ? (
+                <button type="button" className="link" onClick={props.onOpenBilling}>
+                  Pro Studio
+                </button>
+              ) : (
+                <b>Pro Studio</b>
+              )}{" "}
+              để tạo 3 bản cùng lúc và ưu tiên hàng đợi (nạp lẻ credit không đổi gói).
+            </p>
+          )}
         </div>
 
         <div className="create-advanced-box">
@@ -187,17 +254,6 @@ export function CreatePanel(props: Props) {
 
           {advancedOpen && (
             <div className="create-advanced-body">
-              <div className="field">
-                <label htmlFor="model">Mô hình AI</label>
-                <select id="model" value={model?.id ?? ""} onChange={(e) => onChange({ ...draft, model: e.target.value })}>
-                  {config.models.map((m) => (
-                    <option value={m.id} key={m.id}>
-                      {m.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
               {GROUPS.map((group) => (
                 <section className="group" key={group.id}>
                   <div className="group-title">
@@ -219,7 +275,7 @@ export function CreatePanel(props: Props) {
 
               <section className="group">
                 <div className="field inline">
-                  <label htmlFor="channel">Performer #</label>
+                  <label htmlFor="channel">Nghệ sĩ mẫu #</label>
                   <input
                     id="channel"
                     type="number"
@@ -245,7 +301,7 @@ export function CreatePanel(props: Props) {
                       })
                     }
                   />
-                  Khóa Seed
+                  Khóa mã tạo (Seed)
                   <input
                     className="mono"
                     type="number"
@@ -270,6 +326,20 @@ export function CreatePanel(props: Props) {
       </div>
 
       <div className="create-footer">
+        <div className="footer-note" role="status">
+          <span>
+            Dự kiến: <strong>{creditEstimate.summaryText}</strong>
+            {entitlements?.priority_queue ? ` · ⚡ ${entitlements.queue_label}` : ""}
+          </span>
+          {props.onOpenBilling && (
+            <>
+              {" · "}
+              <button type="button" className="link" onClick={props.onOpenBilling}>
+                Nạp credit
+              </button>
+            </>
+          )}
+        </div>
         <button className="generate" disabled={!!disabled || props.generating} onClick={props.onGenerate}>
           <Icon name="sparkle" size={17} />
           {props.continueFrom ? "Viết tiếp từ vị trí này" : "Tạo bản phối Piano"}

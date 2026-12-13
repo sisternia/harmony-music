@@ -1,6 +1,7 @@
 'use dom';
 
 import { useRef } from 'react';
+import '../../styles/fonts.css';
 import AuthDialog from '../../features/auth/screen/AuthDialog';
 
 export default function AuthDOM({ mode }: {

@@ -9,8 +9,8 @@ import {
   type AuthUserSession,
 } from "@/features/auth/api";
 import { api, type DifficultyLevel, type HandSize, type ProjectSummary } from "@/features/studio/api";
-import { useLang, type Lang } from "@/i18n";
 import { profileApi } from "../api";
+import { ProfileBillingSection } from "../components/ProfileBillingSection";
 import {
   resetUserPreferences,
   useUserPreferences,
@@ -20,7 +20,7 @@ import {
 } from "../preferences";
 import "../styles/profile.css";
 
-type ProfileTab = "overview" | "security" | "settings";
+type ProfileTab = "overview" | "billing" | "security" | "settings";
 type FeedFilter = "all" | "done" | "issue";
 type MidiProbeState = {
   supported: boolean;
@@ -39,9 +39,9 @@ const JOB_KIND_LABELS: Record<string, string> = {
 };
 
 const BACKEND_LABELS: Record<string, string> = {
-  "modal-l4": "Modal GPU L4",
-  "local-cuda": "GPU cục bộ",
-  "local-cpu": "CPU cục bộ",
+  "modal-l4": "Xử lý đám mây",
+  "local-cuda": "Xử lý trực tiếp",
+  "local-cpu": "Xử lý tiêu chuẩn",
 };
 
 const PLAN_CONFIG: Record<string, { label: string; monthly: number }> = {
@@ -49,12 +49,6 @@ const PLAN_CONFIG: Record<string, { label: string; monthly: number }> = {
   pro: { label: "Gói Pro", monthly: 500 },
   academy: { label: "Gói Học viện", monthly: 3000 },
 };
-
-const LANG_OPTIONS: { id: Lang; label: string }[] = [
-  { id: "vi", label: "Tiếng Việt" },
-  { id: "en", label: "English" },
-  { id: "ja", label: "日本語" },
-];
 
 const HAND_OPTIONS: { id: HandSize; label: string }[] = [
   { id: "small", label: "Nhỏ (7–8)" },
@@ -249,6 +243,32 @@ function ToggleSwitch({
   );
 }
 
+function readInitialProfileParams(): {
+  tab: ProfileTab | null;
+  sku: string | null;
+  payosAction: string | null;
+  payosOrderCode: number | null;
+} {
+  if (typeof window === "undefined") {
+    return { tab: null, sku: null, payosAction: null, payosOrderCode: null };
+  }
+  try {
+    const qs = new URLSearchParams(window.location.search);
+    const rawTab = qs.get("tab");
+    const validTab: ProfileTab | null =
+      rawTab === "overview" || rawTab === "billing" || rawTab === "security" || rawTab === "settings"
+        ? rawTab
+        : null;
+    const sku = qs.get("sku")?.trim() || null;
+    const payosAction = qs.get("payos")?.trim() || null;
+    const rawCode = qs.get("orderCode")?.trim() || "";
+    const parsedCode = rawCode && /^\d+$/.test(rawCode) ? Number(rawCode) : null;
+    return { tab: validTab, sku, payosAction, payosOrderCode: parsedCode };
+  } catch {
+    return { tab: null, sku: null, payosAction: null, payosOrderCode: null };
+  }
+}
+
 export function ProfilePage({
   navigate,
   onAuth,
@@ -261,10 +281,18 @@ export function ProfilePage({
   isAdminMode?: boolean;
 }) {
   const qc = useQueryClient();
-  const [lang, setLang] = useLang();
   const [prefs, updatePrefs] = useUserPreferences();
   const [authUser, setAuthUser] = useState<AuthUserSession | null>(() => loadAuthSession());
-  const [tab, setTab] = useState<ProfileTab>(isAdminMode ? "security" : "overview");
+  const initialParams = useMemo(() => readInitialProfileParams(), []);
+  const [tab, setTab] = useState<ProfileTab>(() => {
+    if (isAdminMode) return "security";
+    return initialParams.tab ?? "overview";
+  });
+  const [initialSku, setInitialSku] = useState<string | null>(() => initialParams.sku);
+  const [payosReturn, setPayosReturn] = useState<{ action: string | null; orderCode: number | null }>(() => ({
+    action: initialParams.payosAction,
+    orderCode: initialParams.payosOrderCode,
+  }));
   const [feedFilter, setFeedFilter] = useState<FeedFilter>("all");
 
   // Change password state
@@ -527,17 +555,6 @@ export function ProfilePage({
     setNotice("Đã tải tệp sao lưu JSON.");
   };
 
-  const handleSelectLang = (nextLang: Lang) => {
-    setLang(nextLang);
-    setNotice(
-      nextLang === "en"
-        ? "Switched to English"
-        : nextLang === "ja"
-          ? "日本語に切り替えました"
-          : "Đã chuyển sang Tiếng Việt",
-    );
-  };
-
   const handlePrefChange = (patch: Partial<typeof prefs>, msg: string) => {
     updatePrefs(patch);
     setNotice(msg);
@@ -550,7 +567,7 @@ export function ProfilePage({
           <section className="profile-gate-card">
             <h2>Hồ sơ &amp; Cài đặt</h2>
             <p>
-              Đăng nhập để xem số dư Credit AI, hoạt động GPU, lưu trữ Cloudflare R2,
+              Đăng nhập để xem số dư Credit, lịch sử xử lý nhạc, lưu trữ đám mây,
               đổi mật khẩu và tùy chỉnh studio theo cách chơi của bạn.
             </p>
             <div className="profile-gate-actions">
@@ -659,7 +676,16 @@ export function ProfilePage({
                   <span>credit còn lại</span>
                 </div>
                 <small>
-                  {planMeta.label} · {projectStats.count} dự án · {formatDuration(stats?.total_gpu_sec ?? 0)} GPU
+                  {planMeta.label}
+                  {wallet?.plan_expires_at ? ` · đến ${formatShortDate(wallet.plan_expires_at)}` : ""} ·{" "}
+                  {projectStats.count} dự án ·{" "}
+                  <button
+                    type="button"
+                    className="profile-text-btn"
+                    onClick={() => setTab("billing")}
+                  >
+                    + Nạp credit
+                  </button>
                 </small>
               </div>
             </div>
@@ -678,6 +704,17 @@ export function ProfilePage({
                 onClick={() => setTab("overview")}
               >
                 Tổng quan
+              </button>
+            )}
+            {!isAdminMode && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === "billing"}
+                className={`profile-tab ${tab === "billing" ? "active" : ""}`}
+                onClick={() => setTab("billing")}
+              >
+                Gói &amp; Nạp Credit
               </button>
             )}
             <button
@@ -717,8 +754,8 @@ export function ProfilePage({
               <article className="profile-surface">
                 <div className="profile-surface-head">
                   <div>
-                    <h2>Hoạt động AI &amp; GPU</h2>
-                    <p>Phân bổ thời gian tính toán theo công cụ đã dùng</p>
+                    <h2>Hoạt động xử lý nhạc</h2>
+                    <p>Thống kê thời gian và credit theo từng công cụ bạn đã dùng</p>
                   </div>
                 </div>
 
@@ -729,7 +766,7 @@ export function ProfilePage({
                   </div>
                   <div className="profile-kpi">
                     <strong>{formatDuration(stats?.total_gpu_sec ?? 0)}</strong>
-                    <span>thời gian GPU</span>
+                    <span>tổng thời gian</span>
                   </div>
                   <div className="profile-kpi">
                     <strong>{used.toLocaleString("vi-VN")}</strong>
@@ -766,7 +803,7 @@ export function ProfilePage({
                   </>
                 ) : (
                   <p className="profile-muted-note">
-                    Khi bạn tách nốt, phối piano hoặc tách lời bài hát, phân bổ GPU sẽ xuất hiện tại đây.
+                    Khi bạn tách nốt, phối piano hoặc tách lời bài hát, thống kê sử dụng sẽ xuất hiện tại đây.
                   </p>
                 )}
 
@@ -993,6 +1030,24 @@ export function ProfilePage({
         )}
 
         {/* =====================================================
+            TAB 1.5: BILLING & SELF-SERVE CREDIT TOP-UP (P1-01/P1-02)
+           ===================================================== */}
+        {!isAdminMode && tab === "billing" && (
+          <ProfileBillingSection
+            currentPlan={planKey}
+            balance={balance}
+            planExpiresAt={wallet?.plan_expires_at ?? null}
+            entitlements={usageQuery.data?.entitlements}
+            initialSku={initialSku}
+            onClearInitialSku={() => setInitialSku(null)}
+            payosReturnAction={payosReturn.action}
+            payosReturnOrderCode={payosReturn.orderCode}
+            onClearPayosReturn={() => setPayosReturn({ action: null, orderCode: null })}
+            onNotify={setNotice}
+          />
+        )}
+
+        {/* =====================================================
             TAB 2: SECURITY, SESSION, CLOUD R2 & SHARES (Balanced 2x2)
            ===================================================== */}
         {tab === "security" && (
@@ -1190,7 +1245,7 @@ export function ProfilePage({
                       </p>
                     </div>
                     <span className="profile-meta-caption">
-                      {storage?.backend === "s3" ? "Cloudflare R2" : "Bộ nhớ cục bộ"}
+                      {storage?.backend === "s3" ? "Đám mây trực tuyến" : "Bộ nhớ cục bộ"}
                     </span>
                   </div>
 
@@ -1311,30 +1366,23 @@ export function ProfilePage({
             {/* Section 1: Interface & Language */}
             <section className="profile-setting-section">
               <div className="profile-setting-intro">
-                <h2>Giao diện &amp; Ngôn ngữ</h2>
-                <p>Áp dụng tức thì cho thanh điều hướng, phòng thu và các nhãn hệ thống.</p>
+                <h2>Giao diện &amp; Trải nghiệm</h2>
+                <p>Thiết lập hiển thị thống nhất trên thanh điều hướng và không gian làm việc.</p>
               </div>
 
               <div className="profile-setting-sheet">
                 <div className="profile-setting-row">
                   <div className="profile-setting-label">
-                    <strong>Ngôn ngữ hiển thị</strong>
-                    <span>Chọn ngôn ngữ chính của toàn bộ không gian làm việc</span>
+                    <strong>Ngôn ngữ giao diện</strong>
+                    <span>
+                      Toàn bộ giao diện Harmony Auralis sử dụng chuẩn Tiếng Việt (tách lời Songscription vẫn hỗ trợ đa
+                      ngôn ngữ Việt, Anh, Nhật, Hàn).
+                    </span>
                   </div>
-                  <div className="profile-segmented" role="radiogroup" aria-label="Ngôn ngữ hiển thị">
-                    {LANG_OPTIONS.map(opt => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        role="radio"
-                        aria-checked={lang === opt.id}
-                        className={lang === opt.id ? "active" : ""}
-                        onClick={() => handleSelectLang(opt.id)}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
+                  <span className="profile-inline-status">
+                    <i className="profile-status-dot ok" />
+                    Tiếng Việt (Chuẩn)
+                  </span>
                 </div>
 
                 <div className="profile-setting-row">
@@ -1574,12 +1622,12 @@ export function ProfilePage({
 
                   <div className="profile-setting-row">
                     <div className="profile-setting-label">
-                      <strong>Tự động tách giọng hát (BS-RoFormer)</strong>
+                      <strong>Tự động tách giọng hát thông minh</strong>
                       <span>Lọc bỏ nhạc nền trước khi nhận diện lời để tăng độ chính xác</span>
                     </div>
                     <ToggleSwitch
                       checked={prefs.defaultIsolateVocals}
-                      label="Tự động tách giọng hát BS-RoFormer"
+                      label="Tự động tách giọng hát thông minh"
                       onToggle={() =>
                         handlePrefChange(
                           { defaultIsolateVocals: !prefs.defaultIsolateVocals },

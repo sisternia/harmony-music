@@ -27,18 +27,19 @@ export default function RootLayout() {
 
   useLayoutEffect(() => {
     if (Platform.OS !== "web") return;
-    const section = path === "/" ? "New transcription"
-      : path === "/piano" ? "Piano"
+    const section = path === "/" ? "Tạo bản nhạc mới"
+      : path === "/piano" ? "Đàn Piano"
       : path.startsWith("/songscription") ? "Songscription"
-      : path === "/projects" ? "Projects"
+      : path === "/projects" ? "Dự án"
       : path === "/profile" || path.startsWith("/profile/") ? "Hồ sơ & Cài đặt"
       : path === "/admin/users" ? "Quản trị · Người dùng"
       : path === "/admin/jobs" ? "Quản trị · Tác vụ GPU"
       : path === "/admin/content" ? "Quản trị · Nội dung"
       : path === "/admin/account" ? "Quản trị · Tài khoản"
       : path === "/admin" || path.startsWith("/admin/") ? "Quản trị"
-      : path.startsWith("/p/") ? "Studio"
-      : path === "/auth" ? "Login"
+      : path.startsWith("/p/") ? "Phòng thu"
+      : path === "/auth" ? "Đăng nhập"
+      : path === "/landing" ? "Giới thiệu dịch vụ"
       : "Harmony Auralis";
     document.title = `${section} - Harmony Auralis`;
   }, [path]);

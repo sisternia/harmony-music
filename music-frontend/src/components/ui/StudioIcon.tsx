@@ -22,6 +22,10 @@ const PATHS: Record<string, string> = {
   print: "M7 9V4h10v5M7 17H4v-7h16v7h-3M7 14h10v6H7z",
   zoomIn: "M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5 20 20M10.5 8v5M8 10.5h5",
   zoomOut: "M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5 20 20M8 10.5h5",
+  piano: "M3 5h18v14H3zM7 5v8M11 5v8M15 5v8M19 5v8M9 13v6M13 13v6M17 13v6",
+  share: "M18 8a3 3 0 1 0-2.83-4H15a3 3 0 0 0 .17 1L8.91 9.7a3 3 0 1 0 0 4.6l6.26 3.7A3 3 0 1 0 16 16.1l-6.17-3.65a3 3 0 0 0 0-.9L16 7.9c.52.66 1.24 1.1 2 1.1z",
+  edit: "M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z",
+  check: "M5 13l4 4L19 7",
 };
 
 export function Icon({ name, size = 18, filled }: { name: string; size?: number; filled?: boolean }) {

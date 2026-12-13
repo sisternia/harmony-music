@@ -8,13 +8,16 @@ import {
   type AuthUserSession,
 } from "@/features/auth/api";
 import { api } from "@/features/studio/api";
+import { formatVnd } from "@/features/studio/utils/credits";
 import { ProfilePage } from "@/features/user/profile";
 import {
   adminApi,
   mergeAccountsAndWallets,
   type AdminPublicShareRecord,
   type MergedAdminUser,
+  type PaymentOrder,
   type ProjectSummary,
+  type RefundRequestRecord,
   type RoleCode,
   type WalletPlan,
 } from "../api";
@@ -27,6 +30,12 @@ type ToastState = { message: string; tone: "ok" | "error" } | null;
 type ConfirmAction =
   | { kind: "delete-project"; project: ProjectSummary }
   | { kind: "revoke-share"; share: AdminPublicShareRecord }
+  | null;
+
+type RefundModalState =
+  | { mode: "approve"; refund: RefundRequestRecord }
+  | { mode: "reject"; refund: RefundRequestRecord }
+  | { mode: "direct"; order: PaymentOrder; currentBalance: number }
   | null;
 
 const SECTION_META: Record<AdminSection, { title: string; subtitle: string }> = {
@@ -173,6 +182,12 @@ export function AdminDashboard({
 
   const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
+
+  const [refundModal, setRefundModal] = useState<RefundModalState>(null);
+  const [refundTxRef, setRefundTxRef] = useState("");
+  const [refundAdminNote, setRefundAdminNote] = useState("");
+  const [refundForce, setRefundForce] = useState(false);
+  const [refundBusy, setRefundBusy] = useState(false);
 
   // Transient toast
   const [toast, setToast] = useState<ToastState>(null);
@@ -435,6 +450,69 @@ export function AdminDashboard({
     }
   };
 
+  const openRefundReview = (next: RefundModalState) => {
+    setRefundModal(next);
+    setRefundTxRef("");
+    setRefundAdminNote("");
+    setRefundForce(false);
+  };
+
+  const handleCopyText = async (text: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast(`Đã sao chép ${label}.`);
+    } catch {
+      showToast(`${label}: ${text}`);
+    }
+  };
+
+  const handleSubmitAdminRefund = async () => {
+    if (!refundModal || refundBusy) return;
+    if (refundModal.mode === "reject" && refundAdminNote.trim().length < 3) {
+      showToast("Vui lòng nhập lý do từ chối rõ ràng để gửi cho người dùng.", "error");
+      return;
+    }
+    setRefundBusy(true);
+    try {
+      if (refundModal.mode === "approve") {
+        await adminApi.approveRefund(refundModal.refund.id, {
+          admin_note: refundAdminNote.trim(),
+          refund_tx_ref: refundTxRef.trim(),
+          force_if_insufficient_credits: refundForce,
+        });
+        showToast(
+          `Đã duyệt hoàn tiền đơn ${refundModal.refund.order_code} và gửi biên lai qua email tới ${refundModal.refund.user_email}.`,
+        );
+      } else if (refundModal.mode === "reject") {
+        await adminApi.rejectRefund(refundModal.refund.id, {
+          admin_note: refundAdminNote.trim(),
+        });
+        showToast(
+          `Đã từ chối yêu cầu hoàn tiền đơn ${refundModal.refund.order_code} và gửi email thông báo.`,
+        );
+      } else {
+        await adminApi.directRefundOrder(refundModal.order.order_code, {
+          admin_note: refundAdminNote.trim(),
+          refund_tx_ref: refundTxRef.trim(),
+          force_if_insufficient_credits: refundForce,
+        });
+        showToast(
+          `Đã hoàn tiền trực tiếp đơn ${refundModal.order.order_code} và gửi email thông báo tới khách hàng.`,
+        );
+      }
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["admin-usage"] }),
+        qc.invalidateQueries({ queryKey: ["usage-me"] }),
+        qc.invalidateQueries({ queryKey: ["billing-orders"] }),
+      ]);
+      setRefundModal(null);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Không thể xử lý hoàn tiền.", "error");
+    } finally {
+      setRefundBusy(false);
+    }
+  };
+
   // Access control gate
   if (!authUser) {
     return (
@@ -489,6 +567,7 @@ export function AdminDashboard({
 
   const analytics = analyticsQuery.data;
   const summary = analytics?.summary;
+  const revenue = analytics?.revenue_summary;
   const practice = analytics?.practice_summary;
   const sharesSummary = analytics?.shares_summary;
   const accountsList = accountsQuery.data ?? [];
@@ -501,6 +580,22 @@ export function AdminDashboard({
   const previewBalance = walletTarget
     ? Math.max(0, walletTarget.credits_balance + (Number.isNaN(parsedDelta) ? 0 : parsedDelta))
     : 0;
+
+  const refundModalInfo = refundModal
+    ? {
+        isReject: refundModal.mode === "reject",
+        isDirect: refundModal.mode === "direct",
+        code: refundModal.mode === "direct" ? refundModal.order.order_code : refundModal.refund.order_code,
+        userEmail: refundModal.mode === "direct" ? refundModal.order.user_email : refundModal.refund.user_email,
+        title: refundModal.mode === "direct" ? refundModal.order.title : refundModal.refund.order_title,
+        amountVnd: refundModal.mode === "direct" ? refundModal.order.amount_vnd : refundModal.refund.amount_vnd,
+        creditsGrant:
+          refundModal.mode === "direct" ? refundModal.order.credits_grant : refundModal.refund.credits_grant,
+        curBal:
+          refundModal.mode === "direct" ? refundModal.currentBalance : refundModal.refund.current_credits_balance,
+        bankInfo: refundModal.mode === "direct" ? null : refundModal.refund,
+      }
+    : null;
 
   const meta = SECTION_META[section];
 
@@ -586,10 +681,16 @@ export function AdminDashboard({
               </article>
 
               <article className="admin-kpi-card">
-                <span className="admin-kpi-label">Luyện tập &amp; Chia sẻ</span>
-                <strong className="admin-kpi-value">{practice?.total_sessions ?? 0} phiên</strong>
+                <span className="admin-kpi-label">Doanh thu &amp; Biên lợi nhuận</span>
+                <strong className="admin-kpi-value">{formatVnd(revenue?.total_revenue_vnd ?? 0)}</strong>
                 <span className="admin-kpi-meta">
-                  TB {practice?.avg_score ?? 0} điểm · {sharesSummary?.total_shares ?? 0} liên kết ({sharesSummary?.total_views ?? 0} lượt xem)
+                  {revenue?.paid_orders ?? 0} đơn đã thu
+                  {(revenue?.refunded_orders ?? 0) > 0 ? ` · ${revenue?.refunded_orders} đã hoàn` : ""}
+                  {(revenue?.pending_refunds ?? 0) > 0
+                    ? ` · ${revenue?.pending_refunds} chờ hoàn tiền`
+                    : revenue?.gross_margin_pct != null
+                      ? ` · Biên gộp ${revenue.gross_margin_pct}%`
+                      : ` · ${practice?.total_sessions ?? 0} phiên tập`}
                 </span>
               </article>
             </section>
@@ -669,15 +770,254 @@ export function AdminDashboard({
 
                 {analytics?.credit_costs && (
                   <div className="admin-rate-grid">
-                    {Object.entries(analytics.credit_costs).map(([kind, cost]) => (
-                      <div key={kind} className="admin-rate-chip">
-                        <span>{labelJobKind(kind)}</span>
-                        <strong>{cost} credit</strong>
-                      </div>
-                    ))}
+                    {Object.entries(analytics.credit_costs).map(([kind, cost]) => {
+                      const scaled = analytics.credit_pricing?.duration_scaled_kinds?.includes(kind);
+                      const unitMin = analytics.credit_pricing?.tier_unit_min ?? 4;
+                      return (
+                        <div key={kind} className="admin-rate-chip">
+                          <span>{labelJobKind(kind)}</span>
+                          <strong>
+                            {cost} cr{scaled ? `/${unitMin}p` : ""}
+                          </strong>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </article>
+            </section>
+
+            {/* Refund Requests Queue (Admin Verification & Execution) */}
+            <section className="admin-card">
+              <div className="admin-card-head">
+                <div>
+                  <h2>Yêu cầu Hoàn tiền (Refund)</h2>
+                  <p>
+                    Kiểm tra số dư credit chưa dùng và thông tin ngân hàng trước khi duyệt hoàn tiền — hệ thống tự động
+                    thu hồi credit, hoàn tác gói và gửi email biên lai cho khách hàng.
+                  </p>
+                </div>
+                <span className={`admin-badge ${(revenue?.pending_refunds ?? 0) > 0 ? "warn" : "ok"}`}>
+                  {revenue?.pending_refunds ?? 0} yêu cầu chờ duyệt
+                </span>
+              </div>
+
+              {analytics?.refund_requests?.length ? (
+                <div className="admin-table-wrap">
+                  <table className="admin-table">
+                    <thead>
+                      <tr>
+                        <th>Mã đơn</th>
+                        <th>Người dùng</th>
+                        <th>Gói / Số tiền</th>
+                        <th>Kiểm tra ví</th>
+                        <th>Tài khoản nhận hoàn</th>
+                        <th>Lý do</th>
+                        <th>Trạng thái</th>
+                        <th>Thao tác</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {analytics.refund_requests.map(ref => (
+                        <tr key={ref.id}>
+                          <td className="admin-mono">{ref.order_code}</td>
+                          <td>
+                            <div className="admin-cell-main">{ref.user_email || `#${ref.user_id}`}</div>
+                            <div className="admin-cell-sub">{formatDateTime(ref.created_at)}</div>
+                          </td>
+                          <td>
+                            <div className="admin-cell-main">{ref.order_title}</div>
+                            <div className="admin-cell-sub">
+                              {formatVnd(ref.amount_vnd)} · {ref.credits_grant.toLocaleString("vi-VN")} cr
+                            </div>
+                          </td>
+                          <td>
+                            <div className="admin-cell-main">
+                              Còn {ref.current_credits_balance.toLocaleString("vi-VN")} cr
+                            </div>
+                            <span className={`admin-badge ${ref.can_full_reclaim ? "ok" : "warn"}`}>
+                              {ref.can_full_reclaim
+                                ? "Đủ thu hồi"
+                                : `Thiếu ${ref.shortfall_credits.toLocaleString("vi-VN")} cr`}
+                            </span>
+                          </td>
+                          <td>
+                            {ref.bank_account_no ? (
+                              <>
+                                <div className="admin-cell-main">
+                                  {ref.bank_name} · <span className="admin-mono">{ref.bank_account_no}</span>
+                                </div>
+                                <div className="admin-cell-sub">{ref.bank_account_name}</div>
+                              </>
+                            ) : (
+                              <span className="admin-cell-sub">Hoàn trực tiếp</span>
+                            )}
+                          </td>
+                          <td>
+                            <div className="admin-cell-sub">{ref.reason}</div>
+                            {ref.admin_note && (
+                              <div className="admin-cell-sub">
+                                <strong>Admin:</strong> {ref.admin_note}
+                              </div>
+                            )}
+                          </td>
+                          <td>
+                            <span
+                              className={`admin-badge ${
+                                ref.status === "approved"
+                                  ? "ok"
+                                  : ref.status === "pending"
+                                    ? "warn"
+                                    : "lavender"
+                              }`}
+                            >
+                              {ref.status === "approved"
+                                ? "Đã hoàn tiền"
+                                : ref.status === "pending"
+                                  ? "Chờ duyệt"
+                                  : "Đã từ chối"}
+                            </span>
+                            {ref.refund_tx_ref && (
+                              <div className="admin-cell-sub admin-mono">{ref.refund_tx_ref}</div>
+                            )}
+                          </td>
+                          <td>
+                            {ref.status === "pending" ? (
+                              <div className="admin-row-actions">
+                                <button
+                                  type="button"
+                                  className="admin-btn admin-btn-sm admin-btn-primary"
+                                  onClick={() => openRefundReview({ mode: "approve", refund: ref })}
+                                >
+                                  Duyệt &amp; Hoàn
+                                </button>
+                                <button
+                                  type="button"
+                                  className="admin-btn admin-btn-sm"
+                                  onClick={() => openRefundReview({ mode: "reject", refund: ref })}
+                                >
+                                  Từ chối
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="admin-cell-sub">
+                                {ref.reviewed_at ? formatDateTime(ref.reviewed_at) : "—"}
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="admin-empty">Chưa có yêu cầu hoàn tiền nào từ người dùng.</div>
+              )}
+            </section>
+
+            {/* Recent Self-Serve Payment Orders (Unit Economics & Revenue Tracking) */}
+            <section className="admin-card">
+              <div className="admin-card-head">
+                <div>
+                  <h2>Đơn thanh toán &amp; Nạp Credit gần đây</h2>
+                  <p>
+                    {revenue?.paid_orders ?? 0} đơn thành công · {revenue?.pending_orders ?? 0} chờ chuyển khoản
+                    {(revenue?.refunded_orders ?? 0) > 0
+                      ? ` · ${revenue?.refunded_orders} đã hoàn (${formatVnd(revenue?.total_refunded_vnd ?? 0)})`
+                      : ""}{" "}
+                    · Doanh thu ròng {formatVnd(revenue?.total_revenue_vnd ?? 0)} (COGS ước tính{" "}
+                    {formatVnd(revenue?.estimated_cogs_vnd ?? 0)})
+                  </p>
+                </div>
+                <span className={`admin-badge ${(revenue?.gross_margin_pct ?? 0) >= 60 ? "ok" : "lavender"}`}>
+                  {revenue?.gross_margin_pct != null ? `Biên gộp ${revenue.gross_margin_pct}%` : "Unit Economics"}
+                </span>
+              </div>
+
+              {analytics?.recent_orders?.length ? (
+                <div className="admin-table-wrap">
+                  <table className="admin-table">
+                    <thead>
+                      <tr>
+                        <th>Mã đơn</th>
+                        <th>Người dùng</th>
+                        <th>Gói / Nạp lẻ</th>
+                        <th>Số tiền</th>
+                        <th>Credit</th>
+                        <th>Cổng</th>
+                        <th>Trạng thái</th>
+                        <th>Thời gian</th>
+                        <th>Thao tác</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {analytics.recent_orders.slice(0, 15).map(ord => {
+                        const matchedPendingRef = (analytics.refund_requests ?? []).find(
+                          r => r.order_code === ord.order_code && r.status === "pending",
+                        );
+                        const userWallet = (analytics.wallets ?? []).find(w => w.user_id === ord.user_id);
+                        return (
+                          <tr key={ord.order_code}>
+                            <td className="admin-mono">{ord.order_code}</td>
+                            <td>{ord.user_email || `#${ord.user_id}`}</td>
+                            <td>{ord.title}</td>
+                            <td className="admin-num">{formatVnd(ord.amount_vnd)}</td>
+                            <td className="admin-num">+{ord.credits_grant.toLocaleString("vi-VN")}</td>
+                            <td>{ord.provider}</td>
+                            <td>
+                              <span
+                                className={`admin-badge ${
+                                  ord.status === "paid"
+                                    ? "ok"
+                                    : ord.status === "pending"
+                                      ? "warn"
+                                      : "lavender"
+                                }`}
+                              >
+                                {ord.status === "paid"
+                                  ? "Đã thanh toán"
+                                  : ord.status === "pending"
+                                    ? "Chờ CK"
+                                    : ord.status === "refunded"
+                                      ? "Đã hoàn tiền"
+                                      : ord.status === "cancelled"
+                                        ? "Đã hủy"
+                                        : ord.status === "expired"
+                                          ? "Hết hạn"
+                                          : ord.status}
+                              </span>
+                            </td>
+                            <td>{formatDateTime(ord.paid_at || ord.created_at)}</td>
+                            <td>
+                              {ord.status === "paid" ? (
+                                <button
+                                  type="button"
+                                  className="admin-btn admin-btn-sm"
+                                  onClick={() =>
+                                    matchedPendingRef
+                                      ? openRefundReview({ mode: "approve", refund: matchedPendingRef })
+                                      : openRefundReview({
+                                          mode: "direct",
+                                          order: ord,
+                                          currentBalance: userWallet?.credits_balance ?? 0,
+                                        })
+                                  }
+                                >
+                                  {matchedPendingRef ? "Duyệt hoàn" : "Hoàn tiền"}
+                                </button>
+                              ) : (
+                                <span className="admin-cell-sub">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="admin-empty">Chưa có đơn nạp credit hoặc nâng cấp gói tự phục vụ nào.</div>
+              )}
             </section>
 
             <section className="admin-card">
@@ -1360,6 +1700,166 @@ export function AdminDashboard({
                   : confirmAction.kind === "delete-project"
                     ? "Xác nhận xóa"
                     : "Xác nhận thu hồi"}
+              </button>
+            </footer>
+          </section>
+        </div>,
+        document.body,
+      )}
+
+      {/* ADMIN REFUND REVIEW / DIRECT REFUND MODAL */}
+      {refundModalInfo && typeof document !== "undefined" && createPortal(
+        <div
+          className="admin-modal-backdrop"
+          onMouseDown={e => {
+            if (e.target === e.currentTarget && !refundBusy) setRefundModal(null);
+          }}
+        >
+          <section className="admin-modal" role="dialog" aria-modal="true" aria-label="Xử lý hoàn tiền đơn hàng">
+            <header className="admin-modal-head">
+              <div>
+                <h3>
+                  {refundModalInfo.isReject
+                    ? "Từ chối yêu cầu hoàn tiền"
+                    : refundModalInfo.isDirect
+                      ? "Hoàn tiền trực tiếp đơn hàng"
+                      : "Duyệt & Thực hiện hoàn tiền"}
+                </h3>
+                <p>
+                  {refundModalInfo.title} · <code className="admin-mono">{refundModalInfo.code}</code> ·{" "}
+                  {refundModalInfo.userEmail}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="admin-modal-close"
+                disabled={refundBusy}
+                onClick={() => setRefundModal(null)}
+                aria-label="Đóng"
+              >
+                ×
+              </button>
+            </header>
+
+            <div className="admin-modal-body">
+              <div className="admin-balance-preview">
+                <span>Giá trị hoàn · Thu hồi credit</span>
+                <strong>
+                  {formatVnd(refundModalInfo.amountVnd)} · −
+                  {Math.min(refundModalInfo.curBal, refundModalInfo.creditsGrant).toLocaleString("vi-VN")} /{" "}
+                  {refundModalInfo.creditsGrant.toLocaleString("vi-VN")} cr (ví còn{" "}
+                  {refundModalInfo.curBal.toLocaleString("vi-VN")})
+                </strong>
+              </div>
+
+              {refundModalInfo.bankInfo && refundModalInfo.bankInfo.bank_account_no && (
+                <div className="admin-field">
+                  <label>Thông tin tài khoản nhận tiền hoàn của khách</label>
+                  <div className="admin-balance-preview">
+                    <span>
+                      {refundModalInfo.bankInfo.bank_name} ·{" "}
+                      <strong className="admin-mono">{refundModalInfo.bankInfo.bank_account_no}</strong> ·{" "}
+                      {refundModalInfo.bankInfo.bank_account_name}
+                    </span>
+                    <button
+                      type="button"
+                      className="admin-btn admin-btn-sm"
+                      onClick={() =>
+                        void handleCopyText(refundModalInfo.bankInfo!.bank_account_no, "số tài khoản")
+                      }
+                    >
+                      Chép STK
+                    </button>
+                  </div>
+                  <p className="admin-cell-sub">Lý do khách gửi: {refundModalInfo.bankInfo.reason}</p>
+                </div>
+              )}
+
+              {!refundModalInfo.isReject && (
+                <>
+                  {refundModalInfo.curBal < refundModalInfo.creditsGrant && (
+                    <div className="admin-notice error" role="alert">
+                      <label style={{ display: "flex", alignItems: "flex-start", gap: 8, cursor: "pointer" }}>
+                        <input
+                          type="checkbox"
+                          checked={refundForce}
+                          onChange={e => setRefundForce(e.target.checked)}
+                        />
+                        <span>
+                          Khách chỉ còn <strong>{refundModalInfo.curBal.toLocaleString("vi-VN")} credit</strong> (thiếu{" "}
+                          {(refundModalInfo.creditsGrant - refundModalInfo.curBal).toLocaleString("vi-VN")} credit so với
+                          đơn hàng). Xác nhận vẫn hoàn tiền và trừ số dư về 0.
+                        </span>
+                      </label>
+                    </div>
+                  )}
+
+                  <div className="admin-field">
+                    <label htmlFor="admin-refund-txref">Mã giao dịch hoàn tiền ngân hàng (tùy chọn)</label>
+                    <input
+                      id="admin-refund-txref"
+                      className="admin-input"
+                      type="text"
+                      value={refundTxRef}
+                      onChange={e => setRefundTxRef(e.target.value)}
+                      placeholder="VD: FT261213REFUND01 (sẽ hiển thị trên biên lai email)"
+                    />
+                  </div>
+
+                  <div className="admin-field">
+                    <label htmlFor="admin-refund-note">Ghi chú gửi khách hàng qua Email</label>
+                    <input
+                      id="admin-refund-note"
+                      className="admin-input"
+                      type="text"
+                      value={refundAdminNote}
+                      onChange={e => setRefundAdminNote(e.target.value)}
+                      placeholder="VD: Đã chuyển hoàn qua BIDV lúc 14:30"
+                    />
+                  </div>
+                </>
+              )}
+
+              {refundModalInfo.isReject && (
+                <div className="admin-field">
+                  <label htmlFor="admin-refund-reject-note">Lý do từ chối (bắt buộc — gửi qua Email)</label>
+                  <input
+                    id="admin-refund-reject-note"
+                    className="admin-input"
+                    type="text"
+                    value={refundAdminNote}
+                    onChange={e => setRefundAdminNote(e.target.value)}
+                    placeholder="VD: Tài khoản đã sử dụng gần hết credit của đơn hàng này"
+                  />
+                </div>
+              )}
+            </div>
+
+            <footer className="admin-modal-foot">
+              <button
+                type="button"
+                className="admin-btn admin-btn-ghost"
+                disabled={refundBusy}
+                onClick={() => setRefundModal(null)}
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                className={`admin-btn ${refundModalInfo.isReject ? "admin-btn-danger" : "admin-btn-primary"}`}
+                disabled={
+                  refundBusy ||
+                  (!refundModalInfo.isReject &&
+                    refundModalInfo.curBal < refundModalInfo.creditsGrant &&
+                    !refundForce)
+                }
+                onClick={() => void handleSubmitAdminRefund()}
+              >
+                {refundBusy
+                  ? "Đang xử lý..."
+                  : refundModalInfo.isReject
+                    ? "Xác nhận từ chối & Gửi mail"
+                    : "Xác nhận đã hoàn tiền & Gửi mail"}
               </button>
             </footer>
           </section>

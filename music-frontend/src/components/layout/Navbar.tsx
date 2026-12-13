@@ -3,7 +3,6 @@ import { useEffect, useState } from "react";
 
 import { loadAuthSession, subscribeAuthSession, type AuthUserSession } from "@/features/auth/api";
 import { api, type ProjectSummary } from "@/features/studio/api";
-import { useLang } from "@/i18n";
 import { playNavbarFeedback } from "./navbar-feedback";
 
 type WorkspaceNavbarProps = {
@@ -40,7 +39,6 @@ function ContentMark() {
 }
 
 export default function Navbar({ path, navigate, collapsed, onToggle, onAuth, projects }: WorkspaceNavbarProps) {
-  const [lang] = useLang();
   const projectList = Array.isArray(projects) ? projects : [];
   const isProject = path === "/projects" || path.startsWith("/p/");
   const isSongscription = path === "/songscription" || path.startsWith("/songscription/");
@@ -57,6 +55,15 @@ export default function Navbar({ path, navigate, collapsed, onToggle, onAuth, pr
     staleTime: 15_000,
     retry: false,
   });
+
+  const configQuery = useQuery({
+    queryKey: ["config"],
+    queryFn: api.config,
+    staleTime: 30_000,
+    retry: false,
+  });
+  const commercialSafe = Boolean(configQuery.data?.commercial_safe_mode);
+  const complianceLabel = configQuery.data?.compliance?.mode_label;
 
   const isAdmin =
     (authUser?.role || usageQuery.data?.user?.role || "").toUpperCase() === "ADMIN";
@@ -125,14 +132,14 @@ export default function Navbar({ path, navigate, collapsed, onToggle, onAuth, pr
     ) : (
       <>
         <nav className="studio-navigation" aria-label="Không gian âm nhạc">
-          <button className={path === "/" ? "active" : ""} aria-current={path === "/" ? "page" : undefined} onClick={() => navigate("/")}><b>＋</b><span>{lang === "en" ? "New transcription" : "Tạo bản nhạc mới"}</span></button>
+          <button className={path === "/" ? "active" : ""} aria-current={path === "/" ? "page" : undefined} onClick={() => navigate("/")}><b>＋</b><span>Tạo bản nhạc mới</span></button>
           <button className={path === "/piano" ? "active" : ""} aria-current={path === "/piano" ? "page" : undefined} onClick={() => navigate("/piano")}><b><PianoMark /></b><span>Piano</span></button>
           <button className={isSongscription ? "active" : ""} aria-current={isSongscription ? "page" : undefined} onClick={() => navigate("/songscription")}><b><SongscriptionMark /></b><span>Songscription</span></button>
           <div className="studio-nav-divider" />
-          <button className={isProject ? "active" : ""} aria-current={isProject ? "page" : undefined} onClick={() => navigate("/projects")}><b>♫</b><span>{lang === "en" ? "Projects" : "Dự án"}</span><em>{projectList.length}</em></button>
+          <button className={isProject ? "active" : ""} aria-current={isProject ? "page" : undefined} onClick={() => navigate("/projects")}><b>♫</b><span>Dự án</span><em>{projectList.length}</em></button>
         </nav>
         <div className="studio-recent">
-          <div className="studio-section-label">{lang === "en" ? "RECENT PROJECTS" : "DỰ ÁN GẦN ĐÂY"}</div>
+          <div className="studio-section-label">DỰ ÁN GẦN ĐÂY</div>
           {projectList.slice(0, 5).map(project => <button key={project.id} onClick={() => navigate(`/p/${encodeURIComponent(project.id)}`)} title={project.title}><i>♫</i><span>{project.title}</span></button>)}
           {!projectList.length && <p>Bản nhạc của bạn sẽ xuất hiện ở đây.</p>}
         </div>
@@ -140,6 +147,31 @@ export default function Navbar({ path, navigate, collapsed, onToggle, onAuth, pr
     )}
 
     <div className="studio-sidebar-bottom">
+      {!collapsed && !isAdmin && (
+        <button
+          type="button"
+          className="studio-landing-link"
+          onClick={() => navigate("/landing")}
+          title="Mở trang đích giới thiệu dịch vụ Harmony Auralis"
+        >
+          <span>Trang giới thiệu</span>
+          <span aria-hidden="true">↗</span>
+        </button>
+      )}
+      {!collapsed && configQuery.data && (
+        <div
+          className={`studio-compliance-pill ${commercialSafe ? "is-commercial" : "is-research"}`}
+          title={
+            complianceLabel ||
+            (commercialSafe
+              ? "Commercial-Safe: chỉ dùng mã nguồn & trọng số hợp pháp thương mại"
+              : "Research Prototype: bao gồm trọng số nghiên cứu CC BY-NC 4.0")
+          }
+        >
+          <span className="studio-compliance-dot" aria-hidden="true" />
+          <span>{commercialSafe ? "Chế độ Thương mại" : "Bản thử nghiệm"}</span>
+        </div>
+      )}
       <button
         className={`studio-profile ${isProfileRoute ? "active" : ""}`}
         aria-current={isProfileRoute ? "page" : undefined}
@@ -154,7 +186,7 @@ export default function Navbar({ path, navigate, collapsed, onToggle, onAuth, pr
       >
         <span className="studio-avatar">{avatarChar}</span>
         <span>
-          {authUser ? authUser.email.split("@")[0] : (lang === "en" ? "Sign in" : "Đăng nhập")}
+          {authUser ? authUser.email.split("@")[0] : "Đăng nhập"}
           <small>
             {authUser
               ? isAdmin
@@ -162,7 +194,7 @@ export default function Navbar({ path, navigate, collapsed, onToggle, onAuth, pr
                 : creditsBalance != null
                   ? `${creditsBalance} credit`
                   : (planName || "Hồ sơ & Cài đặt")
-              : (lang === "en" ? "Create free account" : "Tạo tài khoản miễn phí")}
+              : "Tạo tài khoản miễn phí"}
           </small>
         </span>
         <b>{authUser ? "⚙" : "⌄"}</b>

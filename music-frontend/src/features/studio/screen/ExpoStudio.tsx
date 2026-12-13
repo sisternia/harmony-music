@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter, type Href } from "expo-router";
 import { StrictMode, useEffect, useState } from "react";
+import "../../../styles/fonts.css";
 import "../../../styles/theme.css";
 import { API_VERSION, api, configureApiBase } from "../api";
 import { loadAuthSession, subscribeAuthSession, type AuthUserSession } from "../../auth/api";
@@ -80,7 +81,10 @@ function App({ path }: { path: string }) {
           <Library
             path={path}
             navigate={navigate}
-            youtubeSupported={config.data?.api_version === API_VERSION}
+            youtubeSupported={
+              config.data?.api_version === API_VERSION && config.data?.youtube_import_allowed !== false
+            }
+            commercialSafe={Boolean(config.data?.commercial_safe_mode)}
             isVisible={!pid}
           />
         </div>

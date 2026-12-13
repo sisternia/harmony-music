@@ -10,7 +10,9 @@ import {
   type AdminPublicShareRecord,
   type AdminUsageAnalytics,
   type Config,
+  type PaymentOrder,
   type ProjectSummary,
+  type RefundRequestRecord,
   type StudioJob,
   type UsageJobLog,
 } from "@/features/studio/api";
@@ -48,7 +50,9 @@ export type {
   AdminPublicShareRecord,
   AdminUsageAnalytics,
   Config,
+  PaymentOrder,
   ProjectSummary,
+  RefundRequestRecord,
   StudioJob,
   UsageJobLog,
 };
@@ -124,6 +128,17 @@ export const adminApi = {
   getAnalytics: () => api.adminUsage(),
   topupWallet: (userId: number, payload: { add_credits: number; plan?: WalletPlan; email?: string }) =>
     api.adminTopupWallet(userId, payload),
+  listRefunds: (status?: string) => api.adminListRefunds(status),
+  approveRefund: (
+    refundId: number,
+    payload: { admin_note?: string; refund_tx_ref?: string; force_if_insufficient_credits?: boolean },
+  ) => api.adminApproveRefund(refundId, payload),
+  rejectRefund: (refundId: number, payload: { admin_note: string }) =>
+    api.adminRejectRefund(refundId, payload),
+  directRefundOrder: (
+    orderCode: string,
+    payload: { admin_note?: string; refund_tx_ref?: string; force_if_insufficient_credits?: boolean },
+  ) => api.adminDirectRefundOrder(orderCode, payload),
   listJobs: () => api.jobs(),
   cancelJob: (jobId: string) => api.cancelJob(jobId),
   listProjects: () => api.projects(),

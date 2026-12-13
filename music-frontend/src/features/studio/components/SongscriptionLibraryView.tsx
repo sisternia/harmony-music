@@ -121,9 +121,9 @@ export function SongscriptionLibraryView({
       {/* Library Header */}
       <header className="ss-lib-header">
         <div className="ss-lib-title-block">
-          <span className="studio-eyebrow">HARMONY AURALIS · LYRICS LIBRARY</span>
+          <span className="studio-eyebrow">HARMONY AURALIS · THƯ VIỆN LỜI BÀI HÁT</span>
           <h1>
-            Songscription — <em>Thư viện lời bài hát AI</em>
+            Songscription — <em>Thư viện lời bài hát</em>
           </h1>
           <p className="ss-lib-subtitle">
             Quản lý, tìm kiếm và rà soát toàn bộ các phiên trích xuất lời bài hát đã lưu.
@@ -148,7 +148,7 @@ export function SongscriptionLibraryView({
                 type="search"
                 value={search}
                 onChange={e => setSearch(e.target.value)}
-                placeholder="Tìm theo tên bài hát, Project liên kết hoặc ngôn ngữ…"
+                placeholder="Tìm theo tên bài hát, dự án liên kết hoặc ngôn ngữ…"
               />
             </label>
 
@@ -281,7 +281,7 @@ export function SongscriptionLibraryView({
                           title={item.language_name ? `Ngôn ngữ: ${item.language_name}` : undefined}
                         >
                           {linkedProjectTitle
-                            ? `Project: ${linkedProjectTitle}`
+                            ? `Dự án: ${linkedProjectTitle}`
                             : item.source_kind === "youtube"
                               ? "YouTube"
                               : "Tệp tải lên"}

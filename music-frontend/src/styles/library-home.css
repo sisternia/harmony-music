@@ -2108,8 +2108,7 @@
   font-weight: 600;
 }
 
-.cover-home .songscription-align-box textarea,
-.project-lyrics-align-drawer textarea {
+.cover-home .songscription-align-box textarea {
   width: 100%;
   resize: vertical;
   padding: 9px 11px;
@@ -2387,87 +2386,80 @@
   border-color: color-mix(in srgb, var(--danger) 28%, var(--line));
 }
 
-/* Per-Project AI Lyrics Panel inside Studio.tsx */
-.project-lyrics-card {
+/* Quick entry to marketing landing page */
+.studio-landing-link {
   display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--panel);
-  box-shadow: var(--shadow-sm);
-  overflow: hidden;
-  margin-bottom: 14px;
-}
-
-.project-lyrics-card.empty {
   align-items: center;
-  justify-content: center;
-  padding: 40px 24px;
-  text-align: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 7px 10px;
+  margin-bottom: 6px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--panel);
   color: var(--text-2);
-  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 0.16s ease, border-color 0.16s ease, background 0.16s ease;
 }
 
-.project-lyrics-card.empty h3 {
-  margin: 4px 0 0;
-  color: var(--text);
-  font-size: 19px;
+.studio-landing-link:hover {
+  color: var(--accent);
+  border-color: var(--line-strong);
+  background: var(--rose-soft);
 }
 
-.project-lyrics-card.empty p {
-  max-width: 500px;
-  margin: 0;
-  line-height: 1.6;
+/* Compliance Badge & Banner (P0-04 COMMERCIAL_SAFE_MODE) */
+.studio-compliance-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-size: 11.5px;
+  font-weight: 600;
 }
 
-.project-lyrics-controls {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--line);
-  background: var(--bg-2);
+.studio-compliance-pill.is-commercial {
+  border-color: var(--ok);
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.studio-compliance-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: currentColor;
   flex-shrink: 0;
 }
 
-.project-lyrics-controls-top {
+.commercial-safe-banner {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.project-lyrics-select {
-  height: 32px;
-  padding: 4px 9px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--panel);
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--ok);
+  background: var(--ok-soft);
   color: var(--text);
   font-size: 12.5px;
+  line-height: 1.45;
+  text-align: left;
 }
 
-.project-lyrics-vocal-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 9px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--panel);
-  color: var(--text);
+.commercial-safe-banner strong {
+  color: var(--ok);
   font-size: 12px;
-  cursor: pointer;
-}
-
-.project-lyrics-vocal-toggle input {
-  accent-color: var(--accent);
-}
-
-.project-lyrics-align-drawer {
-  padding-top: 4px;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
 }
 
 /* ============================================================

@@ -84,12 +84,14 @@ export function Songscription({
   navigate,
   projects,
   youtubeSupported,
+  commercialSafe = false,
   isActiveView = true,
 }: {
   path: string;
   navigate: (to: string) => void;
   projects: ProjectSummary[];
   youtubeSupported: boolean;
+  commercialSafe?: boolean;
   isActiveView?: boolean;
 }) {
   const qc = useQueryClient();
@@ -1437,7 +1439,13 @@ export function Songscription({
             projects={projects}
             models={models}
             vocalAvailable={vocalAvailable}
-            youtubeSupported={youtubeSupported}
+            youtubeSupported={youtubeSupported && listQuery.data?.youtube_import_allowed !== false}
+            commercialSafe={commercialSafe || Boolean(listQuery.data?.commercial_safe_mode)}
+            quota={listQuery.data?.quota}
+            onOpenBilling={() => {
+              closeCreateModal();
+              navigate("/profile?tab=billing");
+            }}
             onClose={closeCreateModal}
             onCreated={created => void handleCreated(created)}
           />

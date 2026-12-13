@@ -32,6 +32,176 @@ export type ModelEntry = {
 // cover_studio/app.py の API_VERSION と同じにする (違えばサーバが古い)
 export const API_VERSION = 5;
 
+export type ComplianceProfile = {
+  commercial_safe_mode: boolean;
+  mode: "commercial_safe" | "research_prototype";
+  mode_label: string;
+  youtube_import_allowed: boolean;
+  nc_weights_allowed: boolean;
+  features: {
+    byo_midi_projects: boolean;
+    byo_audio_songscription: boolean;
+    inline_midi_editor: boolean;
+    adaptive_difficulty_fingering: boolean;
+    instant_sheet_music: boolean;
+    piano_coach_and_share: boolean;
+    audio_to_piano_nc: boolean;
+    ai_cover_generation_nc: boolean;
+    ai_gpu_score_nc: boolean;
+    youtube_import: boolean;
+  };
+  licenses: Record<string, string>;
+};
+
+export type CreditPricingMeta = {
+  tier_unit_sec: number;
+  tier_unit_min: number;
+  max_tier: number;
+  duration_scaled_kinds: string[];
+  costs: Record<string, number>;
+  generate_per_take: number;
+};
+
+export type CreditEstimate = {
+  kind: string;
+  count: number;
+  base_credits: number;
+  duration_sec: number | null;
+  duration_tier: number;
+  tier_unit_sec: number;
+  scales_with_duration: boolean;
+  credits: number;
+  explanation: string;
+};
+
+export type PlanEntitlements = {
+  plan: "free" | "pro" | "academy" | string;
+  label: string;
+  monthly_credits: number;
+  queue_priority: number;
+  queue_label: string;
+  priority_queue: boolean;
+  max_takes_per_batch: number;
+  max_public_shares: number | null;
+  max_songscriptions: number | null;
+  storage_quota_mb: number;
+  batch_four_levels: boolean;
+  commercial_license: boolean;
+  plan_expires_at?: string | null;
+  is_admin?: boolean;
+};
+
+export type BillingCatalogItem = {
+  sku: string;
+  kind: "plan" | "pack";
+  plan: string | null;
+  billing_cycle: "monthly" | "yearly" | "once";
+  duration_days?: number;
+  title: string;
+  subtitle: string;
+  credits: number;
+  amount_vnd: number;
+  badge: string | null;
+  popular: boolean;
+};
+
+export type BillingGatewayInfo = {
+  active_provider?: "payos" | "vietqr" | "sandbox" | string;
+  payos_configured?: boolean;
+  vietqr_configured: boolean;
+  webhook_configured: boolean;
+  sandbox_enabled: boolean;
+  bank_id: string;
+  account_no: string;
+  account_name: string;
+  template: string;
+  currency: string;
+};
+
+export type BillingCatalogResponse = {
+  items: BillingCatalogItem[];
+  gateway: BillingGatewayInfo;
+  credit_pricing: CreditPricingMeta;
+  plan_entitlements?: Record<string, PlanEntitlements>;
+};
+
+export type PaymentOrder = {
+  order_code: string;
+  user_id: number;
+  user_email: string;
+  sku: string;
+  item_kind: "plan" | "pack";
+  title: string;
+  plan_grant: string | null;
+  credits_grant: number;
+  amount_vnd: number;
+  provider: string;
+  status: "pending" | "paid" | "cancelled" | "expired" | "refunded";
+  transfer_content: string;
+  qr_url: string;
+  payos_order_code?: number | null;
+  payment_link_id?: string;
+  checkout_url?: string;
+  qr_code?: string;
+  provider_tx_id?: string | null;
+  created_at: string;
+  paid_at?: string | null;
+  expires_at: string;
+  bank_id?: string;
+  account_no?: string;
+  account_name?: string;
+  sandbox_enabled?: boolean;
+  vietqr_configured?: boolean;
+  payos_configured?: boolean;
+  refund_status?: "pending" | "approved" | "rejected" | null;
+  refund_request_id?: number | null;
+  refund_reason?: string | null;
+  refund_admin_note?: string | null;
+  refund_tx_ref?: string | null;
+};
+
+export type RefundRequestRecord = {
+  id: number;
+  order_code: string;
+  user_id: number;
+  user_email: string;
+  order_title: string;
+  item_kind: "plan" | "pack" | string;
+  plan_grant?: string | null;
+  amount_vnd: number;
+  credits_grant: number;
+  reason: string;
+  bank_name: string;
+  bank_account_no: string;
+  bank_account_name: string;
+  status: "pending" | "approved" | "rejected";
+  admin_id?: number | null;
+  admin_email?: string;
+  admin_note?: string;
+  refund_tx_ref?: string;
+  credits_reclaimed: number;
+  plan_reverted_to?: string | null;
+  created_at: string;
+  reviewed_at?: string | null;
+  current_credits_balance: number;
+  current_plan: string;
+  can_full_reclaim: boolean;
+  shortfall_credits: number;
+};
+
+export type WalletTransaction = {
+  id: number;
+  user_id?: number;
+  user_email?: string;
+  tx_type: "signup_bonus" | "purchase" | "job_charge" | "job_refund" | "admin_adjust" | string;
+  credits_delta: number;
+  balance_after: number;
+  amount_vnd: number;
+  reference_id: string;
+  note: string;
+  created_at: string;
+};
+
 export type Config = {
   models: ModelEntry[];
   // 楽譜化のモデル (先頭が既定)
@@ -44,6 +214,12 @@ export type Config = {
   api_version?: number;
   auth_required?: boolean;
   compute_backend?: string;
+  storage_backend?: string;
+  storage_bucket?: string | null;
+  commercial_safe_mode?: boolean;
+  youtube_import_allowed?: boolean;
+  compliance?: ComplianceProfile;
+  credit_pricing?: CreditPricingMeta;
 };
 
 export type UsageJobLog = {
@@ -57,6 +233,8 @@ export type UsageJobLog = {
   credits_charged: number;
   credits_refunded: number;
   duration_sec: number;
+  audio_duration_sec?: number;
+  duration_tier?: number;
   estimated_cost_usd: number;
   created_at: string;
   finished_at?: string | null;
@@ -86,16 +264,20 @@ export type UserUsageSummary = {
     user_id?: number;
     email?: string;
     plan: string;
+    plan_expires_at?: string | null;
     credits_balance: number;
     credits_used: number;
   };
+  entitlements?: PlanEntitlements;
   stats?: {
     total_jobs: number;
     total_gpu_sec: number;
     total_cost_usd: number;
   };
   credit_costs: Record<string, number>;
+  credit_pricing?: CreditPricingMeta;
   recent_jobs: UsageJobLog[];
+  recent_transactions?: WalletTransaction[];
 };
 
 export type AdminPublicShareRecord = {
@@ -130,12 +312,30 @@ export type AdminUsageAnalytics = {
     net_credits_consumed: number;
     active_wallets: number;
   };
+  revenue_summary?: {
+    total_orders: number;
+    paid_orders: number;
+    pending_orders: number;
+    refunded_orders?: number;
+    pending_refunds?: number;
+    total_revenue_vnd: number;
+    total_refunded_vnd?: number;
+    total_revenue_usd: number;
+    total_credits_sold: number;
+    estimated_cogs_vnd: number;
+    gross_margin_vnd: number;
+    gross_margin_pct: number | null;
+  };
   rates_usd_per_hour: Record<string, number>;
   credit_costs: Record<string, number>;
+  credit_pricing?: CreditPricingMeta;
   breakdown_by_kind: { job_kind: string; jobs: number; completed: number; total_sec: number; total_cost_usd: number }[];
   breakdown_by_backend: { compute_backend: string; jobs: number; total_sec: number; total_cost_usd: number }[];
   wallets: { user_id: number; email: string; plan: string; credits_balance: number; credits_used: number; updated_at: string }[];
   recent_logs: UsageJobLog[];
+  recent_orders?: PaymentOrder[];
+  refund_requests?: RefundRequestRecord[];
+  recent_transactions?: WalletTransaction[];
   practice_summary?: {
     total_sessions: number;
     avg_score: number;
@@ -355,6 +555,20 @@ export type AdaptiveArrangeApplyResponse = {
   };
 };
 
+export type AdaptiveArrangeBatchResponse = {
+  project: ProjectDetail;
+  count: number;
+  created_takes: {
+    id: string;
+    name: string;
+    level: DifficultyLevel;
+    grade_label: string;
+    difficulty_score: number;
+    ergonomic_score: number;
+    target_key: string;
+  }[];
+};
+
 export type TakeFingeringResponse = {
   take_id: string;
   hand_size: HandSize;
@@ -432,19 +646,6 @@ export type Transcribe = {
   log?: string[];
 };
 
-export type ProjectLyricsSummary = {
-  state: "idle" | "queued" | "running" | "done" | "error" | "cancelled";
-  mode?: "extract" | "align";
-  language?: string | null;
-  language_name?: string | null;
-  segment_count?: number;
-  error?: string | null;
-  job?: string;
-  progress?: number | null;
-  message?: string;
-  updated?: string | null;
-};
-
 export type ProjectDetail = {
   id: string;
   title: string;
@@ -452,7 +653,6 @@ export type ProjectDetail = {
   audio: string | null;
   source: { origin: string; created: string } | null;
   transcribe: Transcribe | null;
-  lyrics?: ProjectLyricsSummary | null;
   takes: Take[];
   busy: boolean;
 };
@@ -466,7 +666,6 @@ export type ProjectSummary = {
   audio: string | null;
   has_source: boolean;
   transcribe: Transcribe | null;
-  lyrics?: ProjectLyricsSummary | null;
   takes: number;
   favorites: number;
   busy: boolean;
@@ -559,8 +758,16 @@ export type MidiRepairDiffNote = {
   orig_onset: number;
   orig_duration: number;
   orig_pitch: number;
-  status: "kept" | "modified" | "removed" | "manual_deleted";
+  status: "kept" | "modified" | "removed" | "manual_deleted" | "manual_added";
   reasons: string[];
+};
+
+export type MidiRepairManualAdd = {
+  idx: number;
+  onset: number;
+  duration: number;
+  pitch: number;
+  velocity: number;
 };
 
 export type MidiRepairPreviewResponse = {
@@ -574,6 +781,7 @@ export type MidiRepairPreviewResponse = {
     kept_count: number;
     modified_count: number;
     removed_count: number;
+    added_count?: number;
     actions: {
       ghosts_removed: number;
       overlaps_fixed: number;
@@ -582,6 +790,7 @@ export type MidiRepairPreviewResponse = {
       notes_quantized: number;
       velocities_balanced: number;
       pedals_cleaned: number;
+      manual_added?: number;
       manual_edits: number;
     };
     notes: MidiRepairDiffNote[];
@@ -786,6 +995,14 @@ export type SongscriptionItem = {
 export type SongscriptionsResponse = {
   models: { id: string; label: string }[];
   vocal_isolation_available: boolean;
+  youtube_import_allowed?: boolean;
+  commercial_safe_mode?: boolean;
+  quota?: {
+    used: number;
+    limit: number | null;
+    plan: string;
+    label: string;
+  };
   items: SongscriptionItem[];
 };
 
@@ -807,35 +1024,6 @@ export type RetranscribeFlaggedResponse = {
   improved_count: number;
   auto_resolved_count: number;
   results: RetranscribeLineResult[];
-};
-
-export type ProjectLyricsResponse = {
-  project_id: string;
-  title: string;
-  has_audio: boolean;
-  state: "idle" | "queued" | "running" | "done" | "error" | "cancelled";
-  mode: "extract" | "align";
-  error: string | null;
-  requested_language?: string;
-  model?: string;
-  isolate_vocals?: boolean;
-  language: string | null;
-  language_name: string | null;
-  language_confidence: number | null;
-  detected_languages: SongscriptionDetectedLanguage[];
-  vocal_isolated: boolean;
-  vocal_cached: boolean;
-  alignment_method: "word" | "line" | null;
-  segment_count: number;
-  duration: number | null;
-  updated: string | null;
-  job?: string;
-  progress?: number | null;
-  message?: string;
-  log?: string[];
-  models: { id: string; label: string }[];
-  vocal_isolation_available: boolean;
-  transcript: SongscriptionTranscript | null;
 };
 
 export type LiveStem = { stem: string; duration: number; pos: number; done: boolean };
@@ -987,6 +1175,7 @@ export const api = {
       manual_deletes?: number[];
       manual_keeps?: number[];
       manual_updates?: MidiRepairManualUpdate[];
+      manual_adds?: MidiRepairManualAdd[];
     },
   ) => request<MidiRepairPreviewResponse>(`${p(pid)}/midi-repair/preview`, json("POST", body)),
   applyMidiRepair: (
@@ -1000,6 +1189,7 @@ export const api = {
       manual_deletes?: number[];
       manual_keeps?: number[];
       manual_updates?: MidiRepairManualUpdate[];
+      manual_adds?: MidiRepairManualAdd[];
     },
   ) => request<MidiRepairApplyResponse>(`${p(pid)}/midi-repair/apply`, json("POST", body)),
   revertMidiRepair: (pid: string, body: { target: "take" | "source"; take_id?: string | null }) =>
@@ -1038,6 +1228,15 @@ export const api = {
       name?: string;
     },
   ) => request<AdaptiveArrangeApplyResponse>(`${p(pid)}/adaptive-difficulty/apply`, json("POST", body)),
+  applyAdaptiveDifficultyBatch: (
+    pid: string,
+    body: {
+      target: "take" | "source";
+      take_id?: string | null;
+      hand_size: HandSize;
+      include_fingering?: boolean;
+    },
+  ) => request<AdaptiveArrangeBatchResponse>(`${p(pid)}/adaptive-difficulty/batch`, json("POST", body)),
   scoreXml: async (pid: string, tid: string, opts?: { fingering?: boolean; handSize?: HandSize }) => {
     const qs = new URLSearchParams();
     if (opts?.fingering !== undefined) qs.set("fingering", opts.fingering ? "true" : "false");
@@ -1053,18 +1252,6 @@ export const api = {
   createStyle: (body: { name: string; model: string | null }) => request<Style>("/api/styles", json("POST", body)),
   renameStyle: (sid: string, name: string) => request<Style>(`/api/styles/${sid}`, json("PATCH", { name })),
   deleteStyle: (sid: string) => request<void>(`/api/styles/${sid}`, { method: "DELETE" }),
-  projectLyrics: (pid: string) => request<ProjectLyricsResponse>(`${p(pid)}/lyrics`),
-  extractProjectLyrics: (
-    pid: string,
-    body: { language: string; model: string; isolate_vocals: boolean; force_separate?: boolean },
-  ) => request<ProjectLyricsResponse>(`${p(pid)}/lyrics/extract`, json("POST", body)),
-  alignProjectLyrics: (
-    pid: string,
-    body: { lyrics_text: string; language: string; model: string; isolate_vocals: boolean },
-  ) => request<ProjectLyricsResponse>(`${p(pid)}/lyrics/align`, json("POST", body)),
-  saveProjectLyrics: (pid: string, segments: SongscriptionSegment[]) =>
-    request<ProjectLyricsResponse>(`${p(pid)}/lyrics`, json("PUT", { segments })),
-  deleteProjectLyrics: (pid: string) => request<void>(`${p(pid)}/lyrics`, { method: "DELETE" }),
   songscriptions: () => request<SongscriptionsResponse>("/api/songscriptions"),
   songscription: (sid: string) => request<SongscriptionItem>(`/api/songscriptions/${encodeURIComponent(sid)}`),
   createSongscription: (form: FormData) =>
@@ -1090,11 +1277,60 @@ export const api = {
   jobs: () => request<StudioJob[]>("/api/jobs"),
   cancelJob: (jobId: string) => request<unknown>(`/api/jobs/${jobId}`, { method: "DELETE" }),
   myUsage: () => request<UserUsageSummary>("/api/usage/me"),
+  estimateCredits: (kind: string, opts?: { count?: number; durationSec?: number | null }) => {
+    const qs = new URLSearchParams({ kind });
+    if (opts?.count != null) qs.set("count", String(opts.count));
+    if (opts?.durationSec != null && opts.durationSec > 0) qs.set("duration_sec", String(opts.durationSec));
+    return request<CreditEstimate>(`/api/usage/estimate?${qs.toString()}`);
+  },
+  billingCatalog: () => request<BillingCatalogResponse>("/api/billing/catalog"),
+  createBillingOrder: (sku: string) => request<PaymentOrder>("/api/billing/orders", json("POST", { sku })),
+  listBillingOrders: (limit = 20) => request<{ orders: PaymentOrder[] }>(`/api/billing/orders?limit=${limit}`),
+  getBillingOrder: (orderCode: string) =>
+    request<PaymentOrder>(`/api/billing/orders/${encodeURIComponent(orderCode)}`),
+  syncPayosOrder: (payosOrderCode: number) =>
+    request<PaymentOrder>(`/api/billing/orders/sync-payos/${encodeURIComponent(String(payosOrderCode))}`, {
+      method: "POST",
+    }),
+  cancelBillingOrder: (orderCode: string) =>
+    request<PaymentOrder>(`/api/billing/orders/${encodeURIComponent(orderCode)}/cancel`, { method: "POST" }),
+  simulateBillingOrderPaid: (orderCode: string) =>
+    request<{ order: PaymentOrder; wallet: UserUsageSummary["wallet"]; transaction?: WalletTransaction; already_paid: boolean }>(
+      `/api/billing/orders/${encodeURIComponent(orderCode)}/simulate-paid`,
+      { method: "POST" },
+    ),
+  listWalletTransactions: (limit = 40) =>
+    request<{ transactions: WalletTransaction[] }>(`/api/billing/transactions?limit=${limit}`),
+  createRefundRequest: (
+    orderCode: string,
+    body: { reason: string; bank_name: string; bank_account_no: string; bank_account_name: string },
+  ) => request<RefundRequestRecord>(`/api/billing/orders/${encodeURIComponent(orderCode)}/refund-request`, json("POST", body)),
+  listMyRefunds: (limit = 30) => request<{ refunds: RefundRequestRecord[] }>(`/api/billing/refunds?limit=${limit}`),
   myStorage: () => request<MyStorageUsage>("/api/storage/me"),
-  myShares: () => request<{ shares: AdminPublicShareRecord[] }>("/api/shares/me"),
+  myShares: () => request<{ shares: AdminPublicShareRecord[]; limit?: number | null; plan?: string }>("/api/shares/me"),
   adminUsage: () => request<AdminUsageAnalytics>("/api/admin/usage"),
   adminTopupWallet: (userId: number, body: { add_credits: number; plan?: string; email?: string }) =>
     request<UserUsageSummary["wallet"]>(`/api/admin/wallets/${userId}/credits`, json("POST", body)),
+  adminListRefunds: (status?: string) =>
+    request<{ refunds: RefundRequestRecord[] }>(`/api/admin/refunds${status ? `?status=${encodeURIComponent(status)}` : ""}`),
+  adminApproveRefund: (
+    refundId: number,
+    body: { admin_note?: string; refund_tx_ref?: string; force_if_insufficient_credits?: boolean },
+  ) =>
+    request<{ order: PaymentOrder; wallet: UserUsageSummary["wallet"]; refund: RefundRequestRecord }>(
+      `/api/admin/refunds/${refundId}/approve`,
+      json("POST", body),
+    ),
+  adminRejectRefund: (refundId: number, body: { admin_note: string }) =>
+    request<RefundRequestRecord>(`/api/admin/refunds/${refundId}/reject`, json("POST", body)),
+  adminDirectRefundOrder: (
+    orderCode: string,
+    body: { admin_note?: string; refund_tx_ref?: string; force_if_insufficient_credits?: boolean },
+  ) =>
+    request<{ order: PaymentOrder; wallet: UserUsageSummary["wallet"]; refund: RefundRequestRecord }>(
+      `/api/admin/orders/${encodeURIComponent(orderCode)}/refund`,
+      json("POST", body),
+    ),
   savePracticeSession: (body: {
     project_id?: string;
     take_id?: string;

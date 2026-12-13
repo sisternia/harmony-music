@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type ProjectSummary, type SongscriptionItem } from "../api";
+import { estimateJobCreditsLocal, probeAudioFileDuration } from "../utils/credits";
 import { LANGUAGE_OPTIONS, stripImportedLyricsFormat } from "../utils/lyricsUtils";
 import {
   DEFAULT_SONGSCRIPTION_MODEL_ID,
@@ -19,6 +20,14 @@ export type SongscriptionCreateModalProps = {
   models: { id: string; label: string }[];
   vocalAvailable: boolean;
   youtubeSupported: boolean;
+  commercialSafe?: boolean;
+  quota?: {
+    used: number;
+    limit: number | null;
+    plan: string;
+    label: string;
+  };
+  onOpenBilling?: () => void;
   onClose: () => void;
   onCreated: (created: SongscriptionItem) => void;
 };
@@ -29,6 +38,9 @@ export function SongscriptionCreateModal({
   models,
   vocalAvailable,
   youtubeSupported,
+  commercialSafe = false,
+  quota,
+  onOpenBilling,
   onClose,
   onCreated,
 }: SongscriptionCreateModalProps) {
@@ -39,6 +51,7 @@ export function SongscriptionCreateModal({
   const [processMode, setProcessMode] = useState<"extract" | "align">("extract");
   const [projectId, setProjectId] = useState("");
   const [file, setFile] = useState<File | null>(null);
+  const [fileDuration, setFileDuration] = useState<number | null>(null);
   const [youtube, setYoutube] = useState("");
   const [customTitle, setCustomTitle] = useState("");
   const [userLyricsText, setUserLyricsText] = useState("");
@@ -135,6 +148,8 @@ export function SongscriptionCreateModal({
       return;
     }
     setFile(candidate);
+    setFileDuration(null);
+    void probeAudioFileDuration(candidate).then(dur => setFileDuration(dur));
     setYoutube("");
     setCustomTitle(candidate.name.replace(/\.[^.]+$/, ""));
     setFormError("");
@@ -254,7 +269,9 @@ export function SongscriptionCreateModal({
         <span className="ss-create-eyebrow">HARMONY AURALIS · SONGSCRIPTION AI</span>
         <h2 id="ss-create-heading">Tạo Songscription mới</h2>
         <p className="ss-create-intro">
-          Chọn một bản thu hoặc video YouTube. AI sẽ trích xuất lời bài hát để bạn nghe và rà soát.
+          {commercialSafe
+            ? "Tải tệp âm thanh hợp pháp của bạn (MP3/WAV/FLAC). Hệ thống sẽ tự động tách lời bài hát và đồng bộ từng chữ."
+            : "Chọn một bản thu hoặc video YouTube. Hệ thống sẽ trích xuất lời bài hát để bạn nghe và rà soát."}
         </p>
 
         <form aria-busy={submitting} onSubmit={e => { e.preventDefault(); void handleSubmit(); }}>
@@ -268,7 +285,7 @@ export function SongscriptionCreateModal({
                 aria-selected={sourceTab === "media"}
                 onClick={() => { setSourceTab("media"); setFormError(""); }}
               >
-                Âm thanh / YouTube
+                {commercialSafe ? "Tệp âm thanh" : "Âm thanh / YouTube"}
               </button>
               <button
                 id="ss-create-project-tab"
@@ -278,7 +295,7 @@ export function SongscriptionCreateModal({
                 aria-selected={sourceTab === "project"}
                 onClick={() => { setSourceTab("project"); setFormError(""); }}
               >
-                Từ Projects ({audioProjects.length})
+                Từ dự án ({audioProjects.length})
               </button>
             </div>
 
@@ -309,44 +326,48 @@ export function SongscriptionCreateModal({
                     onChange={e => { chooseFile(e.target.files?.[0]); e.target.value = ""; }}
                   />
                 </label>
-                <label className="youtube-field ss-create-youtube" htmlFor="ss-youtube-input">
-                  <svg viewBox="0 0 28 20" aria-hidden="true">
-                    <rect width="28" height="20" rx="5" fill="currentColor" />
-                    <path d="m11 5 8 5-8 5z" fill="var(--on-accent)" />
-                  </svg>
-                  <input
-                    id="ss-youtube-input"
-                    type="text"
-                    inputMode="url"
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    value={youtube}
-                    aria-label="Link YouTube"
-                    placeholder="Dán link YouTube tại đây"
-                    onChange={e => {
-                      setYoutube(e.target.value);
-                      if (e.target.value.trim()) {
-                        if (file && customTitle === file.name.replace(/\.[^.]+$/, "")) setCustomTitle("");
-                        setFile(null);
-                      }
-                      setFormError("");
-                    }}
-                  />
-                </label>
-                {!youtubeSupported && youtube.trim() && (
-                  <p className="ss-create-warning">Backend hiện tại chưa hỗ trợ YouTube. Hãy khởi động lại backend mới nhất.</p>
+                {!commercialSafe && (
+                  <>
+                    <label className="youtube-field ss-create-youtube" htmlFor="ss-youtube-input">
+                      <svg viewBox="0 0 28 20" aria-hidden="true">
+                        <rect width="28" height="20" rx="5" fill="currentColor" />
+                        <path d="m11 5 8 5-8 5z" fill="var(--on-accent)" />
+                      </svg>
+                      <input
+                        id="ss-youtube-input"
+                        type="text"
+                        inputMode="url"
+                        autoCapitalize="none"
+                        spellCheck={false}
+                        value={youtube}
+                        aria-label="Link YouTube"
+                        placeholder="Dán link YouTube tại đây"
+                        onChange={e => {
+                          setYoutube(e.target.value);
+                          if (e.target.value.trim()) {
+                            if (file && customTitle === file.name.replace(/\.[^.]+$/, "")) setCustomTitle("");
+                            setFile(null);
+                          }
+                          setFormError("");
+                        }}
+                      />
+                    </label>
+                    {!youtubeSupported && youtube.trim() && (
+                      <p className="ss-create-warning">Backend hiện tại chưa hỗ trợ YouTube. Hãy khởi động lại backend mới nhất.</p>
+                    )}
+                  </>
                 )}
               </div>
             ) : (
               <div className="ss-create-project-panel" id="ss-create-project-panel" role="tabpanel" aria-labelledby="ss-create-project-tab">
                 <label className="ss-create-field" htmlFor="ss-project-select">
-                  <span>Chọn bài hát từ Projects</span>
+                  <span>Chọn bài hát từ dự án</span>
                   <select id="ss-project-select" value={projectId} disabled={!audioProjects.length} onChange={e => { setProjectId(e.target.value); setFormError(""); }}>
-                    <option value="">{audioProjects.length ? "Chọn bài hát có âm thanh gốc" : "Chưa có Project chứa âm thanh gốc"}</option>
+                    <option value="">{audioProjects.length ? "Chọn bài hát có âm thanh gốc" : "Chưa có dự án nào chứa âm thanh gốc"}</option>
                     {audioProjects.map(project => <option key={project.id} value={project.id}>{project.title}</option>)}
                   </select>
                 </label>
-                <p>Tái sử dụng bản thu trong Project, không cần tải file lên lần nữa.</p>
+                <p>Tái sử dụng bản thu trong dự án đã lưu, không cần tải tệp lên lần nữa.</p>
               </div>
             )}
 
@@ -393,15 +414,50 @@ export function SongscriptionCreateModal({
                 </label>
                 <label className="ss-create-vocals">
                   <input type="checkbox" checked={isolateVocals && vocalAvailable} disabled={!vocalAvailable} onChange={e => setIsolateVocals(e.target.checked)} />
-                  <span>Tách riêng giọng hát AI<small>{vocalAvailable ? "BS-RoFormer · Khuyên dùng" : "Sử dụng bộ lọc tần số FFmpeg"}</small></span>
+                  <span>Tách riêng giọng hát AI<small>{vocalAvailable ? "Lọc sạch nhạc nền · Khuyên dùng" : "Lọc giọng hát tiêu chuẩn"}</small></span>
                 </label>
               </div>
             </details>
           </fieldset>
 
-          <p className="ss-create-note">Dùng bản thu có giọng hát. Lời do AI nhận diện có thể cần rà soát lại một số từ.</p>
+          {quota && quota.limit != null && (
+            <p className={quota.used >= quota.limit ? "ss-create-error" : "ss-create-note"} role="status">
+              {quota.used >= quota.limit ? (
+                <>
+                  Gói <strong>{quota.label}</strong> đã dùng hết {quota.used}/{quota.limit} bài Songscription. Hãy xóa
+                  bài cũ hoặc{" "}
+                  {onOpenBilling ? (
+                    <button type="button" className="link" onClick={onOpenBilling}>
+                      nâng cấp gói Pro Studio
+                    </button>
+                  ) : (
+                    <b>nâng cấp gói Pro Studio</b>
+                  )}{" "}
+                  để tách lời không giới hạn (nạp lẻ credit không mở giới hạn gói).
+                </>
+              ) : (
+                <>
+                  Gói <strong>{quota.label}</strong>: đã dùng {quota.used}/{quota.limit} bài Songscription · Nâng cấp
+                  Pro để tách lời không giới hạn.
+                </>
+              )}
+            </p>
+          )}
+          <p className="ss-create-note">
+            Dự kiến:{" "}
+            <strong>
+              {estimateJobCreditsLocal("songscription", {
+                durationSec: sourceTab === "media" && file ? fileDuration : null,
+              }).summaryText}
+            </strong>{" "}
+            · Tự động hoàn lại credit nếu tác vụ lỗi hoặc bị hủy.
+          </p>
           {formError && <p className="ss-create-error" role="alert">{formError}</p>}
-          <button className="ss-create-submit" type="submit" disabled={submitting}>
+          <button
+            className="ss-create-submit"
+            type="submit"
+            disabled={submitting || Boolean(quota && quota.limit != null && quota.used >= quota.limit)}
+          >
             {submitting ? "Đang khởi tạo tác vụ…" : processMode === "align" ? "Bắt đầu đồng bộ" : "Bắt đầu trích xuất"}
           </button>
         </form>

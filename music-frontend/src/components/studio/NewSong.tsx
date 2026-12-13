@@ -2,6 +2,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { API_VERSION, api, type Config, type ProjectSummary } from "../../features/studio/api";
+import { estimateJobCreditsLocal, probeAudioFileDuration } from "../../features/studio/utils/credits";
 import { useT } from "../../i18n";
 import { coverBackgrounds } from "../../theme/colors";
 import { Icon } from "../ui/StudioIcon";
@@ -12,7 +13,10 @@ const MIDI = /\.(mid|midi)$/i;
 export function NewSongForm({ config, onCreated }: { config: Config; onCreated: (pid: string) => void }) {
   const qc = useQueryClient();
   const t = useT();
+  const commercialSafe = Boolean(config.commercial_safe_mode);
+  const allowYoutube = config.api_version === API_VERSION && config.youtube_import_allowed !== false;
   const [audio, setAudio] = useState<File | null>(null);
+  const [audioDuration, setAudioDuration] = useState<number | null>(null);
   const [midi, setMidi] = useState<File | null>(null);
   const [title, setTitle] = useState("");
   const [youtube, setYoutube] = useState("");
@@ -28,8 +32,14 @@ export function NewSongForm({ config, onCreated }: { config: Config; onCreated: 
         continue;
       }
       if (AUDIO.test(f.name)) {
+        if (commercialSafe) {
+          setError("Chế độ Commercial-Safe chỉ nhận tệp MIDI (.mid/.midi) hợp pháp tại đây.");
+          continue;
+        }
         setError(null);
         setAudio(f);
+        setAudioDuration(null);
+        void probeAudioFileDuration(f).then((dur) => setAudioDuration(dur));
         setYoutube("");
         if (!title) setTitle(f.name.replace(/\.[^.]+$/, ""));
       } else if (MIDI.test(f.name)) {
@@ -46,8 +56,12 @@ export function NewSongForm({ config, onCreated }: { config: Config; onCreated: 
       setError("Hãy chọn tệp âm thanh hoặc MIDI, hoặc dán link YouTube.");
       return;
     }
-    if (!audio && !midi && config.api_version !== API_VERSION) {
-      setError("Phiên bản backend hiện tại chưa hỗ trợ link YouTube. Hãy khởi động lại backend rồi thử lại.");
+    if (!audio && !midi && !allowYoutube) {
+      setError(
+        commercialSafe
+          ? "Chế độ Commercial-Safe đã tắt nhập link YouTube."
+          : "Phiên bản backend hiện tại chưa hỗ trợ link YouTube. Hãy khởi động lại backend rồi thử lại.",
+      );
       return;
     }
     setBusy(true);
@@ -86,16 +100,16 @@ export function NewSongForm({ config, onCreated }: { config: Config; onCreated: 
       >
         <svg className="upload-cloud" viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 34H12a8 8 0 0 1-1-16 14 14 0 0 1 26 3 7 7 0 0 1-1 13h-3" /><path d="M24 39V24m-6 6 6-6 6 6" /></svg>
         <button type="button" className="new-song-file-button" onClick={() => input.current?.click()}>
-          {audio || midi ? [audio?.name, midi?.name].filter(Boolean).join(" · ") : "Nhập file âm thanh hoặc bản nhạc"}
+          {audio || midi ? [audio?.name, midi?.name].filter(Boolean).join(" · ") : commercialSafe ? "Nhập file MIDI (.mid/.midi)" : "Nhập file âm thanh hoặc bản nhạc"}
         </button>
         <span>Hoặc kéo và thả file vào đây</span>
-        <small>Âm thanh hoặc MIDI · tối đa 100 MB</small>
+        <small>{commercialSafe ? "Tệp MIDI hợp pháp (.mid, .midi) · tối đa 100 MB" : "Âm thanh hoặc MIDI · tối đa 100 MB"}</small>
         <input
           ref={input}
           type="file"
           multiple
           hidden
-          accept=".mp3,.wav,.flac,.m4a,.ogg,.opus,.aac,.mid,.midi"
+          accept={commercialSafe ? ".mid,.midi" : ".mp3,.wav,.flac,.m4a,.ogg,.opus,.aac,.mid,.midi"}
           onChange={(e) => {
             if (e.target.files) take(e.target.files);
             e.target.value = "";
@@ -103,14 +117,28 @@ export function NewSongForm({ config, onCreated }: { config: Config; onCreated: 
         />
       </section>
       {(audio || midi) && <input className="upload-title new-song-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder={t.songTitle} aria-label={t.songTitle} />}
-      <div className="upload-divider"><span>HOẶC</span></div>
-      <label className="youtube-field new-song-youtube">
-        <svg viewBox="0 0 28 20" aria-hidden="true"><rect x="1" y="1" width="26" height="18" rx="5" fill="currentColor" /><path d="m11 6 7 4-7 4z" fill="var(--on-accent)" /></svg>
-        <input value={youtube} onChange={(event) => { setYoutube(event.target.value); if (event.target.value) { setAudio(null); setMidi(null); setTitle(""); } }} placeholder="Dán link YouTube tại đây" aria-label="Link YouTube" />
-      </label>
-      <p className="new-song-help">Tối đa 20 phút mỗi bài. Chuyển nhạc có thể mất vài phút; phổ AI có thể cần chỉnh lại một số nốt.</p>
+      {!commercialSafe && (
+        <>
+          <div className="upload-divider"><span>HOẶC</span></div>
+          <label className="youtube-field new-song-youtube">
+            <svg viewBox="0 0 28 20" aria-hidden="true"><rect x="1" y="1" width="26" height="18" rx="5" fill="currentColor" /><path d="m11 6 7 4-7 4z" fill="var(--on-accent)" /></svg>
+            <input value={youtube} onChange={(event) => { setYoutube(event.target.value); if (event.target.value) { setAudio(null); setAudioDuration(null); setMidi(null); setTitle(""); } }} placeholder="Dán link YouTube tại đây" aria-label="Link YouTube" />
+          </label>
+        </>
+      )}
+      <p className="new-song-help">
+        {midi && !audio
+          ? "Nhập tệp MIDI trực tiếp: Miễn phí (0 credit)."
+          : audio
+            ? `Dự kiến chi phí tách nốt: ${estimateJobCreditsLocal("transcribe", { durationSec: audioDuration, pricing: config.credit_pricing }).summaryText}.`
+            : youtube.trim()
+              ? `Dự kiến chi phí tách nốt: ${estimateJobCreditsLocal("transcribe", { pricing: config.credit_pricing }).summaryText}.`
+              : commercialSafe
+                ? "Chế độ Commercial-Safe: nhập tệp MIDI để chỉnh sửa, chuyển soạn 4 trình độ và xuất bản nhạc ngay."
+                : "Tối đa 20 phút mỗi bài (tính credit theo bậc 4 phút). Phổ AI có thể chỉnh lại từng nốt dễ dàng."}
+      </p>
       <button className="upload-submit" type="submit" disabled={busy}>
-        {busy ? "Đang chuyển thành piano…" : "Chuyển thành piano"}
+        {busy ? "Đang tải lên…" : commercialSafe ? "Mở trong Studio" : "Chuyển thành piano"}
       </button>
       {error && (
         <div className="upload-error" role="alert" onClick={() => setError(null)}>
