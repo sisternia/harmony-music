@@ -18,6 +18,7 @@ from ..payos_client import get_payos_config, verify_payos_webhook_payload
 from ..schemas import (
     AdminRefundApproveIn,
     AdminRefundRejectIn,
+    AdminServerStatusIn,
     AdminWalletTopupIn,
     BillingOrderCreateIn,
     RefundRequestCreateIn,
@@ -307,6 +308,42 @@ def build_billing_admin_router(ctx: AppContext) -> APIRouter:
         }
 
     # ------------------------------------------------------------ Admin
+    @router.get("/api/admin/server-status")
+    def admin_get_server_status(request: Request):
+        require_admin_user(request)
+        status = ctx.usage.get_server_status()
+        active_jobs = [j for j in ctx.runner.jobs() if j.active]
+        queued_jobs = [j for j in active_jobs if j.state == "queued"]
+        return {
+            **status,
+            "active_jobs_count": len(active_jobs),
+            "queued_jobs_count": len(queued_jobs),
+        }
+
+    @router.post("/api/admin/server-status")
+    def admin_set_server_status(body: AdminServerStatusIn, request: Request):
+        admin = require_admin_user(request)
+        updated = ctx.usage.set_server_status(
+            is_closed=body.is_closed,
+            message=body.message,
+            estimated_reopen=body.estimated_reopen,
+            updated_by=admin.email or f"admin#{admin.user_id}",
+        )
+        cancelled_queued = 0
+        if body.is_closed and body.cancel_queued_jobs:
+            for job in list(ctx.runner.jobs()):
+                if job.state == "queued":
+                    if ctx.runner.cancel(job.id) is not None:
+                        cancelled_queued += 1
+        active_jobs = [j for j in ctx.runner.jobs() if j.active]
+        queued_jobs = [j for j in active_jobs if j.state == "queued"]
+        return {
+            **updated,
+            "cancelled_queued_jobs": cancelled_queued,
+            "active_jobs_count": len(active_jobs),
+            "queued_jobs_count": len(queued_jobs),
+        }
+
     @router.get("/api/admin/usage")
     def get_admin_usage(request: Request):
         require_admin_user(request)

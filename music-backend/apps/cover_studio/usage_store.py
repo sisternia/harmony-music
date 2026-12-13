@@ -459,6 +459,11 @@ def get_credit_pricing_meta() -> dict[str, Any]:
     }
 
 
+DEFAULT_MAINTENANCE_MESSAGE = (
+    "Hệ thống Harmony Auralis đang tạm đóng để bảo trì và nâng cấp. Vui lòng quay lại sau!"
+)
+
+
 class UsageStore:
     """Thread-safe SQLite store for user credit wallets and GPU usage telemetry."""
 
@@ -467,6 +472,7 @@ class UsageStore:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._pending_notices: list[dict[str, Any]] = []
+        self._server_status_cache: dict[str, Any] | None = None
         self._init_schema()
 
     def _flush_notices(self) -> None:
@@ -653,6 +659,15 @@ class UsageStore:
                 );
 
                 CREATE UNIQUE INDEX IF NOT EXISTS idx_shares_proj_take ON public_shares(project_id, take_id);
+
+                CREATE TABLE IF NOT EXISTS system_state (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    is_closed INTEGER NOT NULL DEFAULT 0,
+                    message TEXT NOT NULL DEFAULT '',
+                    estimated_reopen TEXT NOT NULL DEFAULT '',
+                    updated_at TEXT NOT NULL,
+                    updated_by TEXT NOT NULL DEFAULT ''
+                );
                 """
             )
             # Safe schema upgrade for existing SQLite databases created before P1-02 / PayOS v2 / Plan Expiry
@@ -2565,4 +2580,88 @@ class UsageStore:
                 (user.user_id,),
             ).fetchall()
             return [dict(r) for r in rows]
+
+    # ------------------------------------------------------------ Server Open/Close (Maintenance Gate)
+    def get_server_status(self) -> dict[str, Any]:
+        """Return persistent server open/close (maintenance mode) status."""
+        with self._lock:
+            if self._server_status_cache is not None:
+                return dict(self._server_status_cache)
+            with self._connect() as conn:
+                row = conn.execute(
+                    "SELECT is_closed, message, estimated_reopen, updated_at, updated_by FROM system_state WHERE id = 1"
+                ).fetchone()
+            if row is None:
+                status = {
+                    "is_closed": False,
+                    "status": "open",
+                    "message": DEFAULT_MAINTENANCE_MESSAGE,
+                    "estimated_reopen": "",
+                    "updated_at": None,
+                    "updated_by": "",
+                }
+            else:
+                closed = bool(row["is_closed"])
+                msg = str(row["message"] or "").strip() or DEFAULT_MAINTENANCE_MESSAGE
+                status = {
+                    "is_closed": closed,
+                    "status": "closed" if closed else "open",
+                    "message": msg,
+                    "estimated_reopen": str(row["estimated_reopen"] or "").strip(),
+                    "updated_at": row["updated_at"],
+                    "updated_by": str(row["updated_by"] or "").strip(),
+                }
+            self._server_status_cache = status
+            return dict(status)
+
+    def set_server_status(
+        self,
+        *,
+        is_closed: bool,
+        message: str | None = None,
+        estimated_reopen: str | None = None,
+        updated_by: str | None = None,
+    ) -> dict[str, Any]:
+        """Persistently toggle server maintenance state (open/closed) for non-admin users."""
+        now = _utc_now()
+        with self._lock:
+            current = self.get_server_status()
+            clean_msg = (
+                str(message).strip()[:500]
+                if message is not None
+                else str(current.get("message") or DEFAULT_MAINTENANCE_MESSAGE)
+            )
+            if not clean_msg:
+                clean_msg = DEFAULT_MAINTENANCE_MESSAGE
+            clean_reopen = (
+                str(estimated_reopen).strip()[:120]
+                if estimated_reopen is not None
+                else str(current.get("estimated_reopen") or "")
+            )
+            actor = str(updated_by or "").strip()[:160]
+            with self._connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO system_state (id, is_closed, message, estimated_reopen, updated_at, updated_by)
+                    VALUES (1, ?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        is_closed = excluded.is_closed,
+                        message = excluded.message,
+                        estimated_reopen = excluded.estimated_reopen,
+                        updated_at = excluded.updated_at,
+                        updated_by = excluded.updated_by
+                    """,
+                    (1 if is_closed else 0, clean_msg, clean_reopen, now, actor),
+                )
+            status = {
+                "is_closed": bool(is_closed),
+                "status": "closed" if is_closed else "open",
+                "message": clean_msg,
+                "estimated_reopen": clean_reopen,
+                "updated_at": now,
+                "updated_by": actor,
+            }
+            self._server_status_cache = status
+            return dict(status)
+
 

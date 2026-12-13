@@ -14,11 +14,11 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 
-from .auth_guard import get_cors_config, validate_security_config
+from .auth_guard import get_cors_config, resolve_request_user, validate_security_config
 from .engine import Engine
 from .routers import (
     AppContext,
@@ -41,6 +41,7 @@ from .schemas import (  # noqa: F401 - re-exported for backward compatibility
     AdaptiveArrangePreviewIn,
     AdminRefundApproveIn,
     AdminRefundRejectIn,
+    AdminServerStatusIn,
     AdminWalletTopupIn,
     BillingOrderCreateIn,
     ContinueFrom,
@@ -75,6 +76,39 @@ def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None
         ctx.close()
 
     app = FastAPI(title="Harmony Auralis Cover Studio", lifespan=lifespan)
+
+    @app.middleware("http")
+    async def server_maintenance_middleware(request: Request, call_next):
+        """Block non-admin API traffic with 503 while server is closed by Admin."""
+        if request.method != "OPTIONS":
+            path = request.url.path
+            if path.startswith("/api/"):
+                exempt = (
+                    path in ("/api/config", "/api/system/status")
+                    or path.startswith("/api/admin/")
+                    or path.startswith("/api/billing/webhook")
+                )
+                if not exempt:
+                    server_status = ctx.usage.get_server_status()
+                    if server_status.get("is_closed"):
+                        is_admin = False
+                        try:
+                            user = resolve_request_user(request, required=False, allow_query_token=True)
+                            is_admin = bool(user and user.is_admin)
+                        except HTTPException:
+                            is_admin = False
+                        if not is_admin:
+                            return JSONResponse(
+                                {
+                                    "detail": server_status["message"],
+                                    "code": "SERVER_CLOSED",
+                                    "server_status": server_status,
+                                },
+                                status_code=503,
+                                headers={"Cache-Control": "no-store", "Retry-After": "120"},
+                            )
+        return await call_next(request)
+
     cors_origins, cors_origin_regex = get_cors_config()
     app.add_middleware(
         CORSMiddleware,

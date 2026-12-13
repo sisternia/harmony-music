@@ -164,6 +164,13 @@ class AdminRefundRejectIn(BaseModel):
     admin_note: str
 
 
+class AdminServerStatusIn(BaseModel):
+    is_closed: bool
+    message: str | None = None
+    estimated_reopen: str | None = None
+    cancel_queued_jobs: bool = False
+
+
 class PracticeSessionIn(BaseModel):
     project_id: str = ""
     take_id: str = ""

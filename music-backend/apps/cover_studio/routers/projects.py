@@ -42,6 +42,7 @@ def build_projects_router(ctx: AppContext) -> APIRouter:
     # ------------------------------------------------------------ Health & Config
     @router.get("/healthz")
     def healthz():
+        server_status = ctx.usage.get_server_status()
         return {
             "status": "ok",
             "service": "cover-studio",
@@ -49,7 +50,12 @@ def build_projects_router(ctx: AppContext) -> APIRouter:
             "compute_backend": ctx.detect_compute_backend(),
             "storage_backend": ctx.media.backend_name,
             "commercial_safe_mode": is_commercial_safe_mode(),
+            "server_status": server_status,
         }
+
+    @router.get("/api/system/status")
+    def system_status():
+        return ctx.usage.get_server_status()
 
     @router.get("/api/config")
     def config():
@@ -83,6 +89,7 @@ def build_projects_router(ctx: AppContext) -> APIRouter:
             "youtube_import_allowed": is_youtube_import_allowed(),
             "compliance": get_compliance_profile(),
             "credit_pricing": get_credit_pricing_meta(),
+            "server_status": ctx.usage.get_server_status(),
         }
 
     @router.post("/api/engine/unload")
