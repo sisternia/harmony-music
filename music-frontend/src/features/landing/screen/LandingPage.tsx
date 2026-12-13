@@ -211,6 +211,9 @@ export function LandingPage() {
     const target = host?.querySelector<HTMLElement>(`#${id}`);
     if (target) {
       target.scrollIntoView({ behavior: "smooth", block: "start" });
+      if (typeof window !== "undefined") {
+        window.history.replaceState(null, "", `/#${id}`);
+      }
     }
   }, []);
 
@@ -281,7 +284,12 @@ export function LandingPage() {
           <button
             type="button"
             className="lp-brand"
-            onClick={() => rootRef.current?.scrollTo({ top: 0, behavior: "smooth" })}
+            onClick={() => {
+              rootRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+              if (typeof window !== "undefined" && window.location.hash) {
+                window.history.replaceState(null, "", "/");
+              }
+            }}
             aria-label="Harmony Auralis — Lên đầu trang"
           >
             <img src="/images/harmony-auralis-logo.png" alt="Harmony Auralis" />
@@ -339,7 +347,7 @@ export function LandingPage() {
             <button type="button" className="lp-btn lp-btn-ghost" onClick={() => go("/auth?mode=login")}>
               Đăng nhập
             </button>
-            <button type="button" className="lp-btn lp-btn-primary" onClick={() => go("/")}>
+            <button type="button" className="lp-btn lp-btn-primary" onClick={() => go("/studio")}>
               Mở Studio miễn phí
             </button>
           </div>
@@ -364,7 +372,7 @@ export function LandingPage() {
           </p>
 
           <div className="lp-hero-ctas">
-            <button type="button" className="lp-btn lp-btn-primary lp-btn-lg" onClick={() => go("/")}>
+            <button type="button" className="lp-btn lp-btn-primary lp-btn-lg" onClick={() => go("/studio")}>
               <Icon name="sparkle" size={18} /> Bắt đầu miễn phí ngay
             </button>
             <button type="button" className="lp-btn lp-btn-lg" onClick={() => go("/piano")}>
@@ -1144,7 +1152,7 @@ export function LandingPage() {
               Mở Harmony Auralis ngay hôm nay để chuyển soạn, tinh chỉnh nốt và chạm tay vào phím đàn 88 phím miễn phí.
             </p>
             <div className="lp-cta-actions">
-              <button type="button" className="lp-btn lp-btn-light lp-btn-lg" onClick={() => go("/")}>
+              <button type="button" className="lp-btn lp-btn-light lp-btn-lg" onClick={() => go("/studio")}>
                 Mở Studio miễn phí
               </button>
               <button
@@ -1175,7 +1183,7 @@ export function LandingPage() {
               <h4>Sản phẩm</h4>
               <ul>
                 <li>
-                  <button type="button" onClick={() => go("/")}>
+                  <button type="button" onClick={() => go("/studio")}>
                     Tạo bản nhạc mới
                   </button>
                 </li>
@@ -1186,12 +1194,12 @@ export function LandingPage() {
                 </li>
                 <li>
                   <button type="button" onClick={() => go("/songscription")}>
-                    Songscription AI
+                    Songscription
                   </button>
                 </li>
                 <li>
                   <button type="button" onClick={() => go("/projects")}>
-                    Thư viện Projects
+                    Thư viện dự án
                   </button>
                 </li>
               </ul>

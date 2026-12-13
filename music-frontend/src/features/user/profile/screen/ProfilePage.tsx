@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useGlobalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 
 import {
@@ -281,18 +282,56 @@ export function ProfilePage({
   isAdminMode?: boolean;
 }) {
   const qc = useQueryClient();
+  const searchParams = useGlobalSearchParams<{
+    tab?: string | string[];
+    sku?: string | string[];
+    payos?: string | string[];
+    orderCode?: string | string[];
+  }>();
   const [prefs, updatePrefs] = useUserPreferences();
   const [authUser, setAuthUser] = useState<AuthUserSession | null>(() => loadAuthSession());
   const initialParams = useMemo(() => readInitialProfileParams(), []);
-  const [tab, setTab] = useState<ProfileTab>(() => {
-    if (isAdminMode) return "security";
-    return initialParams.tab ?? "overview";
-  });
-  const [initialSku, setInitialSku] = useState<string | null>(() => initialParams.sku);
-  const [payosReturn, setPayosReturn] = useState<{ action: string | null; orderCode: number | null }>(() => ({
-    action: initialParams.payosAction,
-    orderCode: initialParams.payosOrderCode,
-  }));
+  const [dismissedSku, setDismissedSku] = useState<string | null>(null);
+  const [dismissedPayosCode, setDismissedPayosCode] = useState<number | null>(null);
+
+  const rawParamTab = Array.isArray(searchParams.tab) ? searchParams.tab[0] : searchParams.tab;
+  const rawParamSku = Array.isArray(searchParams.sku) ? searchParams.sku[0] : searchParams.sku;
+  const rawParamPayos = Array.isArray(searchParams.payos) ? searchParams.payos[0] : searchParams.payos;
+  const rawParamOrderCode = Array.isArray(searchParams.orderCode) ? searchParams.orderCode[0] : searchParams.orderCode;
+
+  const tab: ProfileTab = isAdminMode
+    ? rawParamTab === "settings"
+      ? "settings"
+      : "security"
+    : rawParamTab === "overview" || rawParamTab === "billing" || rawParamTab === "security" || rawParamTab === "settings"
+      ? rawParamTab
+      : "overview";
+
+  const activeSkuCandidate = (rawParamSku?.trim() || initialParams.sku) ?? null;
+  const initialSku = activeSkuCandidate && activeSkuCandidate !== dismissedSku ? activeSkuCandidate : null;
+
+  const parsedOrderCode =
+    rawParamOrderCode?.trim() && /^\d+$/.test(rawParamOrderCode.trim())
+      ? Number(rawParamOrderCode.trim())
+      : initialParams.payosOrderCode;
+  const payosReturn =
+    parsedOrderCode && parsedOrderCode !== dismissedPayosCode
+      ? { action: rawParamPayos?.trim() || initialParams.payosAction, orderCode: parsedOrderCode }
+      : { action: null, orderCode: null };
+
+  const selectTab = useCallback(
+    (next: ProfileTab) => {
+      const target = isAdminMode
+        ? next === "settings"
+          ? "/admin/account?tab=settings"
+          : "/admin/account"
+        : next === "overview"
+          ? "/profile"
+          : `/profile?tab=${next}`;
+      navigate(target);
+    },
+    [isAdminMode, navigate],
+  );
   const [feedFilter, setFeedFilter] = useState<FeedFilter>("all");
 
   // Change password state
@@ -682,7 +721,7 @@ export function ProfilePage({
                   <button
                     type="button"
                     className="profile-text-btn"
-                    onClick={() => setTab("billing")}
+                    onClick={() => selectTab("billing")}
                   >
                     + Nạp credit
                   </button>
@@ -701,7 +740,7 @@ export function ProfilePage({
                 role="tab"
                 aria-selected={tab === "overview"}
                 className={`profile-tab ${tab === "overview" ? "active" : ""}`}
-                onClick={() => setTab("overview")}
+                onClick={() => selectTab("overview")}
               >
                 Tổng quan
               </button>
@@ -712,7 +751,7 @@ export function ProfilePage({
                 role="tab"
                 aria-selected={tab === "billing"}
                 className={`profile-tab ${tab === "billing" ? "active" : ""}`}
-                onClick={() => setTab("billing")}
+                onClick={() => selectTab("billing")}
               >
                 Gói &amp; Nạp Credit
               </button>
@@ -722,7 +761,7 @@ export function ProfilePage({
               role="tab"
               aria-selected={tab === "security"}
               className={`profile-tab ${tab === "security" ? "active" : ""}`}
-              onClick={() => setTab("security")}
+              onClick={() => selectTab("security")}
             >
               Bảo mật &amp; Lưu trữ
             </button>
@@ -731,7 +770,7 @@ export function ProfilePage({
               role="tab"
               aria-selected={tab === "settings"}
               className={`profile-tab ${tab === "settings" ? "active" : ""}`}
-              onClick={() => setTab("settings")}
+              onClick={() => selectTab("settings")}
             >
               Cài đặt
             </button>
@@ -1019,7 +1058,7 @@ export function ProfilePage({
                   <button
                     type="button"
                     className="profile-text-btn"
-                    onClick={() => navigate("/new")}
+                    onClick={() => navigate("/studio")}
                   >
                     + Chuyển bản nhạc mới
                   </button>
@@ -1039,10 +1078,10 @@ export function ProfilePage({
             planExpiresAt={wallet?.plan_expires_at ?? null}
             entitlements={usageQuery.data?.entitlements}
             initialSku={initialSku}
-            onClearInitialSku={() => setInitialSku(null)}
+            onClearInitialSku={() => setDismissedSku(activeSkuCandidate)}
             payosReturnAction={payosReturn.action}
             payosReturnOrderCode={payosReturn.orderCode}
-            onClearPayosReturn={() => setPayosReturn({ action: null, orderCode: null })}
+            onClearPayosReturn={() => setDismissedPayosCode(parsedOrderCode)}
             onNotify={setNotice}
           />
         )}
@@ -1155,7 +1194,7 @@ export function ProfilePage({
                     <button
                       type="button"
                       className="profile-text-btn muted"
-                      onClick={() => navigate("/auth")}
+                      onClick={() => navigate("/auth?mode=login")}
                     >
                       Quên mật khẩu? Đặt lại qua OTP
                     </button>

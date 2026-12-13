@@ -3,7 +3,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type ProjectSummary } from "../api";
 import { estimateJobCreditsLocal, probeAudioFileDuration } from "../utils/credits";
 import { loadAuthSession, subscribeAuthSession, type AuthUserSession } from "../../auth/api";
-import AuthDialog from "../../auth/screen/AuthDialog";
 import { songStatus } from "../../../components/studio/NewSong";
 import { useT } from "../../../i18n";
 import PianoKeyboard from "../../user/piano/screen/PianoKeyboard";
@@ -84,7 +83,6 @@ export function Library({
   });
   const view: View = path === "/projects" ? "projects" : "new";
   const [collapsed, setCollapsed] = useState(false);
-  const [authOpen, setAuthOpen] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [fileDuration, setFileDuration] = useState<number | null>(null);
   const [title, setTitle] = useState("");
@@ -221,14 +219,14 @@ export function Library({
         projects={isAdminSession ? [] : allProjects}
         collapsed={collapsed}
         onToggle={() => setCollapsed(value => !value)}
-        onAuth={() => setAuthOpen(true)}
+        onAuth={() => navigate("/auth?mode=login")}
       />
       <main className="studio-main">
         {!isSongscriptionRoute ? (
           isAdminRoute ? (
-            <AdminDashboard path={path} navigate={navigate} onAuth={() => setAuthOpen(true)} />
+            <AdminDashboard path={path} navigate={navigate} onAuth={() => navigate("/auth?mode=login")} />
           ) : isProfileRoute ? (
-            <ProfilePage navigate={navigate} onAuth={() => setAuthOpen(true)} projects={allProjects} />
+            <ProfilePage navigate={navigate} onAuth={() => navigate("/auth?mode=login")} projects={allProjects} />
           ) : path === "/piano" ? (
             <PianoKeyboard workspace />
           ) : view === "new" ? (
@@ -418,7 +416,7 @@ export function Library({
               <button
                 type="button"
                 className="ss-primary-btn ss-lib-create-btn"
-                onClick={() => navigate("/")}
+                onClick={() => navigate("/studio")}
               >
                 ＋ Tạo bản nhạc mới
               </button>
@@ -510,7 +508,7 @@ export function Library({
                   <p>
                     Tải lên tệp âm thanh, MIDI hoặc dán đường dẫn YouTube để tạo bản nhạc piano đầu tiên.
                   </p>
-                  <button type="button" className="ss-primary-btn" onClick={() => navigate("/")}>
+                  <button type="button" className="ss-primary-btn" onClick={() => navigate("/studio")}>
                     ＋ Tạo bản nhạc đầu tiên
                   </button>
                 </div>
@@ -617,18 +615,6 @@ export function Library({
           </div>
         )}
       </main>
-      {authOpen && (
-        <AuthDialog
-          open
-          onClose={() => setAuthOpen(false)}
-          logo={logo}
-          onAuthenticated={(session) => {
-            if ((session.role || "").toUpperCase() === "ADMIN") {
-              navigate("/admin");
-            }
-          }}
-        />
-      )}
       {deleteTarget && (
         <div
           className="ss-confirm-backdrop"

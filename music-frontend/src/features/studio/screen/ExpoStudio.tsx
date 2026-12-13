@@ -39,12 +39,13 @@ function App({ path }: { path: string }) {
 
   const isAdminSession = (authUser?.role || "").toUpperCase() === "ADMIN";
   const isAdminPath = path === "/admin" || path.startsWith("/admin/");
+  const isPublicPath = path === "/" || path === "/landing" || path.startsWith("/auth");
 
   useEffect(() => {
-    if (isAdminSession && !isAdminPath) {
+    if (isAdminSession && !isAdminPath && !isPublicPath) {
       router.replace("/admin" as Href);
     }
-  }, [isAdminSession, isAdminPath, router]);
+  }, [isAdminSession, isAdminPath, isPublicPath, router]);
 
   const config = useQuery({ queryKey: ["config"], queryFn: api.config, refetchInterval: 5000 });
   const match = !isAdminSession ? path.match(/^\/p\/([^/]+)\/?$/) : null;
@@ -58,7 +59,7 @@ function App({ path }: { path: string }) {
 
   return (
     <div className={`app ${pid ? `auralis-workspace cover-home project-app ${sidebarCollapsed ? "sidebar-collapsed" : ""}` : ""}`}>
-      {pid && <Navbar path={path} navigate={navigate} projects={projects.data ?? []} collapsed={sidebarCollapsed} onToggle={() => setSidebarCollapsed(value => !value)} onAuth={() => navigate("/auth")} />}
+      {pid && <Navbar path={path} navigate={navigate} projects={projects.data ?? []} collapsed={sidebarCollapsed} onToggle={() => setSidebarCollapsed(value => !value)} onAuth={() => navigate("/auth?mode=login")} />}
       <div className="app-content">
       {config.data && config.data.api_version !== API_VERSION && <div className="stale-banner">{t.staleServer}</div>}
       <main className="content">

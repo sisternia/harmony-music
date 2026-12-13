@@ -40,6 +40,7 @@ function ContentMark() {
 
 export default function Navbar({ path, navigate, collapsed, onToggle, onAuth, projects }: WorkspaceNavbarProps) {
   const projectList = Array.isArray(projects) ? projects : [];
+  const isStudioHome = path === "/studio" || path === "/new";
   const isProject = path === "/projects" || path.startsWith("/p/");
   const isSongscription = path === "/songscription" || path.startsWith("/songscription/");
   const isProfileRoute = path === "/profile" || path.startsWith("/profile/") || path === "/admin/account";
@@ -87,7 +88,13 @@ export default function Navbar({ path, navigate, collapsed, onToggle, onAuth, pr
 
   return <aside className="studio-sidebar" onClickCapture={playNavbarFeedback}>
     <div className="studio-brand">
-      <img src="/images/harmony-auralis-logo.png" alt="Harmony Auralis" />
+      <img
+        src="/images/harmony-auralis-logo.png"
+        alt="Harmony Auralis"
+        style={{ cursor: "pointer" }}
+        title={isAdmin ? "Tổng quan quản trị" : "Về trang chủ Harmony Auralis"}
+        onClick={() => navigate(isAdmin ? "/admin" : "/")}
+      />
       <button type="button" onClick={onToggle} aria-label={collapsed ? "Mở thanh bên" : "Thu gọn thanh bên"} aria-expanded={!collapsed}>◫</button>
     </div>
 
@@ -132,7 +139,7 @@ export default function Navbar({ path, navigate, collapsed, onToggle, onAuth, pr
     ) : (
       <>
         <nav className="studio-navigation" aria-label="Không gian âm nhạc">
-          <button className={path === "/" ? "active" : ""} aria-current={path === "/" ? "page" : undefined} onClick={() => navigate("/")}><b>＋</b><span>Tạo bản nhạc mới</span></button>
+          <button className={isStudioHome ? "active" : ""} aria-current={isStudioHome ? "page" : undefined} onClick={() => navigate("/studio")}><b>＋</b><span>Tạo bản nhạc mới</span></button>
           <button className={path === "/piano" ? "active" : ""} aria-current={path === "/piano" ? "page" : undefined} onClick={() => navigate("/piano")}><b><PianoMark /></b><span>Piano</span></button>
           <button className={isSongscription ? "active" : ""} aria-current={isSongscription ? "page" : undefined} onClick={() => navigate("/songscription")}><b><SongscriptionMark /></b><span>Songscription</span></button>
           <div className="studio-nav-divider" />
@@ -151,8 +158,8 @@ export default function Navbar({ path, navigate, collapsed, onToggle, onAuth, pr
         <button
           type="button"
           className="studio-landing-link"
-          onClick={() => navigate("/landing")}
-          title="Mở trang đích giới thiệu dịch vụ Harmony Auralis"
+          onClick={() => navigate("/")}
+          title="Về trang chủ giới thiệu dịch vụ Harmony Auralis"
         >
           <span>Trang giới thiệu</span>
           <span aria-hidden="true">↗</span>

@@ -298,7 +298,7 @@ export function Studio({ pid, config, navigate }: { pid: string; config: Config;
     return (
       <div className="empty-state">
         <p>{(project.error as Error).message}</p>
-        <button className="btn" onClick={() => navigate("/")}>
+        <button className="btn" onClick={() => navigate("/projects")}>
           {t.songs}
         </button>
       </div>

@@ -1,5 +1,5 @@
 import { Platform, StyleSheet, View } from "react-native";
-import { getApiBase } from "../index";
+import { getApiBase } from "@/components/dom/StudioRouteScreen";
 import StudioDOM from "@/components/dom/StudioDOM";
 
 export default function PianoScreen() {

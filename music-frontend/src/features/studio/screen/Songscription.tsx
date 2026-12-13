@@ -1424,7 +1424,10 @@ export function Songscription({
           isError={listQuery.isError}
           errorMessage={listQuery.error instanceof Error ? listQuery.error.message : undefined}
           onRetryFetch={() => void listQuery.refetch()}
-          onCreateNew={() => setCreateModalOpen(true)}
+          onCreateNew={() => {
+            setCreateModalOpen(true);
+            navigate("/songscription/new");
+          }}
           onOpenSession={openSession}
           onRenameSession={handleRenameSession}
           onRetrySession={item => handleRetry(item.id, false)}

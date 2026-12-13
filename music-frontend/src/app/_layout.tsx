@@ -4,11 +4,12 @@ import { useLayoutEffect } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import StudioDOM from "@/components/dom/StudioDOM";
 import { colors } from "@/theme/colors";
-import { getApiBase } from "./index";
+import { getApiBase } from "@/components/dom/StudioRouteScreen";
 
 function isStudioWebRoute(path: string): boolean {
   return (
-    path === "/" ||
+    path === "/studio" ||
+    path === "/new" ||
     path === "/piano" ||
     path === "/projects" ||
     path === "/profile" ||
@@ -27,7 +28,11 @@ export default function RootLayout() {
 
   useLayoutEffect(() => {
     if (Platform.OS !== "web") return;
-    const section = path === "/" ? "Tạo bản nhạc mới"
+    if (path === "/" || path === "/landing") {
+      document.title = "Harmony Auralis — Phòng thu Piano thông minh & Chuyển soạn Bản nhạc";
+      return;
+    }
+    const section = path === "/studio" || path === "/new" ? "Tạo bản nhạc mới"
       : path === "/piano" ? "Đàn Piano"
       : path.startsWith("/songscription") ? "Songscription"
       : path === "/projects" ? "Dự án"
@@ -39,7 +44,6 @@ export default function RootLayout() {
       : path === "/admin" || path.startsWith("/admin/") ? "Quản trị"
       : path.startsWith("/p/") ? "Phòng thu"
       : path === "/auth" ? "Đăng nhập"
-      : path === "/landing" ? "Giới thiệu dịch vụ"
       : "Harmony Auralis";
     document.title = `${section} - Harmony Auralis`;
   }, [path]);

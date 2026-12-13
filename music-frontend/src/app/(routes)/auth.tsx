@@ -6,7 +6,7 @@ import AuthDOM from "@/components/dom/AuthDOM";
 export default function AuthScreen() {
   const { mode } = useLocalSearchParams<{ mode?: string }>();
   useEffect(() => {
-    if (Platform.OS === "web") document.title = `${mode === "register" ? "Register" : "Login"} - Harmony Auralis`;
+    if (Platform.OS === "web") document.title = `${mode === "register" ? "Đăng ký" : "Đăng nhập"} - Harmony Auralis`;
   }, [mode]);
   return (
     <View style={styles.screen}>

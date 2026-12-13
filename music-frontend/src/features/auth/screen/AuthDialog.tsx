@@ -9,13 +9,14 @@ import { VerifyScreen } from './VerifyScreen';
 import { ResetScreen } from './ResetScreen';
 import '../auth.css';
 
-type AuthStep = 'login' | 'register' | 'recover' | 'verify' | 'reset';
+export type AuthStep = 'login' | 'register' | 'recover' | 'verify' | 'reset';
 type Props = {
   open: boolean;
   onClose: () => void;
   logo: string;
   initialStep?: 'login' | 'register';
   onAuthenticated?: (session: AuthUserSession) => void;
+  onStepChange?: (step: AuthStep) => void;
 };
 
 const headings: Record<AuthStep, { title: string; subtitle: string }> = {
@@ -43,7 +44,7 @@ function validateStrongPassword(pw: string): string | null {
   return null;
 }
 
-export default function AuthDialog({ open, onClose, logo, initialStep = 'login', onAuthenticated }: Props) {
+export default function AuthDialog({ open, onClose, logo, initialStep = 'login', onAuthenticated, onStepChange }: Props) {
   const [step, setStep] = useState<AuthStep>(initialStep);
   const [source, setSource] = useState<'register' | 'recover'>('register');
   const [username, setUsername] = useState('');
@@ -65,6 +66,7 @@ export default function AuthDialog({ open, onClose, logo, initialStep = 'login',
 
   const changeStep = (next: AuthStep, keepNotice = '') => {
     setStep(next);
+    onStepChange?.(next);
     setError('');
     setNotice(keepNotice);
     setPassword('');

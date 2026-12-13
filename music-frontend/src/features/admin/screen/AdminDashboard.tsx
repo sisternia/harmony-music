@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useGlobalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -156,9 +157,18 @@ export function AdminDashboard({
   onAuth: () => void;
 }) {
   const qc = useQueryClient();
+  const searchParams = useGlobalSearchParams<{ tab?: string | string[] }>();
   const [authUser, setAuthUser] = useState<AuthUserSession | null>(() => loadAuthSession());
   const section = resolveAdminSection(path);
-  const [contentSection, setContentSection] = useState<ContentSection>("projects");
+  const rawContentTab = Array.isArray(searchParams.tab) ? searchParams.tab[0] : searchParams.tab;
+  const contentSection: ContentSection = section === "content" && rawContentTab === "shares" ? "shares" : "projects";
+
+  const selectContentSection = useCallback(
+    (next: ContentSection) => {
+      navigate(next === "shares" ? "/admin/content?tab=shares" : "/admin/content");
+    },
+    [navigate],
+  );
 
   // Filters
   const [userSearch, setUserSearch] = useState("");
@@ -551,7 +561,7 @@ export function AdminDashboard({
               <strong>{authUser.role || "USER"}</strong>. Chỉ tài khoản Quản trị viên mới được phép mở trang này.
             </p>
             <div className="admin-gate-actions">
-              <button type="button" className="admin-btn admin-btn-primary" onClick={() => navigate("/")}>
+              <button type="button" className="admin-btn admin-btn-primary" onClick={() => navigate("/studio")}>
                 Quay lại không gian làm việc
               </button>
             </div>
@@ -1379,7 +1389,7 @@ export function AdminDashboard({
                   role="tab"
                   aria-selected={contentSection === "projects"}
                   className={contentSection === "projects" ? "active" : ""}
-                  onClick={() => setContentSection("projects")}
+                  onClick={() => selectContentSection("projects")}
                 >
                   Dự án ({projectsQuery.data?.length ?? 0})
                 </button>
@@ -1388,7 +1398,7 @@ export function AdminDashboard({
                   role="tab"
                   aria-selected={contentSection === "shares"}
                   className={contentSection === "shares" ? "active" : ""}
-                  onClick={() => setContentSection("shares")}
+                  onClick={() => selectContentSection("shares")}
                 >
                   Liên kết chia sẻ ({sharesSummary?.total_shares ?? 0})
                 </button>

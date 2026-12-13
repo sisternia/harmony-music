@@ -42,3 +42,29 @@ test("Profile settings does not expose half-translated EN/JA UI language toggles
   // Keep Songscription multi-language lyrics recognition options intact!
   assert.match(profile, /\bLYRICS_LANG_OPTIONS\b/);
 });
+
+test("Route architecture mounts Landing Page at / and Studio at /studio with clean redirects", () => {
+  const rootIndex = read("src/app/index.tsx");
+  const studioRoute = read("src/app/(routes)/studio.tsx");
+  const legacyLanding = read("src/app/(routes)/landing.tsx");
+  const legacyNew = read("src/app/(routes)/new.tsx");
+  const layout = read("src/app/_layout.tsx");
+  const navbar = read("src/components/layout/Navbar.tsx");
+  const landing = read("src/features/landing/screen/LandingPage.tsx");
+  const cssTypes = read("src/types/css.d.ts");
+
+  assert.match(rootIndex, /LandingDOM/);
+  assert.match(studioRoute, /StudioRouteScreen/);
+  assert.match(legacyLanding, /Redirect href=\{"\/"/);
+  assert.match(legacyNew, /Redirect href=\{"\/studio"/);
+  const studioRouteBlock = layout.match(/function isStudioWebRoute[\s\S]*?\n\}/)?.[0] ?? "";
+  assert.ok(studioRouteBlock.length > 0, "isStudioWebRoute helper must exist in _layout.tsx");
+  assert.doesNotMatch(studioRouteBlock, /path === "\/"/);
+  assert.match(studioRouteBlock, /path === "\/studio"/);
+  assert.match(navbar, /navigate\("\/studio"\)/);
+  assert.match(navbar, /navigate\("\/"\)/);
+  assert.doesNotMatch(navbar, /navigate\("\/landing"\)/);
+  assert.doesNotMatch(landing, /go\("\/"\)/);
+  assert.match(landing, /go\("\/studio"\)/);
+  assert.match(cssTypes, /declare module "\*\.css"/);
+});
