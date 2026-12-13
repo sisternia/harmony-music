@@ -125,10 +125,15 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Validate music-deploy/docker-compose.yml
+      - name: Validate music-deploy/docker-compose.yml & prod override
         run: |
           docker compose -f music-deploy/docker-compose.yml \
             --env-file music-deploy/.env.deploy.example \
+            config --quiet
+          docker compose -f music-deploy/docker-compose.yml \
+            -f music-deploy/docker-compose.prod.yml \
+            --env-file music-deploy/.env.deploy.example \
+            --profile tunnel --profile autodeploy \
             config --quiet
 
       - name: Build Accounts image (Dockerfile.accounts)

@@ -1,0 +1,276 @@
+name: Harmony Auralis CD
+
+on:
+  workflow_run:
+    workflows: ["Harmony Auralis CI"]
+    types: [completed]
+    branches: [main, master]
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Extra release tag to publish alongside latest & sha (e.g. v1.0.0)"
+        required: false
+        default: ""
+      deploy_vps:
+        description: "Trigger SSH deployment to VPS (requires VPS_HOST/VPS_USER/VPS_SSH_KEY secrets)"
+        type: boolean
+        default: true
+      deploy_modal:
+        description: "Deploy Modal GPU worker (requires MODAL_TOKEN_ID/MODAL_TOKEN_SECRET secrets)"
+        type: boolean
+        default: false
+      run_smoke_test:
+        description: "Run live HTTPS /healthz smoke test after publish/deploy"
+        type: boolean
+        default: true
+
+concurrency:
+  group: cd-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  publish-images:
+    name: CD · Build & Push Docker Images (GHCR)
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    outputs:
+      image_owner: ${{ steps.owner.outputs.owner }}
+      short_sha: ${{ steps.sha.outputs.short }}
+      commit_sha: ${{ steps.sha.outputs.full }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: accounts
+            dockerfile: music-deploy/Dockerfile.accounts
+            cache_scope: cd-accounts
+          - service: studio
+            dockerfile: music-deploy/Dockerfile.studio
+            cache_scope: cd-studio
+          - service: frontend
+            dockerfile: music-deploy/Dockerfile.frontend
+            cache_scope: cd-frontend
+    steps:
+      - name: Resolve target commit SHA
+        id: sha
+        run: |
+          FULL_SHA="${{ github.event.workflow_run.head_sha || github.sha }}"
+          echo "full=${FULL_SHA}" >> "$GITHUB_OUTPUT"
+          echo "short=${FULL_SHA:0:7}" >> "$GITHUB_OUTPUT"
+
+      - name: Normalize GHCR owner
+        id: owner
+        run: |
+          OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          echo "owner=${OWNER}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout tested commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.sha.outputs.full }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata & tags
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ steps.owner.outputs.owner }}/harmony-auralis-${{ matrix.service }}
+          tags: |
+            type=raw,value=latest
+            type=raw,value=sha-${{ steps.sha.outputs.short }}
+            type=raw,value=${{ inputs.image_tag }},enable=${{ inputs.image_tag != '' }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ steps.sha.outputs.full }}
+
+      - name: Build and push ${{ matrix.service }} image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            EXPO_PUBLIC_API_URL=${{ vars.EXPO_PUBLIC_API_URL || 'https://api.harmony-auralis.site' }}
+            EXPO_PUBLIC_ACCOUNTS_API_URL=${{ vars.EXPO_PUBLIC_ACCOUNTS_API_URL || 'https://auth.harmony-auralis.site' }}
+          cache-from: type=gha,scope=${{ matrix.cache_scope }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.cache_scope }}
+
+  deploy-modal:
+    name: CD · Deploy Modal L4 GPU Worker (Optional)
+    needs: [publish-images]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout tested commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.publish-images.outputs.commit_sha }}
+          fetch-depth: 2
+
+      - name: Check if Modal deployment should run
+        id: check_modal
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          FORCE_MODAL: ${{ inputs.deploy_modal == true }}
+        run: |
+          if [ -z "$MODAL_TOKEN_ID" ] || [ -z "$MODAL_TOKEN_SECRET" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping Modal deploy: MODAL_TOKEN_ID / MODAL_TOKEN_SECRET not configured in GitHub Secrets."
+            exit 0
+          fi
+          if [ "$FORCE_MODAL" = "true" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git diff --name-only HEAD~1 HEAD 2>/dev/null | grep -qE '^music-backend/apps/cover_studio/modal_app\.py$'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping Modal deploy: modal_app.py unchanged in this commit."
+          fi
+
+      - name: Set up Python 3.12
+        if: steps.check_modal.outputs.run == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Deploy Modal GPU app
+        if: steps.check_modal.outputs.run == 'true'
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+        run: |
+          pip install --no-cache-dir "modal>=0.64"
+          modal deploy music-backend/apps/cover_studio/modal_app.py
+
+  deploy-vps:
+    name: CD · Deploy to VPS via SSH (Optional)
+    needs: [publish-images]
+    if: >-
+      always() &&
+      needs.publish-images.result == 'success' &&
+      (github.event_name != 'workflow_dispatch' || inputs.deploy_vps == true)
+    runs-on: ubuntu-latest
+    outputs:
+      deployed: ${{ steps.ssh_deploy.outputs.deployed }}
+    steps:
+      - name: Deploy new GHCR images over SSH
+        id: ssh_deploy
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ secrets.VPS_PORT || '22' }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_APP_DIR: ${{ secrets.VPS_APP_DIR || '/opt/harmony-auralis' }}
+          GHCR_OWNER: ${{ needs.publish-images.outputs.image_owner }}
+          IMAGE_TAG: sha-${{ needs.publish-images.outputs.short_sha }}
+          GHCR_PULL_TOKEN: ${{ secrets.GHCR_PULL_TOKEN || secrets.GITHUB_TOKEN }}
+          GHCR_PULL_USER: ${{ github.actor }}
+        run: |
+          if [ -z "$VPS_HOST" ] || [ -z "$VPS_USER" ] || [ -z "$VPS_SSH_KEY" ]; then
+            echo "deployed=false" >> "$GITHUB_OUTPUT"
+            echo "### VPS SSH Deploy skipped" >> "$GITHUB_STEP_SUMMARY"
+            echo "Images are published to GHCR (\`${{ env.REGISTRY }}/${GHCR_OWNER}/harmony-auralis-*:latest\`)." >> "$GITHUB_STEP_SUMMARY"
+            echo "Configure \`VPS_HOST\`, \`VPS_USER\`, \`VPS_SSH_KEY\` secrets to enable automatic SSH deployment, or run Watchtower in WSL/VPS (\`--profile autodeploy\`)." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -p "$VPS_PORT" -H "$VPS_HOST" >> ~/.ssh/known_hosts
+
+          printf '%s\n' "$GHCR_PULL_TOKEN" | ssh -i ~/.ssh/id_deploy -p "$VPS_PORT" -o BatchMode=yes \
+            "${VPS_USER}@${VPS_HOST}" \
+            "docker login ghcr.io -u '${GHCR_PULL_USER}' --password-stdin"
+
+          ssh -i ~/.ssh/id_deploy -p "$VPS_PORT" -o BatchMode=yes "${VPS_USER}@${VPS_HOST}" \
+            "VPS_APP_DIR='${VPS_APP_DIR}' GHCR_OWNER='${GHCR_OWNER}' IMAGE_TAG='${IMAGE_TAG}' bash -s" <<'REMOTE_EOF'
+          set -euo pipefail
+          cd "$VPS_APP_DIR"
+          git pull --ff-only origin main || true
+          chmod +x music-deploy/deploy.sh
+          GHCR_OWNER="$GHCR_OWNER" IMAGE_TAG="$IMAGE_TAG" ./music-deploy/deploy.sh
+          REMOTE_EOF
+
+          echo "deployed=true" >> "$GITHUB_OUTPUT"
+
+  smoke-test:
+    name: CD · Live HTTPS Smoke Test
+    needs: [publish-images, deploy-vps]
+    if: >-
+      always() &&
+      needs.publish-images.result == 'success' &&
+      needs.deploy-vps.result != 'failure' &&
+      (github.event_name != 'workflow_dispatch' || inputs.run_smoke_test == true)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify live HTTPS /healthz endpoints
+        env:
+          FRONTEND_URL: ${{ vars.APP_BASE_URL || 'https://harmony-auralis.site' }}
+          STUDIO_URL: ${{ vars.EXPO_PUBLIC_API_URL || 'https://api.harmony-auralis.site' }}
+          ACCOUNTS_URL: ${{ vars.EXPO_PUBLIC_ACCOUNTS_API_URL || 'https://auth.harmony-auralis.site' }}
+          STRICT_MODE: ${{ needs.deploy-vps.outputs.deployed }}
+          SHORT_SHA: ${{ needs.publish-images.outputs.short_sha }}
+          IMAGE_OWNER: ${{ needs.publish-images.outputs.image_owner }}
+        run: |
+          check_url() {
+            local name="$1"
+            local url="$2"
+            local attempt
+            for attempt in 1 2 3; do
+              code=$(curl -sS -m 10 -o /tmp/resp.txt -w "%{http_code}" "$url" 2>/dev/null || echo "000")
+              if [ "$code" = "200" ]; then
+                echo "- **${name}** (\`${url}\`): HTTP 200 OK" >> "$GITHUB_STEP_SUMMARY"
+                return 0
+              fi
+              sleep 4
+            done
+            echo "- **${name}** (\`${url}\`): HTTP ${code}" >> "$GITHUB_STEP_SUMMARY"
+            return 1
+          }
+
+          echo "## Harmony Auralis CD Summary (\`sha-${SHORT_SHA}\`)" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "**Published GHCR images:**" >> "$GITHUB_STEP_SUMMARY"
+          echo "- \`ghcr.io/${IMAGE_OWNER}/harmony-auralis-accounts:sha-${SHORT_SHA}\` (and \`:latest\`)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- \`ghcr.io/${IMAGE_OWNER}/harmony-auralis-studio:sha-${SHORT_SHA}\` (and \`:latest\`)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- \`ghcr.io/${IMAGE_OWNER}/harmony-auralis-frontend:sha-${SHORT_SHA}\` (and \`:latest\`)" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "**Live Endpoint Check:**" >> "$GITHUB_STEP_SUMMARY"
+
+          failed=0
+          check_url "Frontend" "${FRONTEND_URL%/}/healthz" || failed=1
+          check_url "Studio API" "${STUDIO_URL%/}/healthz" || failed=1
+          check_url "Accounts Auth" "${ACCOUNTS_URL%/}/healthz" || failed=1
+
+          if [ "$failed" -ne 0 ]; then
+            if [ "$STRICT_MODE" = "true" ]; then
+              echo "::error::Post-deploy HTTPS smoke test failed after VPS deployment."
+              exit 1
+            else
+              echo "::warning::Live endpoint unreachable right now (normal if WSL tunnel host is offline). GHCR images were published successfully."
+            fi
+          fi
