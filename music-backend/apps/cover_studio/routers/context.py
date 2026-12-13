@@ -1,0 +1,413 @@
+"""Shared runtime state, job orchestration, and media helpers for Cover Studio routers."""
+
+from __future__ import annotations
+
+import shutil
+import uuid
+from pathlib import Path
+from typing import Callable
+from urllib.parse import quote
+
+from fastapi import HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+
+from ..auth_guard import (
+    AuthUser,
+    SlidingWindowRateLimiter,
+    assert_resource_access,
+    client_identity,
+    is_commercial_safe_mode,
+    is_guest_gpu_allowed,
+    is_production_env,
+)
+from ..engine import Engine
+from ..jobs import Job, LiveTranscription, Runner
+from ..project import Project, now, projects
+from ..songscription import SongscriptionStore, run_songscription_job
+from ..storage import MediaStorage
+from ..styles import StyleStore
+from ..usage_store import UsageStore, probe_media_duration_sec
+from ..youtube import MAX_AUDIO_BYTES
+
+
+def attachment(name: str) -> str:
+    return f"attachment; filename*=UTF-8''{quote(name)}"
+
+
+class AppContext:
+    """Centralized state container shared by all Cover Studio domain routers."""
+
+    def __init__(
+        self,
+        root: str | Path,
+        engine: Engine,
+        *,
+        storage: MediaStorage | None = None,
+        youtube_downloader: Callable[[str, Path], tuple[Path, str]] | None = None,
+    ) -> None:
+        self.root = Path(root).resolve()
+        self.root.mkdir(parents=True, exist_ok=True)
+        for p in projects(self.root):
+            p.recover()
+
+        self.engine = engine
+        self.styles = StyleStore(self.root)
+        self.styles.recover()
+        self.songscriptions = SongscriptionStore(self.root)
+        self.songscriptions.recover()
+        self.usage = UsageStore(self.root)
+        self.media = storage if storage is not None else MediaStorage(self.root)
+        self.rate_limiter = SlidingWindowRateLimiter()
+        self._youtube_downloader = youtube_downloader
+        self.runner = Runner(self._handle_job, self._on_job_end, on_start=self._on_job_start)
+
+    def download_youtube_audio(self, url: str, target_dir: Path) -> tuple[Path, str]:
+        if self._youtube_downloader is not None:
+            return self._youtube_downloader(url, target_dir)
+        from .. import app as app_mod
+
+        return app_mod.download_youtube_audio(url, target_dir)
+
+    def close(self) -> None:
+        self.runner.close()
+        self.media.close()
+
+    def serve_media(
+        self,
+        local_path: Path | None,
+        *,
+        not_found_msg: str,
+        media_type: str | None = None,
+        filename: str | None = None,
+        headers: dict[str, str] | None = None,
+        request: Request | None = None,
+    ):
+        if local_path is None:
+            raise HTTPException(404, not_found_msg)
+        if not local_path.is_file():
+            self.media.ensure_local(local_path)
+        direct_proxy = request is not None and request.query_params.get("direct") == "1"
+        resolve_url = request is not None and request.query_params.get("resolve") == "1"
+        if self.media.is_remote and not direct_proxy:
+            presigned = self.media.presigned_url(
+                local_path,
+                download_name=filename,
+                content_type=media_type,
+                ensure_uploaded=True,
+            )
+            if presigned:
+                if resolve_url:
+                    return JSONResponse(
+                        {"url": presigned, "backend": "s3"},
+                        headers={"Cache-Control": "no-store"},
+                    )
+                return RedirectResponse(presigned, status_code=307, headers={"Cache-Control": "no-store"})
+        if not local_path.is_file():
+            raise HTTPException(404, not_found_msg)
+        resp_headers = dict(headers or {})
+        if filename and "Content-Disposition" not in resp_headers:
+            resp_headers["Content-Disposition"] = attachment(filename)
+        return FileResponse(local_path, media_type=media_type, headers=resp_headers or None)
+
+    def detect_compute_backend(self) -> str:
+        try:
+            from ..modal_client import is_modal_enabled
+
+            if is_modal_enabled():
+                return "modal-l4"
+        except Exception:
+            pass
+        try:
+            dev = str(self.engine.describe().get("device") or "").lower()
+            if "cuda" in dev:
+                return "local-cuda"
+        except Exception:
+            pass
+        return "local-cpu"
+
+    def can_isolate_vocals(self) -> bool:
+        return self.engine.tsumugi is not None or self.detect_compute_backend() == "modal-l4"
+
+    def can_transcribe_audio(self) -> bool:
+        return (not is_commercial_safe_mode()) and self.can_isolate_vocals()
+
+    def open_project(self, pid: str, user: AuthUser | None = None, *, check_access: bool = False) -> Project:
+        d = self.root / pid
+        if pid in ("", ".", "..") or Path(pid).name != pid or not (d / "project.json").is_file():
+            raise HTTPException(404, f"Không tìm thấy dự án: {pid}")
+        proj = Project(d)
+        if check_access:
+            assert_resource_access(proj.data.get("owner_id"), user, "dự án")
+        return proj
+
+    def find_take(self, p: Project, tid: str) -> dict:
+        try:
+            return p.take(tid)
+        except KeyError as e:
+            raise HTTPException(404, f"Không tìm thấy bản phối: {tid}") from e
+
+    def _handle_job(self, job: Job) -> None:
+        def progress(value: float | None, message: str) -> None:
+            job.progress, job.message = value, message
+
+        if job.kind == "songscription":
+            sid = job.takes[0]
+            meta = self.songscriptions.get(sid)
+            chords = None
+            if meta.get("project_id"):
+                try:
+                    from ..midi_view import source_view
+
+                    proj = self.open_project(meta["project_id"])
+                    if proj.has_source:
+                        chords = source_view(proj.source_path).get("chords")
+                except Exception:
+                    chords = None
+            run_songscription_job(self.songscriptions, self.engine, sid, chords, progress, job._stop.is_set, job.add_log)
+            return
+
+        if job.kind == "style":
+            style = self.styles.update(job.takes[0], state="running", error=None)
+            favorites = []
+            for ref in style["takes"]:
+                try:
+                    project = self.open_project(ref["project"])
+                    favorites.append((project, project.take(ref["take"])))
+                except (HTTPException, KeyError):
+                    job.add_log(f"Không tìm thấy nên bỏ qua: {ref['project']} {ref['take']}")
+            result = self.engine.train_style(
+                style["model"]["id"], favorites, style["init"], progress, job._stop.is_set, job.add_log
+            )
+            self.styles.update(job.takes[0], state="done", trained=now(), **result)
+            return
+
+        p = self.open_project(job.project)
+        if job.kind == "transcribe":
+            p.update(transcribe={"state": "running", "error": None})
+            live = job._live = LiveTranscription()
+
+            def log_line(line: str) -> None:
+                job.add_log(line)
+                live.on_log(line)
+
+            self.engine.transcribe(p, progress, job._stop.is_set, log_line, live.on_live)
+        elif job.kind == "score":
+            take_id = job.takes[0]
+            p.update_take(take_id, score={**p.take(take_id)["score"], "state": "running", "error": None})
+            measures = self.engine.score(p, take_id, progress, job._stop.is_set, job.add_log)
+            p.update_take(
+                take_id, score={**p.take(take_id)["score"], "state": "done", "measures": measures, "created": now()}
+            )
+        else:
+            style = p.take(job.takes[0])["params"].get("style")
+            vector = None
+            if style:
+                try:
+                    vector = self.styles.get(style).get("vector")
+                except KeyError:
+                    vector = None
+                if vector is None:
+                    raise ValueError("Không tìm thấy vector phong cách (có thể đã bị xóa hoặc chưa học xong).")
+            self.engine.generate(p, job.takes, progress, job._stop.is_set, job.add_log, style=vector)
+
+    def _on_job_start(self, job: Job) -> None:
+        self.usage.mark_started(job.id, compute_backend=job.compute_backend)
+
+    def _on_job_end(self, job: Job) -> None:
+        self.usage.mark_finished(
+            job_id=job.id,
+            status=job.state,
+            duration_sec=job.duration_sec,
+            compute_backend=job.compute_backend,
+            error=job.error,
+        )
+        if job.kind == "songscription":
+            try:
+                item = self.songscriptions.get(job.takes[0])
+            except KeyError:
+                return
+            if item.get("state") in ("queued", "running"):
+                state = "cancelled" if job.state == "cancelled" else "error"
+                self.songscriptions.update(item["id"], state=state, error=job.error)
+            elif job.state == "done":
+                self.media.sync_dir_async(self.songscriptions.dir / item["id"])
+                sha1 = item.get("audio_sha1")
+                if sha1:
+                    if self.songscriptions.cache.has_vocal(str(sha1)):
+                        self.media.put_file_async(self.songscriptions.cache.vocal_path(str(sha1)))
+                    inst = self.songscriptions.cache.existing_instrumental_path(str(sha1), require_studio_stem=False)
+                    if inst is not None:
+                        self.media.put_file_async(inst)
+            return
+        if job.kind == "style":
+            try:
+                style = self.styles.get(job.takes[0])
+            except KeyError:
+                return
+            if style["state"] in ("queued", "running"):
+                state = "cancelled" if job.state == "cancelled" else "error"
+                self.styles.update(style["id"], state=state, error=job.error)
+            return
+        try:
+            p = self.open_project(job.project)
+        except HTTPException:
+            return
+        if job.kind == "transcribe":
+            state = {"done": "done", "cancelled": "cancelled"}.get(job.state, "error")
+            p.update(transcribe={"state": state, "error": job.error})
+            if state == "done":
+                self.media.sync_dir_async(p.dir)
+            return
+        if job.kind == "score":
+            try:
+                score = p.take(job.takes[0]).get("score") or {}
+            except KeyError:
+                return
+            if score.get("state") in ("queued", "running"):
+                state = "cancelled" if job.state == "cancelled" else "error"
+                p.update_take(job.takes[0], score={**score, "state": state, "error": job.error})
+            elif job.state == "done":
+                self.media.sync_dir_async(p.take_dir(job.takes[0]))
+            return
+        for take_id in job.takes:
+            try:
+                take = p.take(take_id)
+            except KeyError:
+                continue
+            if take["state"] in ("queued", "running"):
+                state = "cancelled" if job.state == "cancelled" else "error"
+                p.update_take(take_id, state=state, error=job.error)
+            elif job.state == "done":
+                self.media.sync_dir_async(p.take_dir(take_id))
+
+    def submit_tracked_job(
+        self,
+        kind: str,
+        project_id: str,
+        takes: list[str] | None = None,
+        *,
+        user: AuthUser | None = None,
+        count: int = 1,
+        audio_duration_sec: float | None = None,
+        request: Request | None = None,
+    ) -> Job:
+        backend = self.detect_compute_backend()
+        if user is None and (backend == "modal-l4" or is_production_env()) and not is_guest_gpu_allowed():
+            raise HTTPException(
+                401,
+                "Vui lòng đăng nhập để sử dụng tác vụ AI / GPU đám mây.",
+            )
+        self.rate_limiter.check("gpu_jobs", client_identity(request, user))
+        job_id = uuid.uuid4().hex[:12]
+        ent = self.usage.get_user_entitlements(user)
+        queue_priority = int(ent.get("queue_priority") or 0)
+        self.usage.reserve_credits(
+            job_id=job_id,
+            user=user,
+            job_kind=kind,
+            project_id=project_id,
+            compute_backend=backend,
+            count=count,
+            audio_duration_sec=audio_duration_sec,
+        )
+        return self.runner.submit(
+            kind,
+            project_id,
+            takes,
+            job_id=job_id,
+            owner_id=user.user_id if user else None,
+            compute_backend=backend,
+            priority=queue_priority,
+        )
+
+    def detail(self, p: Project) -> dict:
+        data = p.data
+        jobs = self.runner.jobs(p.id)
+        live, scoring = {}, {}
+        for job in jobs:
+            if job.active and job.kind == "generate":
+                for take_id in job.takes:
+                    live[take_id] = job
+            elif job.active and job.kind == "score":
+                scoring[job.takes[0]] = job
+        takes = []
+        for take in p.takes():
+            job = live.get(take["id"])
+            if job is not None:
+                take = {**take, "job": job.id, "progress": job.progress, "message": job.message}
+            job = scoring.get(take["id"])
+            if job is not None and take.get("score"):
+                score = {**take["score"], "job": job.id, "progress": job.progress, "message": job.message}
+                take = {**take, "score": score}
+            takes.append(take)
+        transcribe = data.get("transcribe")
+        job = next((j for j in jobs if j.kind == "transcribe"), None)
+        if transcribe is not None and job is not None:
+            transcribe = {**transcribe, "job": job.id, "message": job.message, "log": job.log[-80:]}
+            if job.active:
+                transcribe["state"] = job.state
+        return {
+            "id": p.id,
+            "title": data["title"],
+            "created": data["created"],
+            "owner_id": data.get("owner_id"),
+            "owner_email": data.get("owner_email"),
+            "audio": p.audio_path.name if p.audio_path else None,
+            "source": data.get("source") if p.has_source else None,
+            "transcribe": transcribe,
+            "takes": takes,
+            "busy": any(j.active for j in jobs),
+        }
+
+    def summary(self, p: Project) -> dict:
+        data = p.data
+        takes = p.takes()
+        return {
+            "id": p.id,
+            "title": data["title"],
+            "created": data["created"],
+            "owner_id": data.get("owner_id"),
+            "owner_email": data.get("owner_email"),
+            "audio": p.audio_path.name if p.audio_path else None,
+            "has_source": p.has_source,
+            "transcribe": data.get("transcribe"),
+            "takes": len(takes),
+            "favorites": sum(t.get("favorite", False) for t in takes),
+            "busy": bool(self.runner.active_for(p.id)),
+        }
+
+    def save_upload(self, upload: UploadFile, exts: tuple[str, ...]) -> Path:
+        name = Path(upload.filename or "").name
+        if Path(name).suffix.lower() not in exts:
+            raise HTTPException(400, f"Định dạng tệp không được hỗ trợ ({' / '.join(exts)}): {name}")
+        path = self.root / ".uploads" / uuid.uuid4().hex / name
+        path.parent.mkdir(parents=True)
+        size = 0
+        try:
+            with open(path, "wb") as f:
+                while chunk := upload.file.read(1024 * 1024):
+                    size += len(chunk)
+                    if size > MAX_AUDIO_BYTES:
+                        raise HTTPException(413, "File phải nhỏ hơn 100 MB.")
+                    f.write(chunk)
+        except BaseException:
+            shutil.rmtree(path.parent, ignore_errors=True)
+            raise
+        return path
+
+    def submit_transcribe(self, p: Project, user: AuthUser | None = None) -> Job:
+        if is_commercial_safe_mode():
+            raise HTTPException(
+                403,
+                "Chế độ Commercial-Safe đang bật: tính năng tách nốt âm thanh bằng trọng số nghiên cứu (CC BY-NC 4.0) tạm khóa. Hãy tải lên tệp MIDI hợp pháp để chỉnh sửa, chuyển soạn 4 trình độ và luyện tập.",
+            )
+        if not self.can_transcribe_audio():
+            raise HTTPException(
+                400,
+                "Chưa cài đặt bộ tách nốt tsumugi và chưa bật Modal GPU nên không thể phân tích âm thanh (hãy tải kèm tệp MIDI).",
+            )
+        audio_dur = probe_media_duration_sec(p.audio_path)
+        job = self.submit_tracked_job("transcribe", p.id, user=user, audio_duration_sec=audio_dur)
+        p.update(transcribe={"state": "queued", "error": None})
+        return job
+
