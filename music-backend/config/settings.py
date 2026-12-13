@@ -226,6 +226,17 @@ CORS_ALLOWED_ORIGINS = [
     if origin.strip()
 ]
 
+_csrf_trusted_raw = config("CSRF_TRUSTED_ORIGINS", default="")
+CSRF_TRUSTED_ORIGINS = [
+    origin.strip().rstrip("/")
+    for origin in (_csrf_trusted_raw.split(",") if _csrf_trusted_raw.strip() else CORS_ALLOWED_ORIGINS)
+    if origin.strip() and (origin.strip().startswith("http://") or origin.strip().startswith("https://"))
+]
+
+# Respect HTTPS headers when running behind Cloudflare Tunnel / reverse proxy
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+USE_X_FORWARDED_HOST = True
+
 EMAIL_BACKEND = config("EMAIL_BACKEND", default="django.core.mail.backends.console.EmailBackend")
 
 EMAIL_HOST = config("EMAIL_HOST", default="localhost")
