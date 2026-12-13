@@ -1,0 +1,37 @@
+# Harmony Auralis — Django Accounts & RBAC Service (:8000)
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    SQLITE_PATH=/data/accounts/db.sqlite3
+
+WORKDIR /app/music-backend
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates \
+      curl \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY music-backend/requirements-accounts.txt /tmp/requirements-accounts.txt
+RUN pip install --upgrade pip \
+    && pip install -r /tmp/requirements-accounts.txt "gunicorn>=22,<24"
+
+COPY music-backend/manage.py /app/music-backend/manage.py
+COPY music-backend/config /app/music-backend/config
+COPY music-backend/apps/accounts /app/music-backend/apps/accounts
+COPY music-backend/apps/roles_permissions /app/music-backend/apps/roles_permissions
+
+RUN adduser --disabled-password --gecos "" appuser \
+    && mkdir -p /data/accounts \
+    && chown -R appuser:appuser /app /data
+
+USER appuser
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=20s --timeout=5s --start-period=15s --retries=3 \
+  CMD curl -fsS http://127.0.0.1:8000/healthz || exit 1
+
+CMD ["sh", "-c", "python manage.py migrate --noinput && exec gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers ${GUNICORN_WORKERS:-2} --timeout 60"]
+

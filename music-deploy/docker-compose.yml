@@ -1,0 +1,131 @@
+name: harmony-auralis
+
+services:
+  accounts:
+    build:
+      context: ..
+      dockerfile: music-deploy/Dockerfile.accounts
+    image: harmony-auralis-accounts:latest
+    restart: unless-stopped
+    ports:
+      - "${ACCOUNTS_PORT:-8000}:8000"
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-production}
+      DEBUG: ${DEBUG:-False}
+      SECRET_KEY: ${SECRET_KEY:?Set a strong SECRET_KEY (>= 24 chars) in music-deploy/.env}
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1,accounts}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:8081,http://127.0.0.1:8081}
+      SQLITE_PATH: /data/accounts/db.sqlite3
+      DB_NAME: ${DB_NAME:-}
+      DB_USER: ${DB_USER:-}
+      DB_PASSWORD: ${DB_PASSWORD:-}
+      DB_HOST: ${DB_HOST:-}
+      DB_PORT: ${DB_PORT:-5432}
+      EMAIL_BACKEND: ${EMAIL_BACKEND:-django.core.mail.backends.console.EmailBackend}
+      EMAIL_HOST: ${EMAIL_HOST:-}
+      EMAIL_PORT: ${EMAIL_PORT:-587}
+      EMAIL_HOST_USER: ${EMAIL_HOST_USER:-}
+      EMAIL_HOST_PASSWORD: ${EMAIL_HOST_PASSWORD:-}
+      EMAIL_USE_TLS: ${EMAIL_USE_TLS:-True}
+      DEFAULT_FROM_EMAIL: ${DEFAULT_FROM_EMAIL:-no-reply@harmonyauralis.vn}
+      VERIFY_CODE_EXPIRE_MINUTES: ${VERIFY_CODE_EXPIRE_MINUTES:-10}
+      GUNICORN_WORKERS: ${GUNICORN_WORKERS:-2}
+    volumes:
+      - accounts_data:/data/accounts
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/healthz"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  studio:
+    build:
+      context: ..
+      dockerfile: music-deploy/Dockerfile.studio
+    image: harmony-auralis-studio:latest
+    restart: unless-stopped
+    depends_on:
+      accounts:
+        condition: service_healthy
+    ports:
+      - "${STUDIO_PORT:-8100}:8100"
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-production}
+      DEBUG: ${DEBUG:-False}
+      SECRET_KEY: ${SECRET_KEY:?Set a strong SECRET_KEY (>= 24 chars) in music-deploy/.env}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:8081,http://127.0.0.1:8081}
+      COVER_STUDIO_ROOT: /data/projects
+      COVER_STUDIO_REQUIRE_AUTH: ${COVER_STUDIO_REQUIRE_AUTH:-True}
+      COVER_STUDIO_ALLOW_GUEST_GPU: ${COVER_STUDIO_ALLOW_GUEST_GPU:-False}
+      COVER_STUDIO_RATE_LIMIT_ENABLED: ${COVER_STUDIO_RATE_LIMIT_ENABLED:-True}
+      RATE_LIMIT_GPU_PER_MIN: ${RATE_LIMIT_GPU_PER_MIN:-20}
+      RATE_LIMIT_UPLOAD_PER_MIN: ${RATE_LIMIT_UPLOAD_PER_MIN:-30}
+      RATE_LIMIT_PUBLIC_PER_MIN: ${RATE_LIMIT_PUBLIC_PER_MIN:-60}
+      COMMERCIAL_SAFE_MODE: ${COMMERCIAL_SAFE_MODE:-False}
+      ALLOW_YOUTUBE_IMPORT: ${ALLOW_YOUTUBE_IMPORT:-True}
+      USE_MODAL_GPU: ${USE_MODAL_GPU:-False}
+      MODAL_TOKEN_ID: ${MODAL_TOKEN_ID:-}
+      MODAL_TOKEN_SECRET: ${MODAL_TOKEN_SECRET:-}
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
+      S3_BUCKET: ${S3_BUCKET:-}
+      S3_REGION: ${S3_REGION:-auto}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+      S3_PRESIGN_TTL: ${S3_PRESIGN_TTL:-3600}
+      VIETQR_BANK_ID: ${VIETQR_BANK_ID:-}
+      VIETQR_ACCOUNT_NO: ${VIETQR_ACCOUNT_NO:-}
+      VIETQR_ACCOUNT_NAME: ${VIETQR_ACCOUNT_NAME:-}
+      VIETQR_TEMPLATE: ${VIETQR_TEMPLATE:-compact2}
+      PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:-}
+      PAYMENT_SANDBOX_ENABLED: ${PAYMENT_SANDBOX_ENABLED:-}
+      PAYOS_CLIENT_ID: ${PAYOS_CLIENT_ID:-}
+      PAYOS_API_KEY: ${PAYOS_API_KEY:-}
+      PAYOS_CHECKSUM_KEY: ${PAYOS_CHECKSUM_KEY:-}
+      PAYOS_RETURN_URL: ${PAYOS_RETURN_URL:-http://localhost:8081/profile?tab=billing&payos=return}
+      PAYOS_CANCEL_URL: ${PAYOS_CANCEL_URL:-http://localhost:8081/profile?tab=billing&payos=cancel}
+      APP_BASE_URL: ${APP_BASE_URL:-http://localhost:8081}
+      EMAIL_BACKEND: ${EMAIL_BACKEND:-django.core.mail.backends.console.EmailBackend}
+      EMAIL_HOST: ${EMAIL_HOST:-}
+      EMAIL_PORT: ${EMAIL_PORT:-587}
+      EMAIL_HOST_USER: ${EMAIL_HOST_USER:-}
+      EMAIL_HOST_PASSWORD: ${EMAIL_HOST_PASSWORD:-}
+      EMAIL_USE_TLS: ${EMAIL_USE_TLS:-True}
+      DEFAULT_FROM_EMAIL: ${DEFAULT_FROM_EMAIL:-no-reply@harmonyauralis.vn}
+    volumes:
+      - studio_data:/data/projects
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8100/healthz"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  frontend:
+    build:
+      context: ..
+      dockerfile: music-deploy/Dockerfile.frontend
+      args:
+        EXPO_PUBLIC_API_URL: ${EXPO_PUBLIC_API_URL:-http://localhost:8100}
+        EXPO_PUBLIC_ACCOUNTS_API_URL: ${EXPO_PUBLIC_ACCOUNTS_API_URL:-http://localhost:8000}
+    image: harmony-auralis-frontend:latest
+    restart: unless-stopped
+    depends_on:
+      accounts:
+        condition: service_healthy
+      studio:
+        condition: service_healthy
+    ports:
+      - "${FRONTEND_PORT:-8081}:80"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/healthz"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  accounts_data:
+  studio_data:
+

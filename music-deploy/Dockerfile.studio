@@ -1,0 +1,40 @@
+# Harmony Auralis — FastAPI Cover Studio & AI Gateway (:8100)
+# Offloads heavy GPU workloads to Modal L4 (USE_MODAL_GPU=true) while executing CPU modules
+# (Inline MIDI Editor, Adaptive Difficulty, Viterbi Fingering, Instant MusicXML, R2, Metering) locally.
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    COVER_STUDIO_ROOT=/data/projects
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates \
+      curl \
+      ffmpeg \
+      libsndfile1 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY music-deploy/requirements-studio-cloud.txt /tmp/requirements-studio-cloud.txt
+RUN pip install --upgrade pip \
+    && pip install -r /tmp/requirements-studio-cloud.txt
+
+COPY music-backend/pyproject.toml /app/music-backend/pyproject.toml
+COPY music-backend/apps /app/music-backend/apps
+RUN pip install --no-deps --no-build-isolation -e /app/music-backend
+
+RUN adduser --disabled-password --gecos "" appuser \
+    && mkdir -p /data/projects \
+    && chown -R appuser:appuser /app /data
+
+USER appuser
+
+EXPOSE 8100
+
+HEALTHCHECK --interval=20s --timeout=5s --start-period=20s --retries=3 \
+  CMD curl -fsS http://127.0.0.1:8100/healthz || exit 1
+
+CMD ["sh", "-c", "exec python -m cover_studio --host 0.0.0.0 --port 8100 --root ${COVER_STUDIO_ROOT:-/data/projects} --device cpu --pretrained-dir '' --checkpoints-dir ''"]
+
