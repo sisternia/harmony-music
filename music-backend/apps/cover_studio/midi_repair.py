@@ -496,11 +496,13 @@ def _repair_elements(
     manual_deletes: set[int] | None = None,
     manual_keeps: set[int] | None = None,
     manual_updates: dict[int, dict[str, Any]] | None = None,
+    manual_adds: list[dict[str, Any]] | None = None,
 ) -> tuple[list[_NoteItem], list[tuple[float, float]], dict[str, int]]:
     """Run all enabled repair stages non-destructively on cloned notes & pedals."""
     manual_deletes = manual_deletes or set()
     manual_keeps = manual_keeps or set()
     manual_updates = manual_updates or {}
+    manual_adds = manual_adds or []
 
     notes = [
         _NoteItem(
@@ -522,6 +524,7 @@ def _repair_elements(
         "notes_quantized": 0,
         "velocities_balanced": 0,
         "pedals_cleaned": 0,
+        "manual_added": 0,
         "manual_edits": 0,
     }
 
@@ -817,6 +820,45 @@ def _repair_elements(
                 item.reasons.append("manual_edited")
             actions["manual_edits"] += 1
 
+    # 10. Append user manually added notes (negative stable IDs so they never collide with orig_idx >= 0)
+    if manual_adds:
+        default_track = orig_notes[0].track_idx if orig_notes else 0
+        used_ids = set(by_idx.keys())
+        next_auto_id = -1
+        for add in manual_adds:
+            if "onset" not in add or "pitch" not in add:
+                continue
+            raw_id = add.get("idx")
+            if raw_id is not None:
+                add_idx = int(raw_id)
+                if add_idx >= 0 or add_idx in used_ids:
+                    while next_auto_id in used_ids:
+                        next_auto_id -= 1
+                    add_idx = next_auto_id
+            else:
+                while next_auto_id in used_ids:
+                    next_auto_id -= 1
+                add_idx = next_auto_id
+            used_ids.add(add_idx)
+            onset = max(0.0, float(add["onset"]))
+            duration = max(0.02, min(16.0, float(add.get("duration", 0.35))))
+            pitch = int(np.clip(int(add["pitch"]), 0, 127))
+            velocity = int(np.clip(int(add.get("velocity", 84)), 1, 127))
+            notes.append(
+                _NoteItem(
+                    orig_idx=add_idx,
+                    onset=onset,
+                    duration=duration,
+                    pitch=pitch,
+                    velocity=velocity,
+                    track_idx=default_track,
+                    reasons=["manual_added"],
+                )
+            )
+            actions["manual_added"] += 1
+            actions["manual_edits"] += 1
+        notes.sort(key=lambda x: (x.onset, x.pitch))
+
     return notes, pedals, actions
 
 
@@ -829,6 +871,7 @@ def preview_midi_repair(
     manual_deletes: list[int] | None = None,
     manual_keeps: list[int] | None = None,
     manual_updates: list[dict[str, Any]] | None = None,
+    manual_adds: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Compute non-destructive Before/After analysis, note diffs, and playback views."""
     orig_notes, orig_pedals, midi_beats, midi_chords = _load_midi_elements(midi_path)
@@ -849,6 +892,7 @@ def preview_midi_repair(
         manual_deletes=set(int(i) for i in (manual_deletes or [])),
         manual_keeps=set(int(i) for i in (manual_keeps or [])),
         manual_updates=upd_map,
+        manual_adds=manual_adds,
     )
 
     after_counts, after_scores, after_issues = analyze_elements(repaired_notes, repaired_pedals, beats, chords, options)
@@ -861,7 +905,9 @@ def preview_midi_repair(
     removed_count = 0
     modified_count = 0
     kept_count = 0
+    added_count = 0
     for n in repaired_notes:
+        is_added = "manual_added" in n.reasons
         structural_mod = (
             abs(n.onset - n.orig_onset) >= 0.008
             or abs(n.duration - n.orig_duration) >= 0.015
@@ -869,10 +915,13 @@ def preview_midi_repair(
             or abs(n.velocity - n.orig_velocity) >= 18
             or "manual_edited" in n.reasons
         )
-        is_mod = not n.removed and structural_mod
+        is_mod = not n.removed and not is_added and structural_mod
         if n.removed:
             status = "manual_deleted" if "manual_deleted" in n.reasons else "removed"
             removed_count += 1
+        elif is_added:
+            status = "manual_added"
+            added_count += 1
         elif is_mod:
             status = "modified"
             modified_count += 1
@@ -911,7 +960,7 @@ def preview_midi_repair(
         },
         "after": {
             "duration": round(after_duration, 3),
-            "note_count": kept_count + modified_count,
+            "note_count": kept_count + modified_count + added_count,
             "pedal_count": len(repaired_pedals),
             "notes": after_cover_notes,
             "pedals": [[round(a, 3), round(b, 3)] for a, b in repaired_pedals],
@@ -924,6 +973,7 @@ def preview_midi_repair(
             "kept_count": kept_count,
             "modified_count": modified_count,
             "removed_count": removed_count,
+            "added_count": added_count,
             "actions": actions,
             "notes": diff_notes,
         },
@@ -942,6 +992,7 @@ def write_repaired_midi(
     manual_deletes: list[int] | None = None,
     manual_keeps: list[int] | None = None,
     manual_updates: list[dict[str, Any]] | None = None,
+    manual_adds: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Repair MIDI and write atomically to output_path while preserving all metadata."""
     from piano_cover.metadata import apply_metadata
@@ -961,6 +1012,7 @@ def write_repaired_midi(
         manual_deletes=set(int(i) for i in (manual_deletes or [])),
         manual_keeps=set(int(i) for i in (manual_keeps or [])),
         manual_updates=upd_map,
+        manual_adds=manual_adds,
     )
     after_counts, after_scores, _ = analyze_elements(repaired_notes, repaired_pedals, beats, chords, options)
     alive_notes = [n for n in repaired_notes if not n.removed]

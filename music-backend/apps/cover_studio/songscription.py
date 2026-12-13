@@ -24,7 +24,6 @@ from .lyrics_schema import (
 from .lyrics_service import (
     LYRICS_MODELS,
     LyricsCache,
-    ProjectLyricsStore,
     build_full_text,
     ensure_instrumental_cached,
     execute_lyrics_pipeline,
@@ -317,19 +316,6 @@ class SongscriptionStore:
         if title is not None and title.strip():
             updates["title"] = title.strip()
         saved = self.update(sid, transcript=new_transcript, **updates)
-
-        # Sync back to linked Project if applicable
-        pid = saved.get("project_id")
-        if pid and Path(pid).name == pid and (self.root / pid / "project.json").is_file():
-            try:
-                proj = Project(self.root / pid)
-                ProjectLyricsStore(proj).update(
-                    transcript=new_transcript,
-                    state="done",
-                    segment_count=len(cleaned),
-                )
-            except Exception:
-                pass
         return saved
 
     def retranscribe_flagged(
@@ -460,18 +446,3 @@ def run_songscription_job(
     }
     store.update(sid, transcript=transcript, **summary_fields)
     progress(1.0, "completed")
-
-    # Sync to ProjectLyricsStore when linked to a project
-    pid = item.get("project_id")
-    if pid and Path(pid).name == pid and (store.root / pid / "project.json").is_file():
-        try:
-            proj = Project(store.root / pid)
-            ProjectLyricsStore(proj).update(
-                transcript=transcript,
-                mode=mode,
-                requested_language=item.get("requested_language") or "auto",
-                isolate_vocals=bool(item.get("isolate_vocals", True)),
-                **summary_fields,
-            )
-        except Exception:
-            pass

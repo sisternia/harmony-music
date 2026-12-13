@@ -365,3 +365,12 @@ class AccountAuthTests(APITestCase):
         self.assertEqual(ok_res.status_code, status.HTTP_200_OK)
         self.account.refresh_from_db()
         self.assertTrue(check_password(self.new_password, self.account.password))
+
+    def test_healthz_endpoint(self):
+        for url in ("/healthz", "/healthz/"):
+            res = self.client.get(url)
+            self.assertEqual(res.status_code, status.HTTP_200_OK)
+            data = res.json()
+            self.assertEqual(data["status"], "ok")
+            self.assertEqual(data["service"], "accounts")
+            self.assertEqual(data["database"], "ok")

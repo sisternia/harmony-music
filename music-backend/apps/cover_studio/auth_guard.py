@@ -12,13 +12,23 @@ import hashlib
 import hmac
 import json
 import os
+import threading
 import time
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 
 from fastapi import HTTPException, Request
 
 DEFAULT_DEV_SECRET_KEY = "local-development-only-change-me"
+MIN_PROD_SECRET_LEN = 24
+_DEFAULT_DEV_CORS_ORIGINS = [
+    "http://localhost:8081",
+    "http://127.0.0.1:8081",
+]
+_DEV_LAN_ORIGIN_REGEX = (
+    r"^https?://(?:localhost|127\.0\.0\.1|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}):\d+$"
+)
 
 
 @dataclass(frozen=True)
@@ -49,21 +59,216 @@ def _load_backend_dotenv_value(key: str) -> str | None:
     return None
 
 
+def _get_setting(key: str, default: str = "") -> str:
+    env_val = os.environ.get(key)
+    if env_val is not None and env_val.strip() != "":
+        return env_val.strip()
+    dotenv_val = _load_backend_dotenv_value(key)
+    if dotenv_val is not None and dotenv_val.strip() != "":
+        return dotenv_val.strip()
+    return default
+
+
+def is_production_env() -> bool:
+    env_name = _get_setting("ENVIRONMENT", _get_setting("APP_ENV", "")).lower()
+    if env_name in ("prod", "production", "staging"):
+        return True
+    if env_name in ("dev", "development", "local", "test"):
+        return False
+    debug_raw = _get_setting("DEBUG", "").lower()
+    return debug_raw in ("0", "false", "no", "off", "release", "prod", "production")
+
+
 def get_jwt_secret() -> str:
-    env_val = os.environ.get("SECRET_KEY", "").strip()
-    if env_val:
-        return env_val
-    dotenv_val = _load_backend_dotenv_value("SECRET_KEY")
-    if dotenv_val:
-        return dotenv_val
+    val = _get_setting("SECRET_KEY", "")
+    if val:
+        return val
     return DEFAULT_DEV_SECRET_KEY
 
 
+def validate_security_config() -> None:
+    """Fail fast on insecure defaults when running in production/staging."""
+    if not is_production_env():
+        return
+    secret = get_jwt_secret()
+    if not secret or secret == DEFAULT_DEV_SECRET_KEY or len(secret) < MIN_PROD_SECRET_LEN:
+        raise RuntimeError(
+            "Refusing to start Cover Studio in production with a default or weak SECRET_KEY. "
+            f"Configure a strong random SECRET_KEY (>= {MIN_PROD_SECRET_LEN} chars) in environment or music-backend/.env."
+        )
+
+
 def is_auth_required() -> bool:
-    raw = os.environ.get("COVER_STUDIO_REQUIRE_AUTH", "").strip().lower()
-    if not raw:
-        raw = (_load_backend_dotenv_value("COVER_STUDIO_REQUIRE_AUTH") or "").strip().lower()
+    raw = _get_setting("COVER_STUDIO_REQUIRE_AUTH", "").lower()
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw in ("0", "false", "no", "off"):
+        return False
+    return is_production_env()
+
+
+def is_guest_gpu_allowed() -> bool:
+    raw = _get_setting("COVER_STUDIO_ALLOW_GUEST_GPU", "").lower()
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw in ("0", "false", "no", "off"):
+        return False
+    return False
+
+
+_NON_COMMERCIAL_MODEL_MARKERS = (
+    "tsumugi-piano-cover",
+    "anime-song/",
+    "sheetsage",
+)
+
+
+def is_commercial_safe_mode() -> bool:
+    """When True, block all CC BY-NC research weights and YouTube yt-dlp downloads."""
+    raw = _get_setting("COMMERCIAL_SAFE_MODE", "").lower()
     return raw in ("1", "true", "yes", "on")
+
+
+def is_youtube_import_allowed() -> bool:
+    """YouTube downloading is always disabled in Commercial-Safe mode to avoid ToS/DMCA risk."""
+    if is_commercial_safe_mode():
+        return False
+    raw = _get_setting("ALLOW_YOUTUBE_IMPORT", "true").lower()
+    return raw not in ("0", "false", "no", "off")
+
+
+def is_non_commercial_model(
+    model_id: str | None = None,
+    spec: str | None = None,
+    kind: str | None = None,
+) -> bool:
+    """Return True if a cover/score checkpoint belongs to CC BY-NC research weights."""
+    approved_raw = _get_setting("COMMERCIAL_APPROVED_MODELS", "")
+    approved = {item.strip() for item in approved_raw.split(",") if item.strip()}
+    if model_id and model_id in approved:
+        return False
+    haystack = f"{model_id or ''} {spec or ''}".lower()
+    if any(marker in haystack for marker in _NON_COMMERCIAL_MODEL_MARKERS):
+        return True
+    if (kind or "").lower() == "hub":
+        return True
+    return False
+
+
+def get_compliance_profile() -> dict:
+    """Structured IP / licensing capability profile exposed via GET /api/config."""
+    commercial_safe = is_commercial_safe_mode()
+    youtube_allowed = is_youtube_import_allowed()
+    return {
+        "commercial_safe_mode": commercial_safe,
+        "mode": "commercial_safe" if commercial_safe else "research_prototype",
+        "mode_label": (
+            "Commercial-Safe (Thương mại hợp pháp)"
+            if commercial_safe
+            else "Research Prototype (Học thuật · CC BY-NC)"
+        ),
+        "youtube_import_allowed": youtube_allowed,
+        "nc_weights_allowed": not commercial_safe,
+        "features": {
+            "byo_midi_projects": True,
+            "byo_audio_songscription": True,
+            "inline_midi_editor": True,
+            "adaptive_difficulty_fingering": True,
+            "instant_sheet_music": True,
+            "piano_coach_and_share": True,
+            "audio_to_piano_nc": not commercial_safe,
+            "ai_cover_generation_nc": not commercial_safe,
+            "ai_gpu_score_nc": not commercial_safe,
+            "youtube_import": youtube_allowed,
+        },
+        "licenses": {
+            "platform_code": "MIT",
+            "songscription_asr": "Apache-2.0 (Qwen3-ASR) / MIT (Whisper)",
+            "vocal_separation": "MIT (Demucs)",
+            "research_piano_weights": "CC BY-NC 4.0 (disabled in commercial-safe mode)",
+        },
+    }
+
+
+def get_cors_config() -> tuple[list[str], str | None]:
+    """Return (allow_origins, allow_origin_regex) configured from env/dotenv."""
+    prod = is_production_env()
+    raw = _get_setting("CORS_ALLOWED_ORIGINS", "")
+    if raw:
+        origins = [o.strip().rstrip("/") for o in raw.split(",") if o.strip()]
+    else:
+        origins = [] if prod else list(_DEFAULT_DEV_CORS_ORIGINS)
+
+    if prod:
+        origins = [o for o in origins if o.lower() != "null" and o != "*"]
+        return origins, None
+
+    allow_null_raw = _get_setting("COVER_STUDIO_ALLOW_NULL_ORIGIN", "true").lower()
+    if allow_null_raw in ("1", "true", "yes", "on") and "null" not in origins:
+        origins = ["null", *origins]
+    return origins, _DEV_LAN_ORIGIN_REGEX
+
+
+def client_identity(request: Request | None, user: AuthUser | None) -> str:
+    if user is not None:
+        return f"user:{user.user_id}"
+    if request is not None:
+        forwarded = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+        if forwarded:
+            return f"ip:{forwarded}"
+        if request.client and request.client.host:
+            return f"ip:{request.client.host}"
+    return "guest"
+
+
+class SlidingWindowRateLimiter:
+    """Thread-safe in-process sliding-window rate limiter for Cover Studio endpoints."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._events: dict[tuple[str, str], deque[float]] = {}
+        self.limits: dict[str, tuple[int, float]] = {
+            "gpu_jobs": (self._read_limit("RATE_LIMIT_GPU_PER_MIN", 20), 60.0),
+            "uploads": (self._read_limit("RATE_LIMIT_UPLOAD_PER_MIN", 30), 60.0),
+            "public_share": (self._read_limit("RATE_LIMIT_PUBLIC_PER_MIN", 60), 60.0),
+        }
+
+    @staticmethod
+    def _read_limit(key: str, default: int) -> int:
+        raw = _get_setting(key, "")
+        try:
+            return max(1, int(raw)) if raw else default
+        except ValueError:
+            return default
+
+    @staticmethod
+    def is_enabled() -> bool:
+        raw = _get_setting("COVER_STUDIO_RATE_LIMIT_ENABLED", "true").lower()
+        return raw not in ("0", "false", "no", "off")
+
+    def reset(self) -> None:
+        with self._lock:
+            self._events.clear()
+
+    def check(self, bucket: str, identity: str, *, now_ts: float | None = None) -> None:
+        if not self.is_enabled():
+            return
+        max_calls, window_sec = self.limits.get(bucket, (60, 60.0))
+        ts = time.monotonic() if now_ts is None else now_ts
+        cutoff = ts - window_sec
+        key = (bucket, identity)
+        with self._lock:
+            q = self._events.setdefault(key, deque())
+            while q and q[0] <= cutoff:
+                q.popleft()
+            if len(q) >= max_calls:
+                retry_after = max(1, int(window_sec - (ts - q[0])) + 1)
+                raise HTTPException(
+                    status_code=429,
+                    detail=f"Bạn thao tác quá nhanh. Vui lòng thử lại sau {retry_after} giây.",
+                    headers={"Retry-After": str(retry_after)},
+                )
+            q.append(ts)
 
 
 def _b64url_decode(segment: str) -> bytes:

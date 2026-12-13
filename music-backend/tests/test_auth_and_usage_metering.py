@@ -267,6 +267,92 @@ class AuthAndUsageMeteringTests(unittest.TestCase):
         self.assertIn("shares_summary", body)
         self.assertIsInstance(body["public_shares"], list)
 
+    def test_production_guard_rejects_default_secret_and_enforces_cors_and_auth(self) -> None:
+        from unittest.mock import patch
+
+        from cover_studio.auth_guard import (
+            DEFAULT_DEV_SECRET_KEY,
+            get_cors_config,
+            is_auth_required,
+            validate_security_config,
+        )
+
+        with patch.dict(
+            os.environ,
+            {
+                "ENVIRONMENT": "production",
+                "SECRET_KEY": DEFAULT_DEV_SECRET_KEY,
+            },
+            clear=False,
+        ):
+            with self.assertRaises(RuntimeError):
+                validate_security_config()
+
+        with patch.dict(
+            os.environ,
+            {
+                "ENVIRONMENT": "production",
+                "SECRET_KEY": "a-very-strong-random-production-secret-key-2026",
+                "CORS_ALLOWED_ORIGINS": "https://app.harmonyauralis.vn,null,*",
+                "COVER_STUDIO_REQUIRE_AUTH": "",
+            },
+            clear=False,
+        ):
+            validate_security_config()
+            origins, regex = get_cors_config()
+            self.assertEqual(origins, ["https://app.harmonyauralis.vn"])
+            self.assertIsNone(regex)
+            with patch("cover_studio.auth_guard._load_backend_dotenv_value", return_value=None):
+                self.assertTrue(is_auth_required())
+
+    def test_guest_blocked_from_modal_cloud_gpu_jobs(self) -> None:
+        from unittest.mock import patch
+
+        # When Modal L4 cloud GPU is active, unauthenticated guests cannot submit cloud GPU jobs
+        with (
+            patch("cover_studio.modal_client.is_modal_enabled", return_value=True),
+            patch.dict(os.environ, {"COVER_STUDIO_ALLOW_GUEST_GPU": "false"}, clear=False),
+        ):
+            res_audio = self.client.post(
+                "/api/projects",
+                data={"title": "Guest Cloud Audio"},
+                files={"audio": ("song.mp3", b"fake-mp3", "audio/mpeg")},
+            )
+            self.assertEqual(res_audio.status_code, 401)
+
+            res_song = self.client.post(
+                "/api/songscriptions",
+                files={"audio": ("song.wav", b"RIFF" + b"\x00" * 64, "audio/wav")},
+            )
+            self.assertEqual(res_song.status_code, 401)
+
+    def test_rate_limiter_enforces_429_with_retry_after(self) -> None:
+        self.app.state.rate_limiter.reset()
+        self.app.state.rate_limiter.limits["uploads"] = (2, 60.0)
+        try:
+            r1 = self._create_midi_project("Rate Test 1", token=self.token_a)
+            r2 = self._create_midi_project("Rate Test 2", token=self.token_a)
+            r3 = self._create_midi_project("Rate Test 3", token=self.token_a)
+            self.assertEqual(r1.status_code, 200)
+            self.assertEqual(r2.status_code, 200)
+            self.assertEqual(r3.status_code, 429)
+            self.assertIn("retry-after", {k.lower() for k in r3.headers.keys()})
+        finally:
+            self.app.state.rate_limiter.limits["uploads"] = (30, 60.0)
+            self.app.state.rate_limiter.reset()
+
+    def test_healthz_accessible_without_auth(self) -> None:
+        from unittest.mock import patch
+
+        with patch.dict(os.environ, {"COVER_STUDIO_REQUIRE_AUTH": "true"}, clear=False):
+            res = self.client.get("/healthz")
+            self.assertEqual(res.status_code, 200)
+            body = res.json()
+            self.assertEqual(body["status"], "ok")
+            self.assertEqual(body["service"], "cover-studio")
+            self.assertIn("api_version", body)
+            self.assertIn("commercial_safe_mode", body)
+
 
 if __name__ == "__main__":
     unittest.main()

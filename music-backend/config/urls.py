@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.contrib import admin
+from django.db import connection
 from django.http import JsonResponse
 from django.urls import include, path
 from rest_framework import permissions
@@ -34,8 +35,28 @@ def home(request):
     )
 
 
+def healthz(request):
+    db_ok = True
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+            cursor.fetchone()
+    except Exception:
+        db_ok = False
+    return JsonResponse(
+        {
+            "status": "ok" if db_ok else "degraded",
+            "service": "accounts",
+            "database": "ok" if db_ok else "error",
+        },
+        status=200 if db_ok else 503,
+    )
+
+
 urlpatterns = [
     path("", home),
+    path("healthz", healthz, name="healthz"),
+    path("healthz/", healthz, name="healthz-slash"),
 
     path("admin/", admin.site.urls),
 

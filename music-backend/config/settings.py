@@ -34,10 +34,18 @@ DEBUG = config(
     cast=_read_debug
 )
 
-ALLOWED_HOSTS = config(
-    "ALLOWED_HOSTS",
-    default="localhost,127.0.0.1"
-).split(",")
+DEFAULT_DEV_SECRET_KEY = "local-development-only-change-me"
+if not DEBUG and (not SECRET_KEY or SECRET_KEY == DEFAULT_DEV_SECRET_KEY or len(SECRET_KEY) < 24):
+    raise RuntimeError(
+        "Refusing to start Django Accounts with DEBUG=False and a default or weak SECRET_KEY. "
+        "Set a strong random SECRET_KEY (>= 24 chars) in environment or music-backend/.env."
+    )
+
+ALLOWED_HOSTS = [
+    h.strip()
+    for h in config("ALLOWED_HOSTS", default="localhost,127.0.0.1").split(",")
+    if h.strip()
+]
 
 
 # =========================
@@ -132,7 +140,10 @@ if config("DB_NAME", default=""):
         }
     }
 else:
-    DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": BASE_DIR / "db.sqlite3"}}
+    _sqlite_override = config("SQLITE_PATH", default="").strip()
+    _sqlite_path = Path(_sqlite_override) if _sqlite_override else (BASE_DIR / "db.sqlite3")
+    _sqlite_path.parent.mkdir(parents=True, exist_ok=True)
+    DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": _sqlite_path}}
 
 
 # =========================
@@ -207,9 +218,13 @@ REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"] = {
 # CORS
 # =========================
 
-CORS_ALLOWED_ORIGINS = config(
-    "CORS_ALLOWED_ORIGINS", default="http://localhost:8081,http://127.0.0.1:8081"
-).split(",")
+CORS_ALLOWED_ORIGINS = [
+    origin.strip().rstrip("/")
+    for origin in config(
+        "CORS_ALLOWED_ORIGINS", default="http://localhost:8081,http://127.0.0.1:8081"
+    ).split(",")
+    if origin.strip()
+]
 
 EMAIL_BACKEND = config("EMAIL_BACKEND", default="django.core.mail.backends.console.EmailBackend")
 

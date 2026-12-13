@@ -7,12 +7,12 @@ This directory contains two independent Python services:
 | Cover Studio | `apps/cover_studio/`, `apps/piano_*/` | 8100 | Transcription and piano cover generation |
 | Accounts | `apps/accounts/`, `apps/roles_permissions/`, `config/`, `manage.py` | 8000 | Registration, verification, login, roles |
 
-The accounts folder layout matches the Django backend in `D:\APP\NodeJS\music\music-backend`. Cover Studio keeps its existing FastAPI entry point and dependencies.
+The accounts service follows a modular Django REST layout (`apps/accounts/`, `apps/roles_permissions/`). Cover Studio keeps its existing FastAPI entry point and dependencies.
 
 ## Run accounts (PowerShell)
 
 ```powershell
-cd D:\APP\NodeJS\tsumugi-piano-cover\music-backend
+cd music-backend
 py -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-accounts.txt
 .\.venv\Scripts\python.exe manage.py migrate

@@ -22,6 +22,8 @@ class FakeEngine:
 
 class ProjectImportTests(unittest.TestCase):
     def setUp(self):
+        self._env = patch.dict("os.environ", {"USE_MODAL_GPU": "false", "COVER_STUDIO_REQUIRE_AUTH": "false"})
+        self._env.start()
         self.temp = tempfile.TemporaryDirectory()
         self.app = create_app(Path(self.temp.name), FakeEngine())
         self.client = TestClient(self.app)
@@ -30,6 +32,7 @@ class ProjectImportTests(unittest.TestCase):
     def tearDown(self):
         self.client.__exit__(None, None, None)
         self.temp.cleanup()
+        self._env.stop()
 
     def test_audio_upload_creates_project_and_keeps_audio(self):
         response = self.client.post(

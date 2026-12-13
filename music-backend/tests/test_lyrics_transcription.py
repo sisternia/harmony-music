@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 from fastapi.testclient import TestClient
@@ -404,8 +406,12 @@ class LyricsServiceUnitTests(unittest.TestCase):
         self.assertEqual(ja_sub[1][0], "未だにあなたのことを夢にみる")
 
 
-class LyricsApiIntegrationTests(unittest.TestCase):
+class ProjectLyricsRemovedTests(unittest.TestCase):
+    """Ensure legacy project-scoped AI Lyrics endpoints are removed while Songscription remains active."""
+
     def setUp(self):
+        self._env = patch.dict(os.environ, {"USE_MODAL_GPU": "false", "COVER_STUDIO_REQUIRE_AUTH": "false"})
+        self._env.start()
         self.temp = tempfile.TemporaryDirectory()
         self.app = create_app(Path(self.temp.name), FakeEngine())
         self.client = TestClient(self.app)
@@ -414,50 +420,21 @@ class LyricsApiIntegrationTests(unittest.TestCase):
     def tearDown(self):
         self.client.__exit__(None, None, None)
         self.temp.cleanup()
+        self._env.stop()
 
-    def test_midi_only_project_rejects_lyrics_extraction_gracefully(self):
+    def test_project_lyrics_endpoints_removed(self):
         res = self.client.post(
             "/api/projects",
             files={"midi": ("piano_only.mid", b"MThd", "audio/midi")},
         )
         self.assertEqual(res.status_code, 200)
         pid = res.json()["id"]
-
-        l_get = self.client.get(f"/api/projects/{pid}/lyrics")
-        self.assertEqual(l_get.status_code, 200)
-        self.assertFalse(l_get.json()["has_audio"])
-
-        l_ext = self.client.post(
-            f"/api/projects/{pid}/lyrics/extract",
-            json={"language": "auto", "model": "turbo", "isolate_vocals": True},
+        self.assertNotIn("lyrics", res.json())
+        self.assertIn(self.client.get(f"/api/projects/{pid}/lyrics").status_code, (404, 405))
+        self.assertIn(
+            self.client.post(f"/api/projects/{pid}/lyrics/extract", json={"language": "auto"}).status_code,
+            (404, 405),
         )
-        self.assertEqual(l_ext.status_code, 400)
-        self.assertIn("MIDI", l_ext.json()["detail"])
-
-    def test_project_lyrics_save_and_persistence(self):
-        res = self.client.post(
-            "/api/projects",
-            data={"title": "Test Song"},
-            files={"audio": ("song.mp3", b"fake-mp3-bytes", "audio/mpeg")},
-        )
-        self.assertEqual(res.status_code, 200)
-        pid = res.json()["id"]
-
-        save_res = self.client.put(
-            f"/api/projects/{pid}/lyrics",
-            json={
-                "segments": [
-                    {"id": 1, "start": 1.2, "end": 4.5, "text": "夢ならばどれほどよかったでしょう", "lang": "ja", "section": "Verse 1"},
-                    {"id": 2, "start": 5.0, "end": 9.1, "text": "Em ơi Hà Nội phố", "lang": "vi", "section": "Chorus"},
-                ]
-            },
-        )
-        self.assertEqual(save_res.status_code, 200)
-        payload = save_res.json()
-        self.assertEqual(payload["state"], "done")
-        self.assertEqual(payload["segment_count"], 2)
-        self.assertEqual(payload["transcript"]["segments"][0]["text"], "夢ならばどれほどよかったでしょう")
-        self.assertEqual(payload["transcript"]["segments"][1]["text"], "Em ơi Hà Nội phố")
 
 
 class SongscriptionVocaliseAndMashupTests(unittest.TestCase):

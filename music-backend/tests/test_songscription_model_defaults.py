@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from cover_studio.app import LyricsAlignIn, LyricsExtractIn, SongscriptionAlignIn, create_app
+from cover_studio.app import SongscriptionAlignIn, create_app
 from cover_studio.music_asr_engine import DEFAULT_MODEL_ID, QWEN3_ASR_ID
 from cover_studio.project import read_json, write_json
 from cover_studio.songscription import SongscriptionStore, run_songscription_job
@@ -18,12 +18,14 @@ from cover_studio.songscription import SongscriptionStore, run_songscription_job
 class ModelDefaultsTests(unittest.TestCase):
     def test_request_defaults_select_qwen(self):
         self.assertEqual(DEFAULT_MODEL_ID, QWEN3_ASR_ID)
-        self.assertEqual(LyricsExtractIn().model, QWEN3_ASR_ID)
-        self.assertEqual(LyricsAlignIn(lyrics_text="La la la").model, QWEN3_ASR_ID)
         self.assertEqual(SongscriptionAlignIn(lyrics_text="La la la").model, QWEN3_ASR_ID)
 
     def test_upload_and_alignment_migrate_legacy_model_without_running_a_job(self):
-        with tempfile.TemporaryDirectory() as tmp, patch("cover_studio.jobs.Runner.submit"):
+        with (
+            patch.dict("os.environ", {"USE_MODAL_GPU": "false", "COVER_STUDIO_REQUIRE_AUTH": "false"}),
+            tempfile.TemporaryDirectory() as tmp,
+            patch("cover_studio.jobs.Runner.submit"),
+        ):
             engine = type("FakeEngine", (), {"tsumugi": object()})()
             with TestClient(create_app(Path(tmp), engine)) as client:
                 choices = client.get("/api/songscriptions").json()["models"]

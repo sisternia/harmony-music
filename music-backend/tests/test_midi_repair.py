@@ -101,6 +101,38 @@ class TestSmartMidiRepair(unittest.TestCase):
         self.assertNotEqual(by_idx[ghost_entry["idx"]]["status"], "removed")
         self.assertEqual(by_idx[kept_entry["idx"]]["status"], "manual_deleted")
 
+    def test_manual_add_notes_preview_and_write_roundtrip(self) -> None:
+        opts = RepairOptions()
+        base = preview_midi_repair(self.midi, opts)
+        added_specs = [
+            {"idx": -1, "onset": 1.25, "duration": 0.4, "pitch": 62, "velocity": 88},
+            {"idx": -2, "onset": 2.75, "duration": 0.5, "pitch": 76, "velocity": 92},
+        ]
+        res = preview_midi_repair(self.midi, opts, manual_adds=added_specs)
+        self.assertEqual(res["diff"]["added_count"], 2)
+        self.assertEqual(res["diff"]["actions"]["manual_added"], 2)
+        self.assertEqual(res["after"]["note_count"], base["after"]["note_count"] + 2)
+        by_idx = {n["idx"]: n for n in res["diff"]["notes"]}
+        self.assertEqual(by_idx[-1]["status"], "manual_added")
+        self.assertEqual(by_idx[-1]["pitch"], 62)
+        self.assertEqual(by_idx[-2]["status"], "manual_added")
+        self.assertEqual(by_idx[-2]["pitch"], 76)
+
+        out_path = self.dir / "repaired_with_adds.mid"
+        summary = write_repaired_midi(
+            self.midi,
+            out_path,
+            opts,
+            is_source_midi=False,
+            metadata_source_path=self.midi,
+            manual_adds=added_specs,
+        )
+        self.assertEqual(summary["note_count"], base["after"]["note_count"] + 2)
+        reloaded = Score(str(out_path)).to("second")
+        notes = [(round(n.time, 2), n.pitch) for t in reloaded.tracks for n in t.notes]
+        self.assertIn((1.25, 62), notes)
+        self.assertIn((2.75, 76), notes)
+
     def test_write_repaired_midi_roundtrip_preserves_metadata(self) -> None:
         out_path = self.dir / "repaired.mid"
         opts = RepairOptions()

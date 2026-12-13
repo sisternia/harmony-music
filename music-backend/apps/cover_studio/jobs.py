@@ -104,6 +104,7 @@ class Job:
     finished: str | None = None
     owner_id: int | None = None
     compute_backend: str | None = None
+    priority: int = 0
     duration_sec: float = 0.0
     _started_mono: float | None = field(default=None, repr=False, compare=False)
     _stop: threading.Event = field(default_factory=threading.Event, repr=False, compare=False)
@@ -139,7 +140,8 @@ class Runner:
         self._on_end = on_end
         self._on_start = on_start
         self._jobs: dict[str, Job] = {}
-        self._queue: queue.Queue[str | None] = queue.Queue()
+        self._queue: queue.PriorityQueue[tuple[int, int, str | None]] = queue.PriorityQueue()
+        self._seq = 0
         self._lock = threading.Lock()
         self._thread = threading.Thread(target=self._work, name="cover-studio-runner", daemon=True)
         self._thread.start()
@@ -151,7 +153,9 @@ class Runner:
                     self._end(job, "cancelled")
                 elif job.state == "running":
                     job._stop.set()
-        self._queue.put(None)
+            self._seq += 1
+            seq = self._seq
+        self._queue.put((-999, seq, None))
         self._thread.join(timeout=30)
 
     def submit(
@@ -163,7 +167,9 @@ class Runner:
         job_id: str | None = None,
         owner_id: int | None = None,
         compute_backend: str | None = None,
+        priority: int = 0,
     ) -> Job:
+        norm_priority = max(0, min(10, int(priority)))
         job = Job(
             job_id or uuid.uuid4().hex[:12],
             kind,
@@ -171,13 +177,17 @@ class Runner:
             list(takes or []),
             owner_id=owner_id,
             compute_backend=compute_backend,
+            priority=norm_priority,
         )
         with self._lock:
             self._jobs[job.id] = job
             finished = [j.id for j in self._jobs.values() if not j.active]
             for jid in finished[: max(len(finished) - KEEP_FINISHED, 0)]:
                 del self._jobs[jid]
-        self._queue.put(job.id)
+            self._seq += 1
+            seq = self._seq
+        # Higher priority (academy=2, pro=1) dequeues before free=0; ties stay FIFO via seq
+        self._queue.put((-norm_priority, seq, job.id))
         return job
 
     def get(self, job_id: str) -> Job | None:
@@ -224,7 +234,7 @@ class Runner:
         from .engine import Cancelled
 
         while True:
-            job_id = self._queue.get()
+            _prio, _seq, job_id = self._queue.get()
             if job_id is None:
                 return
             job = self._jobs.get(job_id)

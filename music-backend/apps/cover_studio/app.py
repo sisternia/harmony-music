@@ -31,22 +31,35 @@ from pydantic import BaseModel, Field
 
 from .auth_guard import (
     AuthUser,
+    SlidingWindowRateLimiter,
     assert_resource_access,
     can_view_owned_item,
+    client_identity,
+    get_compliance_profile,
+    get_cors_config,
     is_auth_required,
+    is_commercial_safe_mode,
+    is_guest_gpu_allowed,
+    is_non_commercial_model,
+    is_production_env,
+    is_youtube_import_allowed,
     require_admin_user,
     resolve_request_user,
+    validate_security_config,
 )
 from .engine import Engine
 from .jobs import Job, LiveTranscription, Runner
-from .usage_store import UsageStore
-from .lyrics_service import (
-    LYRICS_MODELS,
-    ProjectLyricsStore,
-    build_full_text,
-    execute_lyrics_pipeline,
-    language_label,
-    sanitize_edited_segments,
+from .payos_client import get_payos_config, verify_payos_webhook_payload
+from .usage_store import (
+    BILLING_CATALOG,
+    PLAN_ENTITLEMENTS,
+    UsageStore,
+    estimate_job_credits,
+    extract_order_code_from_text,
+    get_credit_pricing_meta,
+    get_payment_gateway_config,
+    probe_media_duration_sec,
+    verify_payment_webhook_signature,
 )
 from .music_asr_engine import DEFAULT_MODEL_ID, normalize_model_id
 from .project import Project, now, projects, safe_name
@@ -137,24 +150,6 @@ class SongscriptionRetranscribeIn(BaseModel):
     language: str | None = None
 
 
-class LyricsExtractIn(BaseModel):
-    language: str = "auto"
-    model: str = DEFAULT_MODEL_ID
-    isolate_vocals: bool = True
-    force_separate: bool = False
-
-
-class LyricsAlignIn(BaseModel):
-    lyrics_text: str
-    language: str = "auto"
-    model: str = DEFAULT_MODEL_ID
-    isolate_vocals: bool = True
-
-
-class LyricsSaveIn(BaseModel):
-    segments: list[dict]
-
-
 class MidiRepairPreviewIn(BaseModel):
     target: str = "take"
     take_id: str | None = None
@@ -162,6 +157,7 @@ class MidiRepairPreviewIn(BaseModel):
     manual_deletes: list[int] = Field(default_factory=list)
     manual_keeps: list[int] = Field(default_factory=list)
     manual_updates: list[dict] = Field(default_factory=list)
+    manual_adds: list[dict] = Field(default_factory=list)
 
 
 class AdaptiveArrangePreviewIn(BaseModel):
@@ -176,6 +172,13 @@ class AdaptiveArrangePreviewIn(BaseModel):
 
 class AdaptiveArrangeApplyIn(AdaptiveArrangePreviewIn):
     name: str | None = None
+
+
+class AdaptiveArrangeBatchIn(BaseModel):
+    target: str = "take"
+    take_id: str | None = None
+    hand_size: str = "medium"
+    include_fingering: bool = True
 
 
 class InstantScoreIn(BaseModel):
@@ -199,6 +202,27 @@ class AdminWalletTopupIn(BaseModel):
     email: str = ""
 
 
+class BillingOrderCreateIn(BaseModel):
+    sku: str
+
+
+class RefundRequestCreateIn(BaseModel):
+    reason: str
+    bank_name: str
+    bank_account_no: str
+    bank_account_name: str
+
+
+class AdminRefundApproveIn(BaseModel):
+    admin_note: str = ""
+    refund_tx_ref: str = ""
+    force_if_insufficient_credits: bool = False
+
+
+class AdminRefundRejectIn(BaseModel):
+    admin_note: str
+
+
 class PracticeSessionIn(BaseModel):
     project_id: str = ""
     take_id: str = ""
@@ -219,17 +243,18 @@ class PracticeSessionIn(BaseModel):
 
 
 def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None = None) -> FastAPI:
+    validate_security_config()
     root = Path(root).resolve()
     root.mkdir(parents=True, exist_ok=True)
     for p in projects(root):
         p.recover()
-        ProjectLyricsStore(p).recover()
     styles = StyleStore(root)
     styles.recover()
     songscriptions = SongscriptionStore(root)
     songscriptions.recover()
     usage = UsageStore(root)
     media = storage if storage is not None else MediaStorage(root)
+    rate_limiter = SlidingWindowRateLimiter()
 
     def serve_media(
         local_path: Path | None,
@@ -282,8 +307,11 @@ def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None
             pass
         return "local-cpu"
 
-    def can_transcribe_audio() -> bool:
+    def can_isolate_vocals() -> bool:
         return engine.tsumugi is not None or detect_compute_backend() == "modal-l4"
+
+    def can_transcribe_audio() -> bool:
+        return (not is_commercial_safe_mode()) and can_isolate_vocals()
 
     def open_project(pid: str, user: AuthUser | None = None, *, check_access: bool = False) -> Project:
         d = root / pid
@@ -313,59 +341,6 @@ def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None
                 except Exception:
                     chords = None
             run_songscription_job(songscriptions, engine, sid, chords, progress, job._stop.is_set, job.add_log)
-            return
-
-        if job.kind == "lyrics":
-            p = open_project(job.project)
-            if p.audio_path is None or not p.audio_path.is_file():
-                raise ValueError("Project này không có tệp âm thanh gốc để trích xuất lời bài hát.")
-            lstore = ProjectLyricsStore(p)
-            state_meta = lstore.update(state="running", error=None)
-            mode = "align" if state_meta.get("mode") == "align" else "extract"
-            input_txt_path = lstore.dir / "input_lyrics.txt"
-            lyrics_text = input_txt_path.read_text(encoding="utf-8") if (mode == "align" and input_txt_path.is_file()) else ""
-            chords = None
-            if p.has_source:
-                try:
-                    from .midi_view import source_view
-
-                    chords = source_view(p.source_path).get("chords")
-                except Exception:
-                    chords = None
-
-            transcript = execute_lyrics_pipeline(
-                engine=engine,
-                cache=songscriptions.cache,
-                source_audio=p.audio_path,
-                audio_sha1=p.data.get("audio_sha1"),
-                mode=mode,
-                user_lyrics_text=lyrics_text,
-                requested_language=str(state_meta.get("requested_language") or "auto"),
-                model_id=normalize_model_id(state_meta.get("model")),
-                isolate_vocals=bool(state_meta.get("isolate_vocals", True)),
-                force_separate=bool(state_meta.get("force_separate", False)),
-                chords=chords,
-                progress=progress,
-                should_stop=job._stop.is_set,
-                log=job.add_log,
-            )
-            lstore.update(
-                transcript=transcript,
-                state="done",
-                model=normalize_model_id(transcript.get("model") or state_meta.get("model")),
-                error=None,
-                completed=now(),
-                language=transcript["language"],
-                language_name=transcript["language_name"],
-                language_confidence=transcript["language_confidence"],
-                detected_languages=transcript["detected_languages"],
-                vocal_isolated=transcript["vocal_isolated"],
-                vocal_cached=transcript["vocal_cached"],
-                alignment_method=transcript["alignment_method"],
-                duration=transcript["duration"],
-                segment_count=len(transcript["segments"]),
-                force_separate=False,
-            )
             return
 
         if job.kind == "style":  # 曲に属さないジョブ。takes[0] が好みの id
@@ -460,15 +435,6 @@ def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None
             if state == "done":
                 media.sync_dir_async(p.dir)
             return
-        if job.kind == "lyrics":
-            lstore = ProjectLyricsStore(p)
-            cur = lstore.get()
-            if cur.get("state") in ("queued", "running"):
-                state = "cancelled" if job.state == "cancelled" else "error"
-                lstore.update(state=state, error=job.error)
-            elif job.state == "done":
-                media.sync_dir_async(p.dir)
-            return
         if job.kind == "score":
             try:
                 score = p.take(job.takes[0]).get("score") or {}
@@ -500,12 +466,11 @@ def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None
         media.close()
 
     app = FastAPI(title="Harmony Auralis Cover Studio", lifespan=lifespan)
-    # Expo web dev runs on port 8081; Expo DOM components on native use an
-    # opaque WebView origin (null) when calling the API on port 8100.
+    cors_origins, cors_origin_regex = get_cors_config()
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["null", "http://localhost:8081", "http://127.0.0.1:8081"],
-        allow_origin_regex=r"^https?://(?:localhost|127\.0\.0\.1|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}):\d+$",
+        allow_origins=cors_origins,
+        allow_origin_regex=cors_origin_regex,
         allow_methods=["*"],
         allow_headers=["*"],
     )
@@ -513,6 +478,7 @@ def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None
     app.state.engine = engine
     app.state.usage = usage
     app.state.storage = media
+    app.state.rate_limiter = rate_limiter
 
     def submit_tracked_job(
         kind: str,
@@ -521,9 +487,19 @@ def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None
         *,
         user: AuthUser | None = None,
         count: int = 1,
+        audio_duration_sec: float | None = None,
+        request: Request | None = None,
     ) -> Job:
-        job_id = uuid.uuid4().hex[:12]
         backend = detect_compute_backend()
+        if user is None and (backend == "modal-l4" or is_production_env()) and not is_guest_gpu_allowed():
+            raise HTTPException(
+                401,
+                "Vui lòng đăng nhập để sử dụng tác vụ AI / GPU đám mây.",
+            )
+        rate_limiter.check("gpu_jobs", client_identity(request, user))
+        job_id = uuid.uuid4().hex[:12]
+        ent = usage.get_user_entitlements(user)
+        queue_priority = int(ent.get("queue_priority") or 0)
         usage.reserve_credits(
             job_id=job_id,
             user=user,
@@ -531,6 +507,7 @@ def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None
             project_id=project_id,
             compute_backend=backend,
             count=count,
+            audio_duration_sec=audio_duration_sec,
         )
         return runner.submit(
             kind,
@@ -539,22 +516,8 @@ def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None
             job_id=job_id,
             owner_id=user.user_id if user else None,
             compute_backend=backend,
+            priority=queue_priority,
         )
-
-    def project_lyrics_view(p: Project) -> dict:
-        lstore = ProjectLyricsStore(p)
-        view = lstore.get()
-        sha1 = p.data.get("audio_sha1")
-        if sha1:
-            view["vocal_cached"] = songscriptions.cache.has_vocal(sha1)
-        job = next((j for j in runner.jobs(p.id) if j.kind == "lyrics"), None)
-        if job is not None and job.active:
-            view.update(job=job.id, state=job.state, progress=job.progress, message=job.message)
-        if job is not None:
-            view["log"] = job.log[-60:]
-        view["models"] = list(LYRICS_MODELS)
-        view["vocal_isolation_available"] = can_transcribe_audio()
-        return view
 
     def detail(p: Project) -> dict:
         data = p.data
@@ -582,16 +545,6 @@ def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None
             transcribe = {**transcribe, "job": job.id, "message": job.message, "log": job.log[-80:]}
             if job.active:
                 transcribe["state"] = job.state
-        lyrics_summary = ProjectLyricsStore(p).summary()
-        ljob = next((j for j in jobs if j.kind == "lyrics"), None)
-        if ljob is not None and ljob.active:
-            lyrics_summary = {
-                **(lyrics_summary or {}),
-                "state": ljob.state,
-                "job": ljob.id,
-                "progress": ljob.progress,
-                "message": ljob.message,
-            }
         return {
             "id": p.id,
             "title": data["title"],
@@ -601,7 +554,6 @@ def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None
             "audio": p.audio_path.name if p.audio_path else None,
             "source": data.get("source") if p.has_source else None,
             "transcribe": transcribe,
-            "lyrics": lyrics_summary,
             "takes": takes,
             "busy": any(j.active for j in jobs),
         }
@@ -618,7 +570,6 @@ def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None
             "audio": p.audio_path.name if p.audio_path else None,
             "has_source": p.has_source,
             "transcribe": data.get("transcribe"),
-            "lyrics": ProjectLyricsStore(p).summary(),
             "takes": len(takes),
             "favorites": sum(t.get("favorite", False) for t in takes),
             "busy": bool(runner.active_for(p.id)),
@@ -644,20 +595,53 @@ def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None
         return path
 
     def submit_transcribe(p: Project, user: AuthUser | None = None) -> Job:
+        if is_commercial_safe_mode():
+            raise HTTPException(
+                403,
+                "Chế độ Commercial-Safe đang bật: tính năng tách nốt âm thanh bằng trọng số nghiên cứu (CC BY-NC 4.0) tạm khóa. Hãy tải lên tệp MIDI hợp pháp để chỉnh sửa, chuyển soạn 4 trình độ và luyện tập.",
+            )
         if not can_transcribe_audio():
             raise HTTPException(
                 400,
                 "Chưa cài đặt bộ tách nốt tsumugi và chưa bật Modal GPU nên không thể phân tích âm thanh (hãy tải kèm tệp MIDI).",
             )
-        job = submit_tracked_job("transcribe", p.id, user=user)
+        audio_dur = probe_media_duration_sec(p.audio_path)
+        job = submit_tracked_job("transcribe", p.id, user=user, audio_duration_sec=audio_dur)
         p.update(transcribe={"state": "queued", "error": None})
         return job
 
-    # ------------------------------------------------------------ Cấu hình
+    # ------------------------------------------------------------ Health & Cấu hình
+    @app.get("/healthz")
+    def healthz():
+        return {
+            "status": "ok",
+            "service": "cover-studio",
+            "api_version": API_VERSION,
+            "compute_backend": detect_compute_backend(),
+            "storage_backend": media.backend_name,
+            "commercial_safe_mode": is_commercial_safe_mode(),
+        }
+
     @app.get("/api/config")
     def config():
+        desc = engine.describe()
+        commercial_safe = is_commercial_safe_mode()
+        if commercial_safe:
+            desc = {
+                **desc,
+                "models": [
+                    m
+                    for m in desc.get("models", [])
+                    if not is_non_commercial_model(m.get("id"), m.get("spec"), m.get("kind"))
+                ],
+                "score_models": [
+                    m
+                    for m in desc.get("score_models", [])
+                    if not is_non_commercial_model(m.get("id"), m.get("spec"), m.get("kind"))
+                ],
+            }
         return {
-            **engine.describe(),
+            **desc,
             "tsumugi": can_transcribe_audio(),
             "defaults": studio_params(),
             "busy": any(j.active for j in runner.jobs()),
@@ -666,6 +650,10 @@ def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None
             "compute_backend": detect_compute_backend(),
             "storage_backend": media.backend_name,
             "storage_bucket": media.bucket_name,
+            "commercial_safe_mode": commercial_safe,
+            "youtube_import_allowed": is_youtube_import_allowed(),
+            "compliance": get_compliance_profile(),
+            "credit_pricing": get_credit_pricing_meta(),
         }
 
     @app.post("/api/engine/unload")
@@ -695,11 +683,22 @@ def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None
     ):
         """Create from an audio file, MIDI file, or one YouTube video."""
         user = resolve_request_user(request)
+        rate_limiter.check("uploads", client_identity(request, user))
         youtube = youtube.strip()
         if youtube and (audio is not None or midi is not None):
             raise HTTPException(400, "Hãy chọn file hoặc link YouTube, không dùng cả hai.")
         if audio is None and midi is None and not youtube:
             raise HTTPException(400, "Cần file âm thanh, MIDI hoặc link YouTube.")
+        if youtube and not is_youtube_import_allowed():
+            raise HTTPException(
+                403,
+                "Chế độ Commercial-Safe đang bật: đã tắt tải nhạc từ link YouTube để đảm bảo tuân thủ bản quyền. Hãy tải lên tệp MIDI hợp pháp của bạn.",
+            )
+        if midi is None and is_commercial_safe_mode():
+            raise HTTPException(
+                403,
+                "Chế độ Commercial-Safe đang bật: tính năng tách nốt từ âm thanh bằng trọng số nghiên cứu (CC BY-NC 4.0) tạm khóa. Hãy tải lên tệp MIDI (.mid/.midi) hợp pháp hoặc dùng Songscription cho âm thanh bản quyền.",
+            )
         if midi is None and not can_transcribe_audio():
             raise HTTPException(400, "Cần cài tsumugi hoặc bật Modal GPU để chuyển âm thanh thành MIDI.")
 
@@ -791,6 +790,7 @@ def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None
     @app.put("/api/projects/{pid}/source")
     def upload_source(pid: str, request: Request, midi: Annotated[UploadFile, File()]):
         user = resolve_request_user(request)
+        rate_limiter.check("uploads", client_identity(request, user))
         p = open_project(pid, user, check_access=True)
         if any(j.kind == "transcribe" for j in runner.active_for(pid)):
             raise HTTPException(409, "Không thể thay MIDI gốc khi đang phân tích bản nhạc.")
@@ -839,10 +839,24 @@ def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None
         p = open_project(pid, user, check_access=True)
         if not p.has_source:
             raise HTTPException(400, "Chưa có MIDI gốc để tạo bản phối Piano.")
+        ent = usage.get_user_entitlements(user)
+        max_takes = int(ent.get("max_takes_per_batch") or 2)
+        if user is not None and not user.is_admin and body.count > max_takes:
+            raise HTTPException(
+                403,
+                f"Gói {ent['label']} cho phép tạo tối đa {max_takes} phiên bản mỗi lượt. "
+                "Nâng cấp gói Pro Studio hoặc Học viện để tạo cùng lúc 3 phiên bản và ưu tiên hàng đợi "
+                "(nạp lẻ credit không thay đổi giới hạn gói).",
+            )
         try:
             entry = engine.entry(body.model)
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
+        if is_commercial_safe_mode() and is_non_commercial_model(entry.id, entry.spec, entry.kind):
+            raise HTTPException(
+                403,
+                "Chế độ Commercial-Safe đang bật: mô hình tạo phối sử dụng trọng số nghiên cứu (CC BY-NC 4.0) bị khóa. Bạn có thể dùng Chỉnh sửa MIDI, 4 Trình độ & Ngón tay, Tạo Sheet tức thì hoặc nạp checkpoint thương mại riêng.",
+            )
         if body.continue_from is not None:
             try:
                 source_take = p.take(body.continue_from.take)
@@ -871,8 +885,26 @@ def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None
             "continue_from": body.continue_from.model_dump() if body.continue_from else None,
         }
         takes = p.new_takes(body.count, record)
+        source_dur = probe_media_duration_sec(p.source_path) or probe_media_duration_sec(p.audio_path)
+        req_seconds = params.get("seconds")
+        if req_seconds and source_dur:
+            eff_dur: float | None = min(float(source_dur), float(req_seconds))
+        elif req_seconds:
+            eff_dur = float(req_seconds)
+        else:
+            eff_dur = source_dur
+        if body.continue_from is not None and eff_dur is not None:
+            eff_dur = max(1.0, eff_dur - float(body.continue_from.seconds))
         try:
-            submit_tracked_job("generate", pid, [t["id"] for t in takes], user=user, count=body.count)
+            submit_tracked_job(
+                "generate",
+                pid,
+                [t["id"] for t in takes],
+                user=user,
+                count=body.count,
+                audio_duration_sec=eff_dur,
+                request=request,
+            )
         except HTTPException:
             for t in takes:
                 p.delete_take(t["id"])
@@ -947,19 +979,25 @@ def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None
         take = find_take(p, tid)
         if take["state"] != "done":
             raise HTTPException(400, "Chỉ có thể xuất bản nhạc cho bản phối đã hoàn tất.")
-        if p.audio_path is None and not (p.dir / "sheetsage.json").is_file():
-            raise HTTPException(400, "Xuất bản nhạc cần thông tin nhịp từ âm thanh gốc. Vui lòng dùng dự án có tệp âm thanh.")
-        if any(j.kind == "score" and tid in j.takes for j in runner.active_for(pid)):
-            raise HTTPException(409, "Bản phối này đang được chuyển thành bản nhạc.")
         try:
             entry = engine.score_entry(body.model)
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
+        if is_commercial_safe_mode() and is_non_commercial_model(entry.id, entry.spec, entry.kind):
+            raise HTTPException(
+                403,
+                "Chế độ Commercial-Safe đang bật: mô hình xuất Sheet bằng AI GPU (CC BY-NC 4.0) bị khóa. Hãy sử dụng tính năng 'Tạo Sheet & ngón tay' (CPU tức thì, bản quyền MIT).",
+            )
+        if p.audio_path is None and not (p.dir / "sheetsage.json").is_file():
+            raise HTTPException(400, "Xuất bản nhạc cần thông tin nhịp từ âm thanh gốc. Vui lòng dùng dự án có tệp âm thanh.")
+        if any(j.kind == "score" and tid in j.takes for j in runner.active_for(pid)):
+            raise HTTPException(409, "Bản phối này đang được chuyển thành bản nhạc.")
         prev_score = take.get("score")
         score = {"state": "queued", "error": None, "model": {"id": entry.id, "label": entry.label}}
         p.update_take(tid, score={**(prev_score or {}), **score})
+        take_dur = take.get("duration") or probe_media_duration_sec(p.take_midi(tid)) or probe_media_duration_sec(p.source_path)
         try:
-            submit_tracked_job("score", pid, [tid], user=user)
+            submit_tracked_job("score", pid, [tid], user=user, audio_duration_sec=take_dur, request=request)
         except HTTPException:
             p.update_take(tid, score=prev_score)
             raise
@@ -1173,6 +1211,7 @@ def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None
             manual_deletes=body.manual_deletes,
             manual_keeps=body.manual_keeps,
             manual_updates=body.manual_updates,
+            manual_adds=body.manual_adds,
         )
         res["has_backup"] = backup_path.is_file()
         return res
@@ -1220,6 +1259,7 @@ def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None
                 manual_deletes=body.manual_deletes,
                 manual_keeps=body.manual_keeps,
                 manual_updates=body.manual_updates,
+                manual_adds=body.manual_adds,
             )
             p.update_take(
                 new_tid,
@@ -1250,6 +1290,7 @@ def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None
                 manual_deletes=body.manual_deletes,
                 manual_keeps=body.manual_keeps,
                 manual_updates=body.manual_updates,
+                manual_adds=body.manual_adds,
             )
             p.update_take(
                 body.take_id,
@@ -1277,6 +1318,7 @@ def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None
                 manual_deletes=body.manual_deletes,
                 manual_keeps=body.manual_keeps,
                 manual_updates=body.manual_updates,
+                manual_adds=body.manual_adds,
             )
             p.update(source={**(p.data.get("source") or {}), "created": now(), "repaired": True})
             media.put_file_async(midi_path)
@@ -1425,6 +1467,131 @@ def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None
         media.sync_dir_async(p.take_dir(new_tid))
         return {"project": detail(p), "created_take_id": new_tid, "summary": summary}
 
+    @app.post("/api/projects/{pid}/adaptive-difficulty/batch")
+    def apply_project_adaptive_difficulty_batch(pid: str, body: AdaptiveArrangeBatchIn, request: Request):
+        """Academy-exclusive: generate all 4 difficulty levels + 4 fingered MusicXML scores in one click."""
+        from .adaptive_difficulty import ArrangeOptions, DIFFICULTY_SPECS, write_adaptive_arrangement
+
+        user = resolve_request_user(request)
+        ent = usage.get_user_entitlements(user)
+        if not ent.get("batch_four_levels"):
+            raise HTTPException(
+                403,
+                "Tính năng tạo trọn bộ học liệu 4 trình độ & 4 bản nhạc hàng loạt chỉ dành cho gói Học viện (Academy). "
+                "Vui lòng nâng cấp gói Học viện để mở khóa (nạp lẻ credit không đổi gói).",
+            )
+        p = open_project(pid, user, check_access=True)
+        midi_path, _is_src, _backup, take, beats, chords = _resolve_repair_target(p, body.target, body.take_id)
+
+        if take is not None:
+            base_label = (take.get("name") or f"Take {take['number']}").strip()
+            base_params = take.get("params") or dict(STUDIO_DEFAULTS)
+            base_model = take.get("model") or {"id": "adaptive-difficulty", "label": "Adaptive Difficulty + Viterbi"}
+            base_seed = int(take.get("seed") or 0)
+        else:
+            base_label = "Source MIDI"
+            base_params = dict(STUDIO_DEFAULTS)
+            base_model = {"id": "adaptive-difficulty", "label": "Adaptive Difficulty + Viterbi"}
+            base_seed = 0
+
+        short_labels = {
+            "beginner": "Nhập môn",
+            "intermediate": "Trung cấp",
+            "concert": "Biểu diễn",
+            "vocal_accompaniment": "Đệm hát",
+        }
+        created_ids: list[str] = []
+        created_takes: list[dict] = []
+        try:
+            for spec in DIFFICULTY_SPECS:
+                lvl = str(spec["id"])
+                opts = ArrangeOptions.from_dict(
+                    {
+                        "level": lvl,
+                        "hand_size": body.hand_size,
+                        "auto_transpose_easy_key": None,
+                        "transpose_semitones": 0,
+                        "include_fingering": body.include_fingering,
+                    }
+                )
+                short_level = short_labels.get(opts.level, spec["label"])
+                new_name = f"{base_label} · {short_level}".strip()[:80]
+                record = {
+                    "params": base_params,
+                    "model": base_model,
+                    "seed": base_seed,
+                    "count": 1,
+                    "continue_from": None,
+                    "arranged_from": body.take_id or "source",
+                    "difficulty_level": opts.level,
+                    "hand_size": opts.hand_size,
+                }
+                created = p.new_takes(1, record)[0]
+                new_tid = created["id"]
+                created_ids.append(new_tid)
+                xml_path = p.take_dir(new_tid) / "score.musicxml"
+                summary = write_adaptive_arrangement(
+                    midi_path,
+                    p.take_midi(new_tid),
+                    opts,
+                    title=f"{p.data['title']} — {new_name}",
+                    output_musicxml_path=xml_path,
+                    metadata_source_path=p.source_path if p.has_source else midi_path,
+                    source_beats=beats,
+                    source_chords=chords,
+                )
+                diff = summary["difficulty"]
+                xml_info = summary.get("musicxml") or {}
+                p.update_take(
+                    new_tid,
+                    name=new_name,
+                    state="done",
+                    duration=summary["duration"],
+                    notes=summary["note_count"],
+                    metadata_copied=True,
+                    difficulty_level=opts.level,
+                    difficulty_score=diff["difficulty_score"],
+                    grade_label=diff["grade_label"],
+                    ergonomic_score=diff["fingering"]["ergonomic_score"],
+                    hand_size=opts.hand_size,
+                    target_key=summary["target_key"]["label_vi"],
+                    transpose_semitones=summary["transpose_semitones"],
+                    score={
+                        "state": "done",
+                        "error": None,
+                        "model": {
+                            "id": "viterbi-instant-score",
+                            "label": "Harmony Auralis · Viterbi Auto-Fingering Score",
+                        },
+                        "measures": xml_info.get("measures"),
+                        "created": now(),
+                        "hand_size": opts.hand_size,
+                        "fingering_enabled": opts.include_fingering,
+                        "ergonomic_score": diff["fingering"]["ergonomic_score"],
+                    },
+                )
+                media.sync_dir_async(p.take_dir(new_tid))
+                created_takes.append(
+                    {
+                        "id": new_tid,
+                        "name": new_name,
+                        "level": opts.level,
+                        "grade_label": diff["grade_label"],
+                        "difficulty_score": diff["difficulty_score"],
+                        "ergonomic_score": diff["fingering"]["ergonomic_score"],
+                        "target_key": summary["target_key"]["label_vi"],
+                    }
+                )
+        except Exception:
+            for tid_rollback in created_ids:
+                try:
+                    p.delete_take(tid_rollback)
+                except Exception:
+                    pass
+            raise
+
+        return {"project": detail(p), "created_takes": created_takes, "count": len(created_takes)}
+
     # ------------------------------------------------------------ Phong cách (Styles)
     def style_view(style: dict) -> dict:
         view = {k: v for k, v in style.items() if k != "vector"}
@@ -1470,6 +1637,11 @@ def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None
             entry = engine.entry(body.model)
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
+        if is_commercial_safe_mode() and is_non_commercial_model(entry.id, entry.spec, entry.kind):
+            raise HTTPException(
+                403,
+                "Chế độ Commercial-Safe đang bật: không thể học phong cách trên trọng số nghiên cứu (CC BY-NC 4.0).",
+            )
         favorites = [f for f in favorite_takes(user) if f["audio"]]
         if not favorites:
             raise HTTPException(400, "Chưa có bản phối yêu thích nào từ dự án có tệp âm thanh gốc.")
@@ -1518,111 +1690,6 @@ def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None
             raise HTTPException(409, "Phong cách đang trong quá trình học, hãy dừng trước khi xóa.")
         styles.delete(sid)
 
-    # ------------------------------------------------------------ Project AI Lyrics Transcription
-    @app.get("/api/projects/{pid}/lyrics")
-    def get_project_lyrics(pid: str, request: Request):
-        user = resolve_request_user(request)
-        p = open_project(pid, user, check_access=True)
-        return project_lyrics_view(p)
-
-    @app.post("/api/projects/{pid}/lyrics/extract")
-    def extract_project_lyrics(pid: str, body: LyricsExtractIn, request: Request):
-        user = resolve_request_user(request)
-        p = open_project(pid, user, check_access=True)
-        if p.audio_path is None or not p.audio_path.is_file():
-            raise HTTPException(
-                400,
-                "Project này chỉ có MIDI, không có tệp âm thanh gốc chứa giọng hát để trích xuất lời.",
-            )
-        if any(j.kind == "lyrics" for j in runner.active_for(pid)):
-            raise HTTPException(409, "Đang có tác vụ xử lý lời bài hát cho Project này.")
-        lstore = ProjectLyricsStore(p)
-        prev_state = lstore.get()
-        lstore.update(
-            state="queued",
-            mode="extract",
-            error=None,
-            requested_language=body.language or "auto",
-            model=normalize_model_id(body.model),
-            isolate_vocals=bool(body.isolate_vocals),
-            force_separate=bool(body.force_separate),
-        )
-        try:
-            submit_tracked_job("lyrics", pid, user=user)
-        except HTTPException:
-            lstore.update(state=prev_state.get("state", "idle"), error=prev_state.get("error"))
-            raise
-        return project_lyrics_view(p)
-
-    @app.post("/api/projects/{pid}/lyrics/align")
-    def align_project_lyrics(pid: str, body: LyricsAlignIn, request: Request):
-        user = resolve_request_user(request)
-        p = open_project(pid, user, check_access=True)
-        if p.audio_path is None or not p.audio_path.is_file():
-            raise HTTPException(
-                400,
-                "Project này chỉ có MIDI, không có tệp âm thanh gốc chứa giọng hát để căn chỉnh lời.",
-            )
-        if not body.lyrics_text.strip():
-            raise HTTPException(400, "Vui lòng nhập hoặc dán lời bài hát để căn chỉnh dấu thời gian.")
-        if any(j.kind == "lyrics" for j in runner.active_for(pid)):
-            raise HTTPException(409, "Đang có tác vụ xử lý lời bài hát cho Project này.")
-        lstore = ProjectLyricsStore(p)
-        prev_state = lstore.get()
-        lstore.dir.mkdir(parents=True, exist_ok=True)
-        (lstore.dir / "input_lyrics.txt").write_text(body.lyrics_text, encoding="utf-8")
-        lstore.update(
-            state="queued",
-            mode="align",
-            error=None,
-            requested_language=body.language or "auto",
-            model=normalize_model_id(body.model),
-            isolate_vocals=bool(body.isolate_vocals),
-            force_separate=False,
-        )
-        try:
-            submit_tracked_job("lyrics", pid, user=user)
-        except HTTPException:
-            lstore.update(state=prev_state.get("state", "idle"), error=prev_state.get("error"))
-            raise
-        return project_lyrics_view(p)
-
-    @app.put("/api/projects/{pid}/lyrics")
-    def save_project_lyrics(pid: str, body: LyricsSaveIn, request: Request):
-        user = resolve_request_user(request)
-        p = open_project(pid, user, check_access=True)
-        lstore = ProjectLyricsStore(p)
-        current = lstore.get()
-        transcript = current.get("transcript") or {}
-        fallback_lang = str(transcript.get("language") or current.get("language") or "en")
-        cleaned = sanitize_edited_segments(body.segments, fallback_lang=fallback_lang)
-        new_transcript = {
-            **transcript,
-            "language": fallback_lang,
-            "language_name": transcript.get("language_name") or language_label(fallback_lang),
-            "duration": transcript.get("duration") or current.get("duration") or 0.0,
-            "segments": cleaned,
-            "full_text": build_full_text(cleaned, include_sections=False),
-            "structured_text": build_full_text(cleaned, include_sections=True),
-        }
-        lstore.update(
-            transcript=new_transcript,
-            state="done",
-            error=None,
-            language=fallback_lang,
-            language_name=new_transcript["language_name"],
-            segment_count=len(cleaned),
-        )
-        return project_lyrics_view(p)
-
-    @app.delete("/api/projects/{pid}/lyrics", status_code=204)
-    def delete_project_lyrics(pid: str, request: Request):
-        user = resolve_request_user(request)
-        p = open_project(pid, user, check_access=True)
-        if any(j.kind == "lyrics" for j in runner.active_for(pid)):
-            raise HTTPException(409, "Tác vụ đang chạy, hãy bấm dừng trước khi xóa.")
-        ProjectLyricsStore(p).clear()
-
     # ------------------------------------------------------------ Songscription
     def songscription_view(item: dict) -> dict:
         view = dict(item)
@@ -1650,10 +1717,25 @@ def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None
     @app.get("/api/songscriptions")
     def list_songscriptions(request: Request):
         user = resolve_request_user(request)
+        ent = usage.get_user_entitlements(user)
+        visible = [songscription_view(item) for item in songscriptions.list() if can_view_owned_item(item.get("owner_id"), user)]
+        owned_count = (
+            sum(1 for item in songscriptions.list() if item.get("owner_id") == user.user_id)
+            if user is not None
+            else len(visible)
+        )
         return {
             "models": list(SONGSCRIPTION_MODELS),
-            "vocal_isolation_available": can_transcribe_audio(),
-            "items": [songscription_view(item) for item in songscriptions.list() if can_view_owned_item(item.get("owner_id"), user)],
+            "vocal_isolation_available": can_isolate_vocals(),
+            "youtube_import_allowed": is_youtube_import_allowed(),
+            "commercial_safe_mode": is_commercial_safe_mode(),
+            "quota": {
+                "used": owned_count,
+                "limit": ent.get("max_songscriptions"),
+                "plan": ent.get("plan"),
+                "label": ent.get("label"),
+            },
+            "items": visible,
         }
 
     @app.post("/api/songscriptions")
@@ -1670,6 +1752,18 @@ def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None
         isolate_vocals: Annotated[bool, Form()] = True,
     ):
         user = resolve_request_user(request)
+        rate_limiter.check("uploads", client_identity(request, user))
+        ent = usage.get_user_entitlements(user)
+        max_ss = ent.get("max_songscriptions")
+        if user is not None and not user.is_admin and max_ss is not None:
+            owned_count = sum(1 for item in songscriptions.list() if item.get("owner_id") == user.user_id)
+            if owned_count >= int(max_ss):
+                raise HTTPException(
+                    403,
+                    f"Gói {ent['label']} hỗ trợ tối đa {max_ss} bài Songscription. "
+                    "Hãy xóa bài cũ hoặc nâng cấp gói Pro Studio / Học viện để tách lời đa ngôn ngữ không giới hạn "
+                    "(nạp lẻ credit không mở giới hạn gói).",
+                )
         youtube = youtube.strip()
         project_id = project_id.strip()
         sources = sum([audio is not None, bool(youtube), bool(project_id)])
@@ -1677,6 +1771,11 @@ def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None
             raise HTTPException(400, "Hãy chọn file âm thanh, dán link YouTube, hoặc chọn một Project có sẵn.")
         if sources > 1:
             raise HTTPException(400, "Chỉ chọn một nguồn âm thanh tại một thời điểm.")
+        if youtube and not is_youtube_import_allowed():
+            raise HTTPException(
+                403,
+                "Chế độ Commercial-Safe đang bật: đã tắt tải âm thanh từ link YouTube. Hãy tải lên tệp âm thanh bản quyền của bạn (MP3/WAV/FLAC) để dùng Songscription (Qwen3-ASR Apache-2.0).",
+            )
         if mode == "align" and not lyrics_text.strip():
             raise HTTPException(400, "Vui lòng nhập hoặc dán lời bài hát khi ở chế độ Căn chỉnh lời (Lyrics Alignment).")
 
@@ -1729,8 +1828,16 @@ def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None
                 if uploaded_path is not None and uploaded_path.is_relative_to(root / ".uploads"):
                     shutil.rmtree(uploaded_path.parent, ignore_errors=True)
 
+        song_dur = record.get("duration") or probe_media_duration_sec(songscriptions.audio_path(record["id"]))
         try:
-            submit_tracked_job("songscription", "", [record["id"]], user=user)
+            submit_tracked_job(
+                "songscription",
+                "",
+                [record["id"]],
+                user=user,
+                audio_duration_sec=song_dur,
+                request=request,
+            )
         except HTTPException:
             songscriptions.delete(record["id"])
             raise
@@ -1756,8 +1863,9 @@ def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None
             isolate_vocals=True,
             error=None,
         )
+        song_dur = cur.get("duration") or probe_media_duration_sec(songscriptions.audio_path(sid))
         try:
-            submit_tracked_job("songscription", "", [sid], user=user)
+            submit_tracked_job("songscription", "", [sid], user=user, audio_duration_sec=song_dur, request=request)
         except HTTPException:
             songscriptions.update(sid, state=cur.get("state", "error"), error=cur.get("error"))
             raise
@@ -1781,8 +1889,9 @@ def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None
             model=normalize_model_id(body.model),
             isolate_vocals=bool(body.isolate_vocals),
         )
+        song_dur = cur.get("duration") or probe_media_duration_sec(songscriptions.audio_path(sid))
         try:
-            submit_tracked_job("songscription", "", [sid], user=user)
+            submit_tracked_job("songscription", "", [sid], user=user, audio_duration_sec=song_dur, request=request)
         except HTTPException:
             songscriptions.update(sid, state=cur.get("state", "done"), error=cur.get("error"))
             raise
@@ -1955,18 +2064,256 @@ def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None
         user = resolve_request_user(request, required=False)
         return usage.get_user_summary(user)
 
+    @app.get("/api/usage/estimate")
+    def get_usage_estimate(kind: str = "transcribe", count: int = 1, duration_sec: float | None = None):
+        return estimate_job_credits(kind, count=count, duration_sec=duration_sec)
+
+    # ------------------------------------------------------------ P1-01: Billing, VietQR & Payment Webhooks
+    @app.get("/api/billing/catalog")
+    def get_billing_catalog():
+        return {
+            "items": list(BILLING_CATALOG),
+            "gateway": get_payment_gateway_config(),
+            "credit_pricing": get_credit_pricing_meta(),
+            "plan_entitlements": dict(PLAN_ENTITLEMENTS),
+        }
+
+    @app.post("/api/billing/orders")
+    def create_billing_order(body: BillingOrderCreateIn, request: Request):
+        user = resolve_request_user(request, required=True)
+        assert user is not None
+        rate_limiter.check("uploads", client_identity(request, user))
+        return usage.create_payment_order(user, body.sku)
+
+    @app.get("/api/billing/orders")
+    def list_billing_orders(request: Request, limit: int = 20):
+        user = resolve_request_user(request, required=True)
+        assert user is not None
+        return {"orders": usage.list_payment_orders(user, limit=limit)}
+
+    @app.get("/api/billing/orders/{order_code}")
+    def get_billing_order(order_code: str, request: Request, sync: bool = True):
+        user = resolve_request_user(request, required=True)
+        assert user is not None
+        if sync:
+            return usage.sync_payment_order_with_gateway(order_code, user=user)
+        return usage.get_payment_order(order_code, user=user)
+
+    @app.post("/api/billing/orders/sync-payos/{payos_order_code}")
+    def sync_billing_order_by_payos_code(payos_order_code: int, request: Request):
+        user = resolve_request_user(request, required=True)
+        assert user is not None
+        order_code = usage.find_order_code_by_payos_code(payos_order_code)
+        if not order_code:
+            raise HTTPException(404, f"Không tìm thấy đơn PayOS: {payos_order_code}")
+        return usage.sync_payment_order_with_gateway(order_code, user=user)
+
+    @app.post("/api/billing/orders/{order_code}/cancel")
+    def cancel_billing_order(order_code: str, request: Request):
+        user = resolve_request_user(request, required=True)
+        assert user is not None
+        return usage.cancel_payment_order(order_code, user=user)
+
+    @app.post("/api/billing/orders/{order_code}/simulate-paid")
+    def simulate_billing_order_paid(order_code: str, request: Request):
+        user = resolve_request_user(request, required=True)
+        assert user is not None
+        gw = get_payment_gateway_config()
+        if not gw["sandbox_enabled"]:
+            raise HTTPException(
+                403,
+                "Chế độ mô phỏng thanh toán Sandbox đang tắt. Vui lòng chuyển khoản VietQR để hệ thống xác nhận tự động.",
+            )
+        return usage.confirm_payment_order(
+            order_code,
+            provider="sandbox",
+            provider_tx_id=f"SBX-{uuid.uuid4().hex[:10].upper()}",
+            expected_user_id=None if user.is_admin else user.user_id,
+        )
+
+    @app.post("/api/billing/webhooks/payos")
+    async def payos_webhook(request: Request):
+        """Official PayOS v2 webhook endpoint (verified with PAYOS_CHECKSUM_KEY sorted-key HMAC-SHA256)."""
+        import json as _json
+
+        payos_cfg = get_payos_config()
+        if not payos_cfg.configured:
+            raise HTTPException(503, "PayOS chưa được cấu hình PAYOS_CLIENT_ID / PAYOS_API_KEY / PAYOS_CHECKSUM_KEY.")
+        raw_body = await request.body()
+        try:
+            payload = _json.loads(raw_body.decode("utf-8") or "{}")
+        except ValueError as exc:
+            raise HTTPException(400, "Payload webhook PayOS JSON không hợp lệ.") from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(400, "Payload webhook PayOS phải là JSON object.")
+
+        if not verify_payos_webhook_payload(payload, payos_cfg.checksum_key):
+            raise HTTPException(401, "Chữ ký webhook PayOS không hợp lệ.")
+
+        data = payload.get("data") or {}
+        raw_payos_code = data.get("orderCode")
+        desc = str(data.get("description") or "")
+
+        # Official PayOS webhook-registration verification test payload (orderCode == 123)
+        if str(raw_payos_code) == "123":
+            return {"success": True, "ok": True, "verified": True, "test": True}
+
+        order_code: str | None = None
+        if raw_payos_code is not None:
+            try:
+                order_code = usage.find_order_code_by_payos_code(int(raw_payos_code))
+            except (TypeError, ValueError):
+                order_code = None
+        if not order_code:
+            order_code = extract_order_code_from_text(desc)
+
+        raw_amount = data.get("amount")
+        amount_vnd: int | None = None
+        if raw_amount is not None:
+            try:
+                amount_vnd = int(round(float(raw_amount)))
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(400, "Số tiền giao dịch PayOS không hợp lệ.") from exc
+
+        if str(payload.get("code") or "") != "00" or (data.get("code") is not None and str(data.get("code")) != "00"):
+            if order_code:
+                fail_desc = str(data.get("desc") or payload.get("desc") or "Cổng thanh toán PayOS báo giao dịch không thành công.").strip()
+                usage.notify_payment_failed(
+                    order_code,
+                    reason=fail_desc,
+                    paid_amount_vnd=amount_vnd,
+                )
+            return {"success": True, "ok": True, "ignored": True, "reason": "non_success_code"}
+
+        if not order_code:
+            return {"success": True, "ok": True, "ignored": True, "reason": "order_not_found"}
+
+        tx_id = str(data.get("reference") or data.get("paymentLinkId") or f"PAYOS-{raw_payos_code}").strip()
+        result = usage.confirm_payment_order(
+            order_code,
+            amount_vnd=amount_vnd,
+            provider_tx_id=tx_id,
+            provider="payos",
+        )
+        return {"success": True, "ok": True, **result}
+
+    @app.post("/api/billing/webhooks/payment")
+    async def payment_webhook(request: Request):
+        import json as _json
+
+        gw = get_payment_gateway_config()
+        if not gw["webhook_configured"]:
+            raise HTTPException(503, "Webhook thanh toán chưa được cấu hình PAYMENT_WEBHOOK_SECRET.")
+        raw_body = await request.body()
+        if not verify_payment_webhook_signature(request.headers, raw_body):
+            raise HTTPException(401, "Chữ ký hoặc khóa xác thực webhook thanh toán không hợp lệ.")
+        try:
+            payload = _json.loads(raw_body.decode("utf-8") or "{}")
+        except ValueError as exc:
+            raise HTTPException(400, "Payload webhook JSON không hợp lệ.") from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(400, "Payload webhook phải là JSON object.")
+
+        # Support SePay, PayOS (`data` nested object), and generic webhook payloads
+        data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+        transfer_type = str(data.get("transferType") or payload.get("transferType") or "").lower()
+        if transfer_type == "out":
+            return {"ok": True, "ignored": True, "reason": "outgoing_transfer"}
+
+        raw_code = data.get("order_code") or payload.get("order_code")
+        text_candidates = [
+            raw_code,
+            data.get("content"),
+            data.get("description"),
+            payload.get("content"),
+            payload.get("description"),
+        ]
+        order_code = None
+        for cand in text_candidates:
+            if cand:
+                extracted = extract_order_code_from_text(str(cand))
+                if extracted:
+                    order_code = extracted
+                    break
+        if not order_code:
+            return {"ok": True, "ignored": True, "reason": "no_matching_order_code"}
+
+        raw_amount = (
+            data.get("transferAmount")
+            or data.get("amount_vnd")
+            or data.get("amount")
+            or payload.get("transferAmount")
+            or payload.get("amount_vnd")
+            or payload.get("amount")
+        )
+        amount_vnd: int | None = None
+        if raw_amount is not None:
+            try:
+                amount_vnd = int(round(float(raw_amount)))
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(400, "Số tiền giao dịch không hợp lệ.") from exc
+
+        tx_id = str(
+            data.get("referenceCode")
+            or data.get("reference")
+            or data.get("transaction_id")
+            or data.get("id")
+            or payload.get("id")
+            or ""
+        ).strip()
+        provider_name = str(data.get("gateway") or payload.get("provider") or "sepay").strip().lower() or "webhook"
+        result = usage.confirm_payment_order(
+            order_code,
+            amount_vnd=amount_vnd,
+            provider_tx_id=tx_id,
+            provider=provider_name,
+        )
+        return {"ok": True, **result}
+
+    @app.get("/api/billing/transactions")
+    def list_billing_transactions(request: Request, limit: int = 40):
+        user = resolve_request_user(request, required=True)
+        assert user is not None
+        return {"transactions": usage.list_wallet_transactions(user, limit=limit)}
+
+    @app.post("/api/billing/orders/{order_code}/refund-request")
+    def create_billing_refund_request(order_code: str, body: RefundRequestCreateIn, request: Request):
+        user = resolve_request_user(request, required=True)
+        assert user is not None
+        rate_limiter.check("uploads", client_identity(request, user))
+        return usage.create_refund_request(
+            user,
+            order_code,
+            reason=body.reason,
+            bank_name=body.bank_name,
+            bank_account_no=body.bank_account_no,
+            bank_account_name=body.bank_account_name,
+        )
+
+    @app.get("/api/billing/refunds")
+    def list_my_billing_refunds(request: Request, limit: int = 30):
+        user = resolve_request_user(request, required=True)
+        assert user is not None
+        return {"refunds": usage.list_user_refund_requests(user, limit=limit)}
+
     @app.get("/api/storage/me")
     def get_my_storage(request: Request):
         user = resolve_request_user(request, required=True)
         assert user is not None
         summary_data = usage.get_user_summary(user)
-        plan = str((summary_data.get("wallet") or {}).get("plan") or "free")
+        ent = summary_data.get("entitlements") or {}
+        plan = str(ent.get("plan") or (summary_data.get("wallet") or {}).get("plan") or "free")
         return media.get_owner_usage(user.user_id, user.email, plan=plan)
 
     @app.get("/api/shares/me")
     def get_my_shares(request: Request):
         user = resolve_request_user(request, required=True)
-        return {"shares": usage.list_user_shares(user)}
+        ent = usage.get_user_entitlements(user)
+        return {
+            "shares": usage.list_user_shares(user),
+            "limit": ent.get("max_public_shares"),
+            "plan": ent.get("plan"),
+        }
 
     @app.get("/api/admin/usage")
     def get_admin_usage(request: Request):
@@ -1981,6 +2328,42 @@ def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None
             add_credits=body.add_credits,
             plan=body.plan,
             email=body.email,
+        )
+
+    @app.get("/api/admin/refunds")
+    def admin_list_refunds(request: Request, status: str | None = None, limit: int = 100):
+        require_admin_user(request)
+        return {"refunds": usage.list_all_refund_requests(status=status, limit=limit)}
+
+    @app.post("/api/admin/refunds/{refund_id}/approve")
+    def admin_approve_refund(refund_id: int, body: AdminRefundApproveIn, request: Request):
+        admin = require_admin_user(request)
+        return usage.approve_refund_request(
+            refund_id,
+            admin,
+            admin_note=body.admin_note,
+            refund_tx_ref=body.refund_tx_ref,
+            force_if_insufficient_credits=body.force_if_insufficient_credits,
+        )
+
+    @app.post("/api/admin/refunds/{refund_id}/reject")
+    def admin_reject_refund(refund_id: int, body: AdminRefundRejectIn, request: Request):
+        admin = require_admin_user(request)
+        return usage.reject_refund_request(
+            refund_id,
+            admin,
+            admin_note=body.admin_note,
+        )
+
+    @app.post("/api/admin/orders/{order_code}/refund")
+    def admin_direct_refund_order(order_code: str, body: AdminRefundApproveIn, request: Request):
+        admin = require_admin_user(request)
+        return usage.direct_admin_refund_order(
+            order_code,
+            admin,
+            admin_note=body.admin_note,
+            refund_tx_ref=body.refund_tx_ref,
+            force_if_insufficient_credits=body.force_if_insufficient_credits,
         )
 
     # ------------------------------------------------------------ AI Piano Coach History & Public Share Links
@@ -2045,11 +2428,12 @@ def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None
         usage.delete_share(token)
 
     @app.get("/api/public/shares/{token}")
-    def get_public_share(token: str):
+    def get_public_share(token: str, request: Request):
         """Public read-only playback & practice payload for a shared Piano Take (no login required)."""
         from .midi_view import cover_view, source_view
         from .piano_fingering import annotate_musicxml_with_fingering, normalize_hand_size
 
+        rate_limiter.check("public_share", client_identity(request, None))
         share = usage.get_share(token, increment_views=True)
         if share is None:
             raise HTTPException(404, "Liên kết chia sẻ không tồn tại hoặc đã bị thu hồi.")
