@@ -1,6 +1,7 @@
 import {
   AuthApiError,
   getAccountsApiBase,
+  isAccessTokenExpired,
   loadAuthSession,
   refreshAuthSession,
 } from "@/features/auth/api";
@@ -21,6 +22,9 @@ export type ChangePasswordResult = {
   message: string;
   user_id: number;
   email: string;
+  role?: string;
+  access?: string;
+  refresh?: string;
   update_time: string;
 };
 
@@ -95,7 +99,11 @@ async function fetchAuthed<T>(path: string, init?: RequestInit): Promise<T> {
   };
 
   let res: Response;
-  const session = loadAuthSession();
+  let session = loadAuthSession();
+  if (session?.access && session?.refresh && isAccessTokenExpired(session.access)) {
+    const preRefreshed = await refreshAuthSession();
+    if (preRefreshed) session = preRefreshed;
+  }
   try {
     res = await fetch(url, buildInit(session?.access));
   } catch {

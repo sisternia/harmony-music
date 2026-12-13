@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import StudioDOM from "@/components/dom/StudioDOM";
 import { ServerMaintenanceGate } from "@/components/layout/ServerMaintenanceGate";
+import { startAuthSessionKeepAlive } from "@/features/auth/api";
 import { colors } from "@/theme/colors";
 import { getApiBase } from "@/components/dom/StudioRouteScreen";
 
@@ -29,6 +30,11 @@ function isStudioWebRoute(path: string): boolean {
 export default function RootLayout() {
   const path = usePathname();
   const showWebStudio = Platform.OS === "web" && isStudioWebRoute(path);
+
+  useEffect(() => {
+    if (Platform.OS !== "web") return;
+    return startAuthSessionKeepAlive();
+  }, []);
 
   useEffect(() => {
     if (Platform.OS !== "web" || typeof document === "undefined") return;

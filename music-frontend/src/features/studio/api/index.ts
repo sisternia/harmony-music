@@ -1,5 +1,5 @@
 // API (cover_studio/app.py) types & authenticated client
-import { loadAuthSession, refreshAuthSession } from "../../auth/api";
+import { isAccessTokenExpired, loadAuthSession, refreshAuthSession } from "../../auth/api";
 
 export type Params = {
   channel: number;
@@ -1087,7 +1087,11 @@ function appendMediaToken(url: string): string {
 }
 
 async function fetchWithAutoRefresh(url: string, init?: RequestInit): Promise<Response> {
-  const session = loadAuthSession();
+  let session = loadAuthSession();
+  if (session?.access && session?.refresh && isAccessTokenExpired(session.access)) {
+    const preRefreshed = await refreshAuthSession();
+    if (preRefreshed) session = preRefreshed;
+  }
   let res = await fetch(url, withAuthHeaders(init, session?.access));
   if (res.status === 401 && session?.refresh) {
     const refreshed = await refreshAuthSession();

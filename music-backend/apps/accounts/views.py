@@ -1,7 +1,10 @@
+from datetime import timedelta
 import logging
 
 from django.conf import settings
 from django.contrib.auth.hashers import check_password, make_password
+from django.core.cache import cache
+from django.utils import timezone
 
 from drf_yasg.utils import swagger_auto_schema
 
@@ -16,6 +19,7 @@ from apps.roles_permissions.models import RoleAccount
 from apps.roles_permissions.permissions import IsAdminOrUserRole, IsAdminRole
 
 from .admin_serializers import UserDisplaySerializer
+from .authentication import account_password_fingerprint
 from .models import Account, VerifyAccount
 from .serializers import (
     AdminUpdateUserRoleSerializer,
@@ -38,12 +42,83 @@ def _server_error_payload(message: str, exc: Exception) -> dict:
     return payload
 
 
+def _is_admin_account(account: Account | None) -> bool:
+    return bool(
+        account
+        and getattr(account, "role", None)
+        and account.role.role_code == RoleAccount.RoleCode.ADMIN
+    )
+
+
 def _issue_account_tokens(account: Account) -> tuple[str, str, str]:
     role_code = account.role.role_code if getattr(account, "role", None) else RoleAccount.RoleCode.USER
     refresh = RefreshToken.for_user(account)
     refresh["email"] = account.email
     refresh["role"] = role_code
-    return str(refresh.access_token), str(refresh), role_code
+    refresh["pw_fp"] = account_password_fingerprint(account)
+    access = refresh.access_token
+    if role_code == RoleAccount.RoleCode.ADMIN:
+        admin_minutes = max(5, int(getattr(settings, "JWT_ADMIN_ACCESS_MINUTES", 60)))
+        access.set_exp(lifetime=timedelta(minutes=admin_minutes))
+    return str(access), str(refresh), role_code
+
+
+def _login_fail_key(email: str) -> str:
+    return f"auth_login_fail:{email.strip().lower()}"
+
+
+def _login_lock_key(email: str) -> str:
+    return f"auth_login_lock:{email.strip().lower()}"
+
+
+def _get_lockout_remaining_seconds(email: str, verify: VerifyAccount | None) -> int:
+    now = timezone.now()
+    if verify and verify.lock_time and verify.lock_time > now:
+        return max(1, int((verify.lock_time - now).total_seconds()))
+    locked_until_ts = cache.get(_login_lock_key(email))
+    if isinstance(locked_until_ts, (int, float)):
+        rem = int(locked_until_ts - now.timestamp())
+        if rem > 0:
+            return rem
+    return 0
+
+
+def _record_failed_login(email: str, account: Account | None, verify: VerifyAccount | None) -> int:
+    max_attempts = max(1, int(getattr(settings, "AUTH_MAX_FAILED_LOGINS", 5)))
+    lock_minutes = max(1, int(getattr(settings, "AUTH_LOCKOUT_MINUTES", 15)))
+    lock_seconds = lock_minutes * 60
+    fail_key = _login_fail_key(email)
+    attempts = int(cache.get(fail_key) or 0) + 1
+    cache.set(fail_key, attempts, timeout=lock_seconds)
+    if attempts < max_attempts:
+        return 0
+    now = timezone.now()
+    lock_until = now + timedelta(minutes=lock_minutes)
+    cache.set(_login_lock_key(email), lock_until.timestamp(), timeout=lock_seconds)
+    cache.delete(fail_key)
+    if account is not None:
+        if verify is not None:
+            VerifyAccount.objects.filter(verify_id=verify.verify_id).update(lock_time=lock_until)
+        else:
+            VerifyAccount.objects.create(
+                user=account,
+                verify_code="000000",
+                verify_status=(
+                    VerifyAccount.VerifyStatus.VERIFIED
+                    if _is_admin_account(account)
+                    else VerifyAccount.VerifyStatus.UNVERIFIED
+                ),
+                verify_time=now if _is_admin_account(account) else None,
+                lock_time=lock_until,
+            )
+    return lock_seconds
+
+
+def _clear_failed_logins(email: str, verify: VerifyAccount | None) -> None:
+    cache.delete(_login_fail_key(email))
+    cache.delete(_login_lock_key(email))
+    if verify is not None and verify.lock_time is not None:
+        VerifyAccount.objects.filter(verify_id=verify.verify_id).update(lock_time=None)
 
 
 class LoginView(APIView):
@@ -78,21 +153,48 @@ class LoginView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        email_input = serializer.validated_data["email"].strip()
         try:
-            account = Account.objects.select_related("role").get(email=serializer.validated_data["email"])
-
-            if not check_password(serializer.validated_data["password"], account.password):
-                return Response(
-                    {"message": "Invalid Email or Password"},
-                    status=status.HTTP_401_UNAUTHORIZED,
-                )
-
+            account = Account.objects.select_related("role").get(email=email_input)
             verify = (
                 VerifyAccount.objects.filter(user=account)
                 .order_by("-create_time")
                 .first()
             )
-            is_admin = bool(account.role and account.role.role_code == RoleAccount.RoleCode.ADMIN)
+
+            remaining_lock = _get_lockout_remaining_seconds(email_input, verify)
+            if remaining_lock > 0:
+                wait_mins = max(1, (remaining_lock + 59) // 60)
+                return Response(
+                    {
+                        "message": (
+                            f"Tài khoản đang tạm khóa do nhập sai mật khẩu quá nhiều lần. "
+                            f"Vui lòng thử lại sau {wait_mins} phút."
+                        )
+                    },
+                    status=status.HTTP_429_TOO_MANY_REQUESTS,
+                )
+
+            if not check_password(serializer.validated_data["password"], account.password):
+                locked_for = _record_failed_login(email_input, account, verify)
+                if locked_for > 0:
+                    wait_mins = max(1, (locked_for + 59) // 60)
+                    return Response(
+                        {
+                            "message": (
+                                f"Bạn đã nhập sai mật khẩu quá nhiều lần. "
+                                f"Tài khoản tạm khóa trong {wait_mins} phút để bảo vệ an toàn."
+                            )
+                        },
+                        status=status.HTTP_429_TOO_MANY_REQUESTS,
+                    )
+                return Response(
+                    {"message": "Invalid Email or Password"},
+                    status=status.HTTP_401_UNAUTHORIZED,
+                )
+
+            _clear_failed_logins(email_input, verify)
+            is_admin = _is_admin_account(account)
 
             if not is_admin and (not verify or verify.verify_status == VerifyAccount.VerifyStatus.UNVERIFIED):
                 return Response(
@@ -115,6 +217,19 @@ class LoginView(APIView):
             )
 
         except Account.DoesNotExist:
+            remaining_lock = _get_lockout_remaining_seconds(email_input, None)
+            if remaining_lock > 0:
+                wait_mins = max(1, (remaining_lock + 59) // 60)
+                return Response(
+                    {
+                        "message": (
+                            f"Tài khoản đang tạm khóa do nhập sai mật khẩu quá nhiều lần. "
+                            f"Vui lòng thử lại sau {wait_mins} phút."
+                        )
+                    },
+                    status=status.HTTP_429_TOO_MANY_REQUESTS,
+                )
+            _record_failed_login(email_input, None, None)
             return Response(
                 {"message": "Invalid Email or Password"},
                 status=status.HTTP_401_UNAUTHORIZED,
@@ -132,12 +247,12 @@ class TokenRefreshAccountView(APIView):
     authentication_classes = []
     permission_classes = []
     throttle_classes = [ScopedRateThrottle]
-    throttle_scope = "auth_login"
+    throttle_scope = "auth_refresh"
 
     @swagger_auto_schema(
         tags=["Auth"],
         operation_summary="Refresh JWT Access Token",
-        operation_description="Exchange a valid refresh token for a fresh access token containing email and role claims.",
+        operation_description="Exchange a valid refresh token for a fresh sliding access & refresh token pair containing email and role claims.",
         responses={200: "Token Refreshed", 400: "Validation Error", 401: "Invalid Token"},
     )
     def post(self, request):
@@ -151,18 +266,21 @@ class TokenRefreshAccountView(APIView):
             refresh = RefreshToken(raw_refresh)
             user_id = refresh.get("user_id")
             account = Account.objects.select_related("role").get(user_id=user_id)
-            role_code = account.role.role_code if getattr(account, "role", None) else RoleAccount.RoleCode.USER
-            access = refresh.access_token
-            access["email"] = account.email
-            access["role"] = role_code
+            token_fp = refresh.get("pw_fp")
+            if token_fp and token_fp != account_password_fingerprint(account):
+                return Response(
+                    {"message": "Phiên đăng nhập đã bị thu hồi do mật khẩu thay đổi."},
+                    status=status.HTTP_401_UNAUTHORIZED,
+                )
+            access, next_refresh, role_code = _issue_account_tokens(account)
             return Response(
                 {
                     "message": "Token Refreshed",
                     "user_id": account.user_id,
                     "email": account.email,
                     "role": role_code,
-                    "access": str(access),
-                    "refresh": raw_refresh,
+                    "access": access,
+                    "refresh": next_refresh,
                 },
                 status=status.HTTP_200_OK,
             )
@@ -275,6 +393,16 @@ class SendVerifyCodeView(APIView):
 
         try:
             account = serializer.account
+            if _is_admin_account(account):
+                return Response(
+                    {
+                        "message": (
+                            "Tài khoản Quản trị viên không hỗ trợ đặt lại mật khẩu qua web. "
+                            "Vui lòng sử dụng lệnh CLI trên máy chủ."
+                        )
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
+                )
             verify = MailService.send_verify_email(account)
 
             payload = {
@@ -472,6 +600,20 @@ class ValidateVerifyCodeView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        target_account = Account.objects.select_related("role").filter(
+            email=serializer.validated_data["email"]
+        ).first()
+        if _is_admin_account(target_account):
+            return Response(
+                {
+                    "message": (
+                        "Tài khoản Quản trị viên không hỗ trợ đặt lại mật khẩu qua web. "
+                        "Vui lòng sử dụng lệnh CLI trên máy chủ."
+                    )
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
         try:
             result = VerifyCodeService.validate_code(
                 email=serializer.validated_data["email"],
@@ -534,6 +676,20 @@ class ResetPasswordView(APIView):
             return Response(
                 {"message": "Validation Error", "errors": serializer.errors},
                 status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        target_account = Account.objects.select_related("role").filter(
+            email=serializer.validated_data["email"]
+        ).first()
+        if _is_admin_account(target_account):
+            return Response(
+                {
+                    "message": (
+                        "Tài khoản Quản trị viên không hỗ trợ đặt lại mật khẩu qua web. "
+                        "Vui lòng sử dụng lệnh CLI trên máy chủ."
+                    )
+                },
+                status=status.HTTP_403_FORBIDDEN,
             )
 
         try:
@@ -647,6 +803,19 @@ class ChangePasswordView(APIView):
 
         try:
             account = request.user
+            if _is_admin_account(account) and not getattr(
+                settings, "ALLOW_ADMIN_WEB_PASSWORD_CHANGE", False
+            ):
+                return Response(
+                    {
+                        "message": (
+                            "Đổi mật khẩu Quản trị viên qua giao diện web đã bị khóa để bảo vệ hệ thống. "
+                            "Vui lòng đổi mật khẩu trực tiếp trên máy chủ bằng lệnh manage_admin."
+                        )
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
             current_password = serializer.validated_data["current_password"]
             new_password = serializer.validated_data["new_password"]
 
@@ -664,12 +833,16 @@ class ChangePasswordView(APIView):
 
             account.password = make_password(new_password)
             account.save(update_fields=["password", "update_time"])
+            access, refresh, role_code = _issue_account_tokens(account)
 
             return Response(
                 {
                     "message": "Password changed successfully.",
                     "user_id": account.user_id,
                     "email": account.email,
+                    "role": role_code,
+                    "access": access,
+                    "refresh": refresh,
                     "update_time": account.update_time,
                 },
                 status=status.HTTP_200_OK,
@@ -783,6 +956,21 @@ class AdminUpdateUserRoleView(APIView):
             role = RoleAccount.objects.get(
                 role_code=serializer.validated_data["role_code"]
             )
+
+            if _is_admin_account(account) and role.role_code != RoleAccount.RoleCode.ADMIN:
+                if account.user_id == request.user.user_id:
+                    return Response(
+                        {"message": "Không thể tự hạ quyền Quản trị viên của chính mình."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                admin_count = Account.objects.filter(
+                    role__role_code=RoleAccount.RoleCode.ADMIN
+                ).count()
+                if admin_count <= 1:
+                    return Response(
+                        {"message": "Hệ thống phải giữ lại ít nhất một tài khoản Quản trị viên."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
 
             account.role = role
             account.save(update_fields=["role", "update_time"])

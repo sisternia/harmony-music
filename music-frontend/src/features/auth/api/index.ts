@@ -1,6 +1,5 @@
 const DEFAULT_ACCOUNTS_API =
-  (typeof process !== "undefined" && process.env?.EXPO_PUBLIC_ACCOUNTS_API_URL) ||
-  "http://127.0.0.1:8000";
+  process.env.EXPO_PUBLIC_ACCOUNTS_API_URL?.trim() || "http://127.0.0.1:8000";
 
 const AUTH_STORAGE_KEY = "harmony_auralis_auth_session";
 
@@ -208,6 +207,57 @@ export const authApi = {
 
 // Local session persistence + custom event so Navbar/Library updates immediately
 const AUTH_CHANGE_EVENT = "harmony-auralis-auth-changed";
+const PROACTIVE_REFRESH_MAX_WINDOW_MS = 24 * 60 * 60 * 1000;
+const PROACTIVE_REFRESH_MIN_WINDOW_MS = 5 * 60 * 1000;
+const KEEP_ALIVE_INTERVAL_MS = 15 * 60 * 1000;
+
+let sessionRevision = 0;
+let inflightRefresh: Promise<AuthUserSession | null> | null = null;
+
+function decodeJwtPayload(token: string | null | undefined): { exp?: number; iat?: number } | null {
+  if (!token) return null;
+  try {
+    const parts = token.split(".");
+    if (parts.length !== 3 || typeof atob !== "function") return null;
+    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, "=");
+    const parsed = JSON.parse(atob(padded)) as { exp?: unknown; iat?: unknown };
+    return {
+      exp: typeof parsed.exp === "number" ? parsed.exp : undefined,
+      iat: typeof parsed.iat === "number" ? parsed.iat : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function getAccessTokenExpiryMs(token: string | null | undefined): number | null {
+  const payload = decodeJwtPayload(token);
+  return typeof payload?.exp === "number" ? payload.exp * 1000 : null;
+}
+
+export function isAccessTokenExpired(token: string | null | undefined, skewMs = 30_000): boolean {
+  const expMs = getAccessTokenExpiryMs(token);
+  if (expMs === null) return false;
+  return Date.now() + skewMs >= expMs;
+}
+
+export function shouldProactivelyRefreshToken(token: string | null | undefined): boolean {
+  const payload = decodeJwtPayload(token);
+  if (typeof payload?.exp !== "number") return false;
+  const expMs = payload.exp * 1000;
+  const remainingMs = expMs - Date.now();
+  if (remainingMs <= 0) return true;
+  const iatMs = typeof payload.iat === "number" ? payload.iat * 1000 : null;
+  const thresholdMs =
+    iatMs !== null && expMs > iatMs
+      ? Math.min(
+          PROACTIVE_REFRESH_MAX_WINDOW_MS,
+          Math.max(PROACTIVE_REFRESH_MIN_WINDOW_MS, (expMs - iatMs) * 0.25),
+        )
+      : PROACTIVE_REFRESH_MAX_WINDOW_MS;
+  return remainingMs <= thresholdMs;
+}
 
 export function loadAuthSession(): AuthUserSession | null {
   if (typeof window === "undefined") return null;
@@ -226,6 +276,8 @@ export function loadAuthSession(): AuthUserSession | null {
 
 export function saveAuthSession(session: AuthUserSession) {
   if (typeof window === "undefined") return;
+  sessionRevision += 1;
+  inflightRefresh = null;
   try {
     window.localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(session));
     window.dispatchEvent(new Event(AUTH_CHANGE_EVENT));
@@ -236,6 +288,8 @@ export function saveAuthSession(session: AuthUserSession) {
 
 export function clearAuthSession() {
   if (typeof window === "undefined") return;
+  sessionRevision += 1;
+  inflightRefresh = null;
   try {
     window.localStorage.removeItem(AUTH_STORAGE_KEY);
     window.dispatchEvent(new Event(AUTH_CHANGE_EVENT));
@@ -255,34 +309,76 @@ export function subscribeAuthSession(listener: () => void): () => void {
   };
 }
 
-let inflightRefresh: Promise<AuthUserSession | null> | null = null;
-
 export async function refreshAuthSession(): Promise<AuthUserSession | null> {
   const current = loadAuthSession();
   if (!current?.refresh) return null;
   if (inflightRefresh) return inflightRefresh;
-  inflightRefresh = authApi
-    .refresh(current.refresh)
+  const startRevision = sessionRevision;
+  const refreshTokenUsed = current.refresh;
+  const task: Promise<AuthUserSession | null> = authApi
+    .refresh(refreshTokenUsed)
     .then((res) => {
+      const latest = loadAuthSession();
+      if (sessionRevision !== startRevision || latest?.refresh !== refreshTokenUsed) {
+        return latest;
+      }
       const next: AuthUserSession = {
         user_id: res.user_id,
         email: res.email,
         role: res.role ?? current.role ?? "USER",
         access: res.access,
-        refresh: res.refresh || current.refresh,
+        refresh: res.refresh || refreshTokenUsed,
       };
       saveAuthSession(next);
       return next;
     })
-    .catch((err) => {
-      if (err instanceof AuthApiError && err.status === 401) {
-        clearAuthSession();
-      }
+    .catch(() => {
+      // Never auto-clear the saved session on transient/stale refresh failures;
+      // only explicit user logout removes the active session.
       return null;
     })
     .finally(() => {
-      inflightRefresh = null;
+      if (inflightRefresh === task) {
+        inflightRefresh = null;
+      }
     });
-  return inflightRefresh;
+  inflightRefresh = task;
+  return task;
+}
+
+export async function ensureFreshAuthSession(): Promise<AuthUserSession | null> {
+  const current = loadAuthSession();
+  if (!current) return null;
+  if (current.refresh && shouldProactivelyRefreshToken(current.access)) {
+    const refreshed = await refreshAuthSession();
+    return refreshed ?? loadAuthSession();
+  }
+  return current;
+}
+
+export function startAuthSessionKeepAlive(): () => void {
+  if (typeof window === "undefined") return () => {};
+  const tick = () => {
+    void ensureFreshAuthSession();
+  };
+  tick();
+  const intervalId = window.setInterval(tick, KEEP_ALIVE_INTERVAL_MS);
+  const onFocus = () => tick();
+  const onVisibility = () => {
+    if (typeof document === "undefined" || document.visibilityState === "visible") {
+      tick();
+    }
+  };
+  window.addEventListener("focus", onFocus);
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", onVisibility);
+  }
+  return () => {
+    window.clearInterval(intervalId);
+    window.removeEventListener("focus", onFocus);
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", onVisibility);
+    }
+  };
 }
 

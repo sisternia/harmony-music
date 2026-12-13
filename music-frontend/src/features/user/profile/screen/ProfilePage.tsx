@@ -6,6 +6,7 @@ import {
   clearAuthSession,
   loadAuthSession,
   refreshAuthSession,
+  saveAuthSession,
   subscribeAuthSession,
   type AuthUserSession,
 } from "@/features/auth/api";
@@ -152,21 +153,6 @@ function formatHandLabel(hand: string): string {
   if (hand === "R") return "Tay phải";
   if (hand === "L") return "Tay trái";
   return "Hai tay";
-}
-
-function decodeJwtExpiry(token: string | undefined): string | null {
-  if (!token) return null;
-  try {
-    const seg = token.split(".")[1];
-    if (!seg) return null;
-    const b64 = seg.replace(/-/g, "+").replace(/_/g, "/");
-    const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
-    const payload = JSON.parse(atob(padded)) as { exp?: number };
-    if (typeof payload.exp !== "number") return null;
-    return new Date(payload.exp * 1000).toISOString();
-  } catch {
-    return null;
-  }
 }
 
 function playTestPianoTone(): void {
@@ -480,8 +466,6 @@ export function ProfilePage({
     return recentJobs;
   }, [recentJobs, feedFilter]);
 
-  const jwtExpiryIso = useMemo(() => decodeJwtExpiry(authUser?.access), [authUser?.access]);
-
   const handleLogout = () => {
     clearAuthSession();
     navigate("/");
@@ -491,7 +475,11 @@ export function ProfilePage({
     setRefreshingSession(true);
     try {
       const next = await refreshAuthSession();
-      setNotice(next ? "Đã gia hạn phiên đăng nhập." : "Phiên đã hết hạn, vui lòng đăng nhập lại.");
+      setNotice(
+        next
+          ? "Đã đồng bộ lại phiên đăng nhập."
+          : "Không thể kết nối máy chủ tài khoản để làm mới phiên lúc này.",
+      );
     } finally {
       setRefreshingSession(false);
     }
@@ -522,11 +510,20 @@ export function ProfilePage({
 
     setPwBusy(true);
     try {
-      await profileApi.changePassword(currentPassword, newPassword, confirmPassword);
+      const changed = await profileApi.changePassword(currentPassword, newPassword, confirmPassword);
+      if (changed.access && changed.refresh) {
+        saveAuthSession({
+          user_id: changed.user_id,
+          email: changed.email,
+          role: changed.role ?? authUser?.role ?? "USER",
+          access: changed.access,
+          refresh: changed.refresh,
+        });
+      }
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
-      setPwSuccess("Đã cập nhật mật khẩu mới.");
+      setPwSuccess("Đã cập nhật mật khẩu mới và thu hồi phiên trên các thiết bị khác.");
       void meQuery.refetch();
     } catch (err) {
       setPwError(err instanceof Error ? err.message : "Không thể đổi mật khẩu lúc này.");
@@ -1092,121 +1089,152 @@ export function ProfilePage({
         {tab === "security" && (
           <div className="profile-stack">
             <section className="profile-grid-even">
-              {/* Change Password */}
+              {/* Change Password (CLI-locked for ADMIN to prevent web takeover) */}
               <article className="profile-surface">
                 <div className="profile-surface-head">
                   <div>
-                    <h2>Đổi mật khẩu</h2>
-                    <p>Cập nhật mật khẩu định kỳ để bảo vệ tài khoản</p>
+                    <h2>{isAdmin || isAdminMode ? "Bảo vệ mật khẩu Quản trị" : "Đổi mật khẩu"}</h2>
+                    <p>
+                      {isAdmin || isAdminMode
+                        ? "Khóa đổi và khôi phục mật khẩu qua web để chống chiếm quyền hệ thống"
+                        : "Cập nhật mật khẩu định kỳ để bảo vệ tài khoản"}
+                    </p>
                   </div>
                 </div>
 
-                <form className="profile-form" onSubmit={e => void handleChangePassword(e)}>
-                  {pwError && <p className="profile-msg error" role="alert">{pwError}</p>}
-                  {pwSuccess && <p className="profile-msg ok" role="status">{pwSuccess}</p>}
-
-                  <div className="profile-field">
-                    <label htmlFor="pw-current">Mật khẩu hiện tại</label>
-                    <div className="profile-pw-wrap">
-                      <input
-                        id="pw-current"
-                        className="profile-input"
-                        type={showCurrent ? "text" : "password"}
-                        value={currentPassword}
-                        onChange={e => setCurrentPassword(e.target.value)}
-                        autoComplete="current-password"
-                        placeholder="Nhập mật khẩu đang dùng"
-                      />
-                      <button
-                        type="button"
-                        className="profile-eye-btn"
-                        aria-label={showCurrent ? "Ẩn mật khẩu hiện tại" : "Hiện mật khẩu hiện tại"}
-                        onClick={() => setShowCurrent(v => !v)}
-                      >
-                        <EyeIcon visible={showCurrent} />
-                      </button>
+                {isAdmin || isAdminMode ? (
+                  <div className="profile-hairline-list">
+                    <div className="profile-hairline-row">
+                      <span className="profile-row-label">Đổi mật khẩu trên web</span>
+                      <span className="profile-inline-status">
+                        <i className="profile-status-dot ok" />
+                        Đã khóa bảo vệ
+                      </span>
                     </div>
+                    <div className="profile-hairline-row">
+                      <span className="profile-row-label">Quên mật khẩu công khai</span>
+                      <span className="profile-inline-status">
+                        <i className="profile-status-dot ok" />
+                        Đã chặn hoàn toàn
+                      </span>
+                    </div>
+                    <div className="profile-hairline-row">
+                      <span className="profile-row-label">Chống dò mật khẩu</span>
+                      <strong className="profile-row-strong">Tự khóa 15 phút sau 5 lần sai</strong>
+                    </div>
+                    <p className="profile-muted-note">
+                      Để đổi mật khẩu, đổi email Quản trị hoặc thu hồi toàn bộ phiên đang đăng nhập ngay lập tức, hãy
+                      chạy lệnh <code>python manage.py manage_admin</code> trực tiếp trên máy chủ.
+                    </p>
                   </div>
+                ) : (
+                  <form className="profile-form" onSubmit={e => void handleChangePassword(e)}>
+                    {pwError && <p className="profile-msg error" role="alert">{pwError}</p>}
+                    {pwSuccess && <p className="profile-msg ok" role="status">{pwSuccess}</p>}
 
-                  <div className="profile-field">
-                    <label htmlFor="pw-new">Mật khẩu mới</label>
-                    <div className="profile-pw-wrap">
-                      <input
-                        id="pw-new"
-                        className="profile-input"
-                        type={showNew ? "text" : "password"}
-                        value={newPassword}
-                        onChange={e => setNewPassword(e.target.value)}
-                        autoComplete="new-password"
-                        placeholder="Tối thiểu 8 ký tự"
-                      />
-                      <button
-                        type="button"
-                        className="profile-eye-btn"
-                        aria-label={showNew ? "Ẩn mật khẩu mới" : "Hiện mật khẩu mới"}
-                        onClick={() => setShowNew(v => !v)}
-                      >
-                        <EyeIcon visible={showNew} />
-                      </button>
-                    </div>
-                    <div className="profile-pw-meter" aria-label="Độ mạnh mật khẩu">
-                      <div className="profile-pw-track">
-                        {[1, 2, 3, 4, 5].map(step => {
-                          const active = pwScore >= step;
-                          const level = !active ? "" : pwScore <= 2 ? "weak" : pwScore <= 4 ? "medium" : "strong";
-                          return <span key={step} className={level} />;
-                        })}
+                    <div className="profile-field">
+                      <label htmlFor="pw-current">Mật khẩu hiện tại</label>
+                      <div className="profile-pw-wrap">
+                        <input
+                          id="pw-current"
+                          className="profile-input"
+                          type={showCurrent ? "text" : "password"}
+                          value={currentPassword}
+                          onChange={e => setCurrentPassword(e.target.value)}
+                          autoComplete="current-password"
+                          placeholder="Nhập mật khẩu đang dùng"
+                        />
+                        <button
+                          type="button"
+                          className="profile-eye-btn"
+                          aria-label={showCurrent ? "Ẩn mật khẩu hiện tại" : "Hiện mật khẩu hiện tại"}
+                          onClick={() => setShowCurrent(v => !v)}
+                        >
+                          <EyeIcon visible={showCurrent} />
+                        </button>
                       </div>
-                      <p className="profile-pw-criteria">
-                        <span className={pwChecks.length ? "ok" : ""}>8+ ký tự</span> ·{" "}
-                        <span className={pwChecks.upper ? "ok" : ""}>chữ hoa</span> ·{" "}
-                        <span className={pwChecks.lower ? "ok" : ""}>chữ thường</span> ·{" "}
-                        <span className={pwChecks.digit ? "ok" : ""}>số</span> ·{" "}
-                        <span className={pwChecks.special ? "ok" : ""}>ký tự đặc biệt</span>
-                      </p>
                     </div>
-                  </div>
 
-                  <div className="profile-field">
-                    <label htmlFor="pw-confirm">Xác nhận mật khẩu mới</label>
-                    <div className="profile-pw-wrap">
-                      <input
-                        id="pw-confirm"
-                        className="profile-input"
-                        type={showConfirm ? "text" : "password"}
-                        value={confirmPassword}
-                        onChange={e => setConfirmPassword(e.target.value)}
-                        autoComplete="new-password"
-                        placeholder="Nhập lại mật khẩu mới"
-                      />
+                    <div className="profile-field">
+                      <label htmlFor="pw-new">Mật khẩu mới</label>
+                      <div className="profile-pw-wrap">
+                        <input
+                          id="pw-new"
+                          className="profile-input"
+                          type={showNew ? "text" : "password"}
+                          value={newPassword}
+                          onChange={e => setNewPassword(e.target.value)}
+                          autoComplete="new-password"
+                          placeholder="Tối thiểu 8 ký tự"
+                        />
+                        <button
+                          type="button"
+                          className="profile-eye-btn"
+                          aria-label={showNew ? "Ẩn mật khẩu mới" : "Hiện mật khẩu mới"}
+                          onClick={() => setShowNew(v => !v)}
+                        >
+                          <EyeIcon visible={showNew} />
+                        </button>
+                      </div>
+                      <div className="profile-pw-meter" aria-label="Độ mạnh mật khẩu">
+                        <div className="profile-pw-track">
+                          {[1, 2, 3, 4, 5].map(step => {
+                            const active = pwScore >= step;
+                            const level = !active ? "" : pwScore <= 2 ? "weak" : pwScore <= 4 ? "medium" : "strong";
+                            return <span key={step} className={level} />;
+                          })}
+                        </div>
+                        <p className="profile-pw-criteria">
+                          <span className={pwChecks.length ? "ok" : ""}>8+ ký tự</span> ·{" "}
+                          <span className={pwChecks.upper ? "ok" : ""}>chữ hoa</span> ·{" "}
+                          <span className={pwChecks.lower ? "ok" : ""}>chữ thường</span> ·{" "}
+                          <span className={pwChecks.digit ? "ok" : ""}>số</span> ·{" "}
+                          <span className={pwChecks.special ? "ok" : ""}>ký tự đặc biệt</span>
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="profile-field">
+                      <label htmlFor="pw-confirm">Xác nhận mật khẩu mới</label>
+                      <div className="profile-pw-wrap">
+                        <input
+                          id="pw-confirm"
+                          className="profile-input"
+                          type={showConfirm ? "text" : "password"}
+                          value={confirmPassword}
+                          onChange={e => setConfirmPassword(e.target.value)}
+                          autoComplete="new-password"
+                          placeholder="Nhập lại mật khẩu mới"
+                        />
+                        <button
+                          type="button"
+                          className="profile-eye-btn"
+                          aria-label={showConfirm ? "Ẩn xác nhận mật khẩu" : "Hiện xác nhận mật khẩu"}
+                          onClick={() => setShowConfirm(v => !v)}
+                        >
+                          <EyeIcon visible={showConfirm} />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="profile-surface-foot spread">
                       <button
                         type="button"
-                        className="profile-eye-btn"
-                        aria-label={showConfirm ? "Ẩn xác nhận mật khẩu" : "Hiện xác nhận mật khẩu"}
-                        onClick={() => setShowConfirm(v => !v)}
+                        className="profile-text-btn muted"
+                        onClick={() => navigate("/auth?mode=login")}
                       >
-                        <EyeIcon visible={showConfirm} />
+                        Quên mật khẩu? Đặt lại qua OTP
+                      </button>
+                      <button
+                        type="submit"
+                        className="profile-btn profile-btn-primary"
+                        disabled={pwBusy}
+                      >
+                        {pwBusy ? "Đang lưu..." : "Lưu mật khẩu"}
                       </button>
                     </div>
-                  </div>
-
-                  <div className="profile-surface-foot spread">
-                    <button
-                      type="button"
-                      className="profile-text-btn muted"
-                      onClick={() => navigate("/auth?mode=login")}
-                    >
-                      Quên mật khẩu? Đặt lại qua OTP
-                    </button>
-                    <button
-                      type="submit"
-                      className="profile-btn profile-btn-primary"
-                      disabled={pwBusy}
-                    >
-                      {pwBusy ? "Đang lưu..." : "Lưu mật khẩu"}
-                    </button>
-                  </div>
-                </form>
+                  </form>
+                )}
               </article>
 
               {/* Account Identity & Session — Clean Hairlines, No Nested Boxes */}
@@ -1245,10 +1273,8 @@ export function ProfilePage({
                     <strong className="profile-row-strong">{formatDateTime(meQuery.data?.update_time)}</strong>
                   </div>
                   <div className="profile-hairline-row">
-                    <span className="profile-row-label">Hạn phiên hiện tại</span>
-                    <strong className="profile-row-strong">
-                      {jwtExpiryIso ? formatDateTime(jwtExpiryIso) : "Đang hoạt động"}
-                    </strong>
+                    <span className="profile-row-label">Chế độ phiên</span>
+                    <strong className="profile-row-strong">Tự động duy trì đăng nhập</strong>
                   </div>
                 </div>
 
@@ -1259,7 +1285,7 @@ export function ProfilePage({
                     disabled={refreshingSession}
                     onClick={() => void handleRefreshJwt()}
                   >
-                    {refreshingSession ? "Đang gia hạn..." : "Gia hạn phiên"}
+                    {refreshingSession ? "Đang đồng bộ..." : "Làm mới phiên"}
                   </button>
                   <button
                     type="button"

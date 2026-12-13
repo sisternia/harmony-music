@@ -129,6 +129,17 @@ class AccountAuthTests(APITestCase):
         self.assertEqual(refresh_res.data["email"], self.email)
         self.assertEqual(refresh_res.data["role"], "USER")
         self.assertTrue(bool(refresh_res.data["access"]))
+        self.assertTrue(bool(refresh_res.data["refresh"]))
+        self.assertNotEqual(refresh_res.data["refresh"], response.data["refresh"])
+
+        # Sliding refresh token can be chained seamlessly without forcing re-login
+        second_refresh = self.client.post(
+            "/api/accounts/auth/refresh/",
+            {"refresh": refresh_res.data["refresh"]},
+            format="json",
+        )
+        self.assertEqual(second_refresh.status_code, status.HTTP_200_OK)
+        self.assertTrue(bool(second_refresh.data["access"]))
 
         self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {response.data['access']}")
         self.assertEqual(self.client.get("/api/accounts/admin/users/").status_code, status.HTTP_403_FORBIDDEN)
@@ -351,7 +362,7 @@ class AccountAuthTests(APITestCase):
         )
         self.assertEqual(same_res.status_code, status.HTTP_400_BAD_REQUEST)
 
-        # Valid password change succeeds and persists
+        # Valid password change succeeds and persists, revoking old tokens and issuing fresh ones
         ok_res = self.client.post(
             change_url,
             {
@@ -363,8 +374,142 @@ class AccountAuthTests(APITestCase):
             **headers,
         )
         self.assertEqual(ok_res.status_code, status.HTTP_200_OK)
+        self.assertTrue(bool(ok_res.data.get("access")))
+        self.assertTrue(bool(ok_res.data.get("refresh")))
         self.account.refresh_from_db()
         self.assertTrue(check_password(self.new_password, self.account.password))
+
+        # Old token & refresh token are immediately revoked after password change
+        self.assertEqual(self.client.get(me_url, **headers).status_code, status.HTTP_401_UNAUTHORIZED)
+        old_refresh_res = self.client.post(
+            "/api/accounts/auth/refresh/",
+            {"refresh": login_res.data["refresh"]},
+            format="json",
+        )
+        self.assertEqual(old_refresh_res.status_code, status.HTTP_401_UNAUTHORIZED)
+
+        # Fresh token returned from change-password works immediately
+        fresh_headers = {"HTTP_AUTHORIZATION": f"Bearer {ok_res.data['access']}"}
+        self.assertEqual(self.client.get(me_url, **fresh_headers).status_code, status.HTTP_200_OK)
+
+    def test_admin_security_hardening_and_cli_rotation(self):
+        from django.core.management import call_command
+        from apps.roles_permissions.models import RoleAccount
+
+        admin = Account.objects.create(
+            email="sec-admin@example.com",
+            password=make_password("AdminPass@123"),
+            role=RoleAccount.objects.get(role_code="ADMIN"),
+        )
+        login_res = self.client.post(
+            self.login_url,
+            {"email": admin.email, "password": "AdminPass@123"},
+            format="json",
+        )
+        self.assertEqual(login_res.status_code, status.HTTP_200_OK)
+        admin_headers = {"HTTP_AUTHORIZATION": f"Bearer {login_res.data['access']}"}
+
+        # Public forgot-password / OTP reset is blocked for ADMIN accounts
+        self.assertEqual(
+            self.client.post(self.send_verify_url, {"email": admin.email}, format="json").status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.post(
+                self.reset_password_url,
+                {
+                    "email": admin.email,
+                    "verify_code": "123456",
+                    "new_password": "HijackPass@123",
+                    "confirm_new_password": "HijackPass@123",
+                },
+                format="json",
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        # Web password change for ADMIN is blocked by default
+        self.assertEqual(
+            self.client.post(
+                "/api/accounts/auth/change-password/",
+                {
+                    "current_password": "AdminPass@123",
+                    "new_password": "HijackPass@123",
+                    "confirm_new_password": "HijackPass@123",
+                },
+                format="json",
+                **admin_headers,
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        # Admin cannot self-demote
+        self.assertEqual(
+            self.client.post(
+                "/api/accounts/admin/users/update-role/",
+                {"user_id": admin.user_id, "role_code": "USER"},
+                format="json",
+                **admin_headers,
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        # Rotating password via server CLI immediately revokes all existing tokens
+        call_command("manage_admin", email=admin.email, password="NewCliAdmin#2026")
+        self.assertEqual(
+            self.client.get("/api/accounts/auth/me/", **admin_headers).status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/accounts/auth/refresh/",
+                {"refresh": login_res.data["refresh"]},
+                format="json",
+            ).status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+    def test_login_brute_force_lockout_and_cli_unlock(self):
+        from django.core.cache import cache
+        from django.core.management import call_command
+
+        cache.clear()
+        self.account.password = make_password(self.password)
+        self.account.save(update_fields=["password"])
+        self._create_verify_account(status_value=VerifyAccount.VerifyStatus.VERIFIED)
+
+        # 4 wrong passwords -> 401; 5th wrong password -> 429 lockout
+        for i in range(4):
+            r = self.client.post(
+                self.login_url,
+                {"email": self.email, "password": f"WrongPass@{i}"},
+                format="json",
+            )
+            self.assertEqual(r.status_code, status.HTTP_401_UNAUTHORIZED)
+
+        r5 = self.client.post(
+            self.login_url,
+            {"email": self.email, "password": "WrongPass@5"},
+            format="json",
+        )
+        self.assertEqual(r5.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+
+        # Even correct password is rejected while locked
+        blocked = self.client.post(
+            self.login_url,
+            {"email": self.email, "password": self.password},
+            format="json",
+        )
+        self.assertEqual(blocked.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+
+        # CLI unlock restores login immediately
+        call_command("manage_admin", unlock=self.email)
+        ok = self.client.post(
+            self.login_url,
+            {"email": self.email, "password": self.password},
+            format="json",
+        )
+        self.assertEqual(ok.status_code, status.HTTP_200_OK)
 
     def test_healthz_endpoint(self):
         for url in ("/healthz", "/healthz/"):

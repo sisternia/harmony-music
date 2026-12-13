@@ -1,7 +1,6 @@
 import { useRouter, type Href } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import {
-  clearAuthSession,
   loadAuthSession,
   subscribeAuthSession,
   type AuthUserSession,
@@ -146,32 +145,6 @@ export function ServerMaintenanceGate({ path }: { path: string }) {
           >
             {checking ? "Đang kiểm tra..." : "↻ Kiểm tra lại trạng thái"}
           </button>
-        </div>
-
-        <div className="srv-maint-foot">
-          {authUser ? (
-            <>
-              <span>Đang đăng nhập bằng {authUser.email}</span>
-              <button
-                type="button"
-                className="srv-maint-link"
-                onClick={() => {
-                  clearAuthSession();
-                  router.push("/auth?mode=login" as Href);
-                }}
-              >
-                Đăng xuất / Đăng nhập tài khoản Quản trị viên
-              </button>
-            </>
-          ) : (
-            <button
-              type="button"
-              className="srv-maint-link"
-              onClick={() => router.push("/auth?mode=login" as Href)}
-            >
-              Bạn là Quản trị viên? Đăng nhập để mở lại server →
-            </button>
-          )}
         </div>
       </section>
     </div>

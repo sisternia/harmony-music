@@ -209,12 +209,22 @@ REST_FRAMEWORK = {
 
 SIMPLE_JWT = {
     "USER_ID_FIELD": "user_id",
-    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=config("JWT_ACCESS_MINUTES", default=60, cast=int)),
-    "REFRESH_TOKEN_LIFETIME": timedelta(days=config("JWT_REFRESH_DAYS", default=14, cast=int)),
+    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=config("JWT_ACCESS_MINUTES", default=43200, cast=int)),
+    "REFRESH_TOKEN_LIFETIME": timedelta(days=config("JWT_REFRESH_DAYS", default=365, cast=int)),
 }
+
+# Admin security hardening:
+# - Shorter stateless access token for ADMIN (still auto-refreshed silently while valid)
+# - Block Admin password changes via public web UI by default (CLI-only recovery)
+# - Per-account brute-force lockout across workers
+JWT_ADMIN_ACCESS_MINUTES = config("JWT_ADMIN_ACCESS_MINUTES", default=60, cast=int)
+ALLOW_ADMIN_WEB_PASSWORD_CHANGE = config("ALLOW_ADMIN_WEB_PASSWORD_CHANGE", default=False, cast=bool)
+AUTH_MAX_FAILED_LOGINS = config("AUTH_MAX_FAILED_LOGINS", default=5, cast=int)
+AUTH_LOCKOUT_MINUTES = config("AUTH_LOCKOUT_MINUTES", default=15, cast=int)
 
 REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"] = {
     "auth_login": config("AUTH_LOGIN_THROTTLE_RATE", default="20/min"),
+    "auth_refresh": config("AUTH_REFRESH_THROTTLE_RATE", default="120/min"),
     "auth_otp": config("AUTH_OTP_THROTTLE_RATE", default="15/min"),
 }
 
