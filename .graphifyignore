@@ -1,0 +1,7 @@
+# Non-speech audio samples (Salamander piano soundfont notes) and decorative UI assets
+music-frontend/public/audio/
+music-frontend/public/images/
+
+# Third-party agent skill bundles (not part of Harmony application codebase)
+music-frontend/.agents/
+

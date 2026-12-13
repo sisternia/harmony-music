@@ -3,6 +3,7 @@
 .tsumugi/
 .chrome-piano-inspect/
 .agents/
+graphify-out/
 .pytest_cache/
 .ruff_cache/
 .vscode
@@ -39,6 +40,7 @@ outputs/
 
 # WireGuard configs (private keys)
 *.conf
+!music-deploy/nginx.conf
 
 local/
 

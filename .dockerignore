@@ -1,0 +1,32 @@
+# Strict allowlist build context — keeps Docker images fast, clean, and immune to
+# local Windows caches/secrets (.venv, .tsumugi, .pytest_cache, node_modules, .env).
+*
+
+# Backend Accounts & Cover Studio source
+!music-backend/manage.py
+!music-backend/pyproject.toml
+!music-backend/requirements-accounts.txt
+!music-backend/config
+!music-backend/config/**
+!music-backend/apps
+!music-backend/apps/**
+**/__pycache__
+**/*.pyc
+**/*.pyo
+**/*.egg-info
+music-backend/apps/cover_studio/static
+
+# Frontend source
+!music-frontend/package.json
+!music-frontend/package-lock.json
+!music-frontend/app.json
+!music-frontend/tsconfig.json
+!music-frontend/expo-env.d.ts
+!music-frontend/public
+!music-frontend/public/**
+!music-frontend/src
+!music-frontend/src/**
+
+# Deployment configs
+!music-deploy/nginx.conf
+!music-deploy/requirements-studio-cloud.txt

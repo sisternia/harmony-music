@@ -12,11 +12,13 @@ Dự án được phát triển phục vụ **Đồ án Tốt nghiệp CNTT / AI
 
 | Nhóm | Thành phần | Mô tả & Đóng góp |
 | --- | --- | --- |
-| **Tự phát triển (Harmony Auralis Core)** | **Smart MIDI Repair Engine** (`midi_repair.py`, `SmartMidiRepair.tsx`) | Phân tích 7 nhóm lỗi MIDI, chấm điểm 4 trục (*Cleanliness, Playability, Timing, Expression*), preview A/B không phá hủy và sửa tay từng nốt. |
+| **Tự phát triển (Harmony Auralis Core)** | **Inline Piano Roll MIDI Editor & Smart Repair Engine** (`midi_repair.py`, `PianoRollEditor.tsx`) | Tích hợp trực tiếp chế độ `Nghe` / `Chỉnh sửa` ngay trong **Piano & Takes**: kéo/dịch cao độ, đổi độ dài, vẽ/thêm nốt mới (`manual_adds`), tùy chọn 1-chạm Tự sửa lỗi MIDI (chấm điểm 4 trục), nghe thử A/B không phá hủy và lưu/khôi phục bản gốc. |
+| **Tự phát triển** | **Adaptive Difficulty (4 Trình độ) & Viterbi Auto-Fingering** (`adaptive_difficulty.py`, `piano_fingering.py`, `AdaptiveDifficultyStudio.tsx`) | Tự động nhận diện giọng (Krumhansl-Schmuckler), chuyển soạn sang 4 trình độ (*Nhập môn, Trung cấp, Biểu diễn, Đệm hát*), dịch tông thông minh và gắn số ngón tay tối ưu (1–5) theo cỡ bàn tay bằng quy hoạch động Viterbi xuất thẳng sang MusicXML. |
 | **Tự phát triển** | **Songscription & Vocal Recovery Pipeline** (`music_asr_engine.py`, `vocal_recovery.py`, `lyrics_service.py`, `Songscription.tsx`) | Tách vocal BS-RoFormer, nhận diện lời đa ngôn ngữ bằng **Qwen3-ASR 1.7B** + căn chỉnh từng từ bằng Whisper (hỗ trợ tiếng Việt, giữ ad-lib/scat), đồng bộ sân khấu YouTube & hàng đợi duyệt câu nghi ngờ. |
-| **Tự phát triển** | **Unified JWT Auth, Multi-Tenant & GPU Metering** (`apps/accounts/`, `roles_permissions/`, `auth_guard.py`, `usage_store.py`) | Xác thực JWT thống nhất giữa Django (`:8000`) & FastAPI (`:8100`), cô lập dữ liệu theo `owner_id`, ví Credit tự động hoàn tiền khi lỗi, và **Admin Unit Economics Dashboard** đo chi phí GPU theo giây. |
+| **Tự phát triển** | **Unified JWT Auth, Multi-Tenant, Security Guard & GPU Metering** (`apps/accounts/`, `roles_permissions/`, `auth_guard.py`, `usage_store.py`) | Xác thực JWT thống nhất giữa Django (`:8000`) & FastAPI (`:8100`), cô lập dữ liệu theo `owner_id`, bảo vệ production (`SECRET_KEY`, CORS theo env, chặn khách đốt GPU đám mây, rate limiting), ví Credit tự hoàn tiền khi lỗi và **Admin Unit Economics Dashboard** đo chi phí GPU theo giây. |
+| **Tự phát triển** | **Cloudflare R2 Storage, AI Piano Coach & Public Share** (`storage.py`, `usePianoCoach.ts`, `PianoCoachModals.tsx`) | Lưu trữ đối tượng S3/Cloudflare R2 với presigned URL cho audio/MIDI/score, chế độ chấm điểm luyện tập Piano thời gian thực (*Wait / Flow*) và chia sẻ công khai bản phối qua token không cần đăng nhập. |
 | **Tự phát triển** | **Serverless GPU Offloading** (`modal_app.py`, `modal_client.py`) | Triển khai toàn bộ mô hình nặng lên Modal NVIDIA L4 pay-per-second giúp web/mobile chạy mượt trên máy không có GPU cục bộ. |
-| **Tự phát triển** | **Interactive 88-Key Piano & Studio Ecosystem** (`music-frontend/src/`) | Ứng dụng đa nền tảng Expo Router (Web/Android/iOS), đàn Piano 88 phím kèm Waterfall, Sheet Verovio WASM, nối 1-chạm từ bản phối Studio sang tập đàn. |
+| **Tự phát triển** | **Interactive 88-Key Piano & Studio Ecosystem** (`music-frontend/src/`) | Ứng dụng đa nền tảng Expo Router (Web/Android/iOS), hệ màu tokens đạt chuẩn tương phản WCAG, đàn Piano 88 phím kèm Waterfall, Sheet Verovio WASM, nối 1-chạm từ bản phối Studio sang tập đàn. |
 | **Nền tảng kế thừa (Open-Source Foundation)** | `piano_ar/`, `piano_cover/`, `piano_perf2score/`, `piano_score/`, `tsumugi`, `SheetSage2-Refined` | Kế thừa từ [anime-song/tsumugi-piano-cover](https://github.com/anime-song/tsumugi-piano-cover) (mã nguồn MIT) để tạo bản phối piano autoregressive và dựng bản nhạc MusicXML ban đầu. |
 
 ---
@@ -62,11 +64,13 @@ python -m pip install -e .\music-backend --no-deps
 python -m cover_studio --host 0.0.0.0
 ```
 
-*(Tùy chọn Serverless GPU)*: Đặt `USE_MODAL_GPU=true`, `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET` trong `music-backend/.env` và triển khai worker bằng:
+*(Tùy chọn Serverless GPU & Production Security)*: Đặt `USE_MODAL_GPU=true`, `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET` trong `music-backend/.env` và triển khai worker bằng:
 
 ```powershell
 modal deploy music-backend/apps/cover_studio/modal_app.py
 ```
+
+Khi triển khai production (`ENVIRONMENT=production`, `DEBUG=False`), hệ thống tự động bắt buộc `SECRET_KEY` ngẫu nhiên dài `>= 24` ký tự, yêu cầu đăng nhập cho API & tác vụ GPU đám mây, chỉ cho phép các domain hợp lệ trong `CORS_ALLOWED_ORIGINS` (loại bỏ `null` và `*`), và áp dụng rate limiting cho upload, GPU jobs và public share.
 
 ### Bước 3 — Chạy Frontend (Expo Web `:8081`)
 
@@ -76,7 +80,16 @@ npm ci
 npm start
 ```
 
-Mở trình duyệt tại `http://localhost:8081`. Để dùng cho điện thoại cùng mạng LAN, đặt `EXPO_PUBLIC_API_URL=http://<LAN-IP>:8100` và `EXPO_PUBLIC_ACCOUNTS_API_URL=http://<LAN-IP>:8000` trong `music-frontend/.env.local`.
+Mở trình duyệt tại `http://localhost:8081` (hoặc trang giới thiệu tại `http://localhost:8081/landing`). Để dùng cho điện thoại cùng mạng LAN, đặt `EXPO_PUBLIC_API_URL=http://<LAN-IP>:8100` và `EXPO_PUBLIC_ACCOUNTS_API_URL=http://<LAN-IP>:8000` trong `music-frontend/.env.local`.
+
+### Hoặc chạy toàn bộ bằng 1 lệnh Docker (`music-deploy/`)
+
+```powershell
+copy music-deploy\.env.deploy.example music-deploy\.env
+docker compose -f music-deploy/docker-compose.yml --env-file music-deploy/.env up --build -d
+```
+
+Xem chi tiết cấu hình container, `/healthz` và triển khai cloud tại [`music-deploy/README.md`](music-deploy/README.md). Quy trình CI tự động kiểm thử & build Docker nằm tại [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 
 ---
 
@@ -106,9 +119,10 @@ node scripts/songscription-models.test.cjs
 > **Lưu ý quan trọng về Giấy phép (License Compliance):**
 > - **Mã nguồn Harmony Auralis & phần kế thừa**: [MIT License](LICENSE).
 > - **Trọng số mô hình nghiên cứu giai đoạn Prototype**: Trọng số công khai `tsumugi-piano-cover` V1/V2 và `SheetSage2-Refined` hiện mang giấy phép **CC BY-NC 4.0 (Non-Commercial Use Only)** — chỉ được dùng cho nghiên cứu, học thuật và trình diễn Đồ án Tốt nghiệp.
-> - **Lộ trình Go-to-Market hợp pháp (Commercial-Safe)**:
->   1. **Dữ liệu đầu vào hợp pháp (BYO Audio)**: Luồng sản phẩm thương mại ưu tiên tệp âm thanh bản quyền của người dùng, bản thu sáng tác cá nhân, học liệu giáo viên và nhạc Public Domain; liên kết YouTube chỉ đóng vai trò phát tham chiếu (Embed Stage).
->   2. **Thay thế trọng số thương mại (Pluggable Model Adapter)**: Kiến trúc `Engine` hỗ trợ nạp checkpoint độc lập — giai đoạn thương mại hóa sẽ huấn luyện/chưng cất trọng số riêng trên tập dữ liệu cho phép thương mại (như MAESTRO / CC0 / dữ liệu hợp tác nghệ sĩ) kết hợp với **Smart MIDI Repair** & **Qwen3-ASR (Apache-2.0)** hoàn toàn hợp pháp cho kinh doanh.
+> - **Chế độ tuân thủ thương mại thực thi trong mã nguồn (`COMMERCIAL_SAFE_MODE=True`)**:
+>   1. **Cô lập pháp lý tức thì**: Khi đặt `COMMERCIAL_SAFE_MODE=True` trong `music-backend/.env`, API tự động khóa toàn bộ trọng số nghiên cứu `CC BY-NC 4.0` (`tsumugi-piano-cover`, `SheetSage2-Refined`, `piano_perf2score`) và khóa tải YouTube (`yt-dlp`), đồng thời ẩn khỏi UI và hiển thị nhãn **Commercial-Safe**.
+>   2. **Luồng sản phẩm 100% hợp pháp thương mại chạy ngay**: Tải tệp MIDI hợp pháp (BYO MIDI) → Chỉnh sửa nốt & Tự sửa lỗi trên `Piano & Takes` → Chuyển soạn 4 trình độ & Viterbi Auto-Fingering → Xuất Sheet MusicXML tức thì (CPU MIT) → Luyện tập AI Piano Coach & Public Share → Trích xuất lời từ âm thanh bản quyền qua **Songscription** (**Qwen3-ASR Apache-2.0** / **Demucs MIT**).
+>   3. **Kiến trúc nạp model thương mại (Pluggable Model Adapter)**: `Engine` + `auth_guard.is_non_commercial_model()` cho phép nạp checkpoint tự huấn luyện (`export:`/`checkpoint:` hoặc danh sách `COMMERCIAL_APPROVED_MODELS`) ngay trong chế độ `COMMERCIAL_SAFE_MODE=True`.
 
 ## Ghi nhận (Acknowledgements)
 - [tsumugi](https://github.com/anime-song/tsumugi) & [tsumugi-piano-cover](https://github.com/anime-song/tsumugi-piano-cover) — Nền tảng nghiên cứu chuyển soạn Piano Cover

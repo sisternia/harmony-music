@@ -1,8 +1,10 @@
-# tsumugi-piano-cover
+# Harmony Auralis — Technical Reference (JA, Upstream Piano Cover Foundation)
 
-**ポピュラー楽曲の音源からピアノカバーMIDIを生成するリポジトリです。** 原曲音源を [tsumugi](https://github.com/anime-song/tsumugi) で複数楽器のMIDIに自動採譜し、約3,000時間のピアノ演奏データで事前学習した自己回帰モデルによってピアノアレンジを生成します。
+> **Note:** Đây là tài liệu tham khảo kỹ thuật tiếng Nhật cho phần mô hình piano cover kế thừa từ [anime-song/tsumugi-piano-cover](https://github.com/anime-song/tsumugi-piano-cover). Xem tài liệu chính của nền tảng **Harmony Auralis** tại [README.md](../README.md) (`https://github.com/sisternia/harmony-music`).
 
-[English README](../README.md) | [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](../LICENSE) | [![Model on Hugging Face](https://huggingface.co/datasets/huggingface/badges/resolve/main/model-on-hf-sm.svg)](https://huggingface.co/anime-song/tsumugi-piano-cover-v2) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/anime-song/tsumugi-piano-cover/blob/main/notebooks/cover_studio_colab_ja.ipynb)
+**ポピュラー楽曲の音源からピアノカバーMIDIを生成するモジュールの技術リファレンスです。** 原曲音源を [tsumugi](https://github.com/anime-song/tsumugi) で複数楽器のMIDIに自動採譜し、約3,000時間のピアノ演奏データで事前学習した自己回帰モデルによってピアノアレンジを生成します。
+
+[Harmony Auralis README](../README.md) | [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](../LICENSE) | [![Model on Hugging Face](https://huggingface.co/datasets/huggingface/badges/resolve/main/model-on-hf-sm.svg)](https://huggingface.co/anime-song/tsumugi-piano-cover-v2) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/sisternia/harmony-music/blob/main/notebooks/cover_studio_colab_ja.ipynb)
 
 - 🎹 **原曲と完全同期**: 原曲音源のタイムラインに合わせてカバーが生成され、重ねて同時再生可能
 - 🎚️ **柔軟な編曲コントロール**: 原曲再現度、強弱ダイナミクス、オブリガート（合いの手）、音域、演奏者スタイルを指定可能
@@ -25,15 +27,15 @@
 
 ### Google Colab
 
-最も手軽な実行方法は Colab ノートブック（[日本語](https://colab.research.google.com/github/anime-song/tsumugi-piano-cover/blob/main/notebooks/cover_studio_colab_ja.ipynb) / [English](https://colab.research.google.com/github/anime-song/tsumugi-piano-cover/blob/main/notebooks/cover_studio_colab_en.ipynb)）です。GPU ランタイムを選択して最初のセルを実行し、「▶ Cover Studio を開く」をクリックすると、ブラウザ上で音源のアップロード、採譜、生成、テイク比較、ダウンロードまで完結します。
+最も手軽な実行方法は Colab ノートブック（[日本語](https://colab.research.google.com/github/sisternia/harmony-music/blob/main/notebooks/cover_studio_colab_ja.ipynb) / [English](https://colab.research.google.com/github/sisternia/harmony-music/blob/main/notebooks/cover_studio_colab_en.ipynb)）です。GPU ランタイムを選択して最初のセルを実行し、「▶ Cover Studio を開く」をクリックすると、ブラウザ上で音源のアップロード、採譜、生成、テイク比較、ダウンロードまで完結します。
 
 ### ローカル環境
 
 Python 3.12 と NVIDIA GPU（CUDA環境）を推奨します（CPUでも動作しますが生成に時間を要します）。
 
 ```bash
-git clone https://github.com/anime-song/tsumugi-piano-cover.git
-cd tsumugi-piano-cover
+git clone https://github.com/sisternia/harmony-music.git
+cd harmony-music
 python -m venv .venv
 .venv/bin/pip install -r music-backend/requirements.txt     # Windows: .venv\Scripts\pip
 .venv/bin/pip install -e ./music-backend
