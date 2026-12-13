@@ -1085,6 +1085,16 @@ async function fetchWithAutoRefresh(url: string, init?: RequestInit): Promise<Re
   return res;
 }
 
+function stripMediaToken(url: string): string {
+  try {
+    const parsed = new URL(url, typeof window !== "undefined" ? window.location.origin : "http://localhost");
+    parsed.searchParams.delete("token");
+    return parsed.toString();
+  } catch {
+    return url.replace(/([?&])token=[^&]*(&|$)/, (_m, p1: string, p2: string) => (p2 ? p1 : "")).replace(/[?&]$/, "");
+  }
+}
+
 function buildMediaQueryUrl(url: string, key: string, value: string): string {
   const stripToken = Boolean(loadAuthSession()?.access);
   try {
@@ -1099,11 +1109,35 @@ function buildMediaQueryUrl(url: string, key: string, value: string): string {
 }
 
 /**
+ * Resolve a fresh, authenticated playback URL for `<audio>` elements.
+ * Uses `fetchWithAutoRefresh` on `?resolve=1` so expired JWT access tokens are
+ * refreshed automatically:
+ * - In R2 mode: returns the 1-hour SigV4 presigned URL directly (no JWT in `<audio src>`).
+ * - In local mode: rebuilds the URL with the freshly refreshed access token.
+ */
+export async function resolveMediaPlaybackUrl(url: string, signal?: AbortSignal): Promise<string> {
+  if (!url) return "";
+  try {
+    const res = await fetchWithAutoRefresh(buildMediaQueryUrl(url, "resolve", "1"), { signal });
+    if (res.ok) {
+      const ct = (res.headers.get("content-type") || "").toLowerCase();
+      if (ct.includes("application/json")) {
+        const payload = (await res.json()) as { url?: string | null };
+        if (payload.url) return payload.url;
+      }
+    }
+  } catch (err) {
+    if (signal?.aborted) throw err;
+  }
+  return appendMediaToken(stripMediaToken(url));
+}
+
+/**
  * Fetch binary/text media (Original audio, MusicXML, MIDI) safely across Cloudflare R2.
  * Resolves the R2 SigV4 presigned URL via JSON first, then fetches directly from R2 so
  * the browser sends the real page Origin (avoiding WHATWG Fetch tainted `Origin: null`
  * on cross-origin 307 redirects). Falls back transparently to backend direct streaming
- * if R2 CORS rejects the current origin.
+ * if R2 CORS rejects the current origin or storage is local.
  */
 export async function fetchMedia(url: string, init?: RequestInit): Promise<Response> {
   const res = await fetchWithAutoRefresh(buildMediaQueryUrl(url, "resolve", "1"), init);
@@ -1119,8 +1153,8 @@ export async function fetchMedia(url: string, init?: RequestInit): Promise<Respo
         if (init?.signal?.aborted) throw err;
         // Fallback when R2 CORS policy has not yet whitelisted the active domain
       }
-      return fetchWithAutoRefresh(buildMediaQueryUrl(url, "direct", "1"), init);
     }
+    return fetchWithAutoRefresh(buildMediaQueryUrl(url, "direct", "1"), init);
   }
   return res;
 }

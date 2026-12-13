@@ -104,6 +104,8 @@ class AppContext:
                 return RedirectResponse(presigned, status_code=307, headers={"Cache-Control": "no-store"})
         if not local_path.is_file():
             raise HTTPException(404, not_found_msg)
+        if resolve_url:
+            return JSONResponse({"url": None, "backend": "local"}, headers={"Cache-Control": "no-store"})
         resp_headers = dict(headers or {})
         if filename and "Content-Disposition" not in resp_headers:
             resp_headers["Content-Disposition"] = attachment(filename)

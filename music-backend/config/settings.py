@@ -1,3 +1,4 @@
+from datetime import timedelta
 from pathlib import Path
 from decouple import config
 
@@ -206,7 +207,11 @@ REST_FRAMEWORK = {
     ),
 }
 
-SIMPLE_JWT = {"USER_ID_FIELD": "user_id"}
+SIMPLE_JWT = {
+    "USER_ID_FIELD": "user_id",
+    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=config("JWT_ACCESS_MINUTES", default=60, cast=int)),
+    "REFRESH_TOKEN_LIFETIME": timedelta(days=config("JWT_REFRESH_DAYS", default=14, cast=int)),
+}
 
 REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"] = {
     "auth_login": config("AUTH_LOGIN_THROTTLE_RATE", default="20/min"),

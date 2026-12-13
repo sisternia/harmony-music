@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { urls, type SongscriptionItem, type SongscriptionSegment } from "../api";
+import { resolveMediaPlaybackUrl, urls, type SongscriptionItem, type SongscriptionSegment } from "../api";
 import { extractYoutubeVideoId, type YouTubeStagePlayerHandle } from "../components/YouTubeStagePlayer";
 import {
   PLAYBACK_SPEEDS,
@@ -50,8 +50,11 @@ export function useSongscriptionPlayback({
 }: UseSongscriptionPlaybackParams) {
   const [audioSourceMode, setAudioSourceMode] = useState<AudioSourceMode>("original");
   const [stemLoading, setStemLoading] = useState(false);
+  const [resolvedAudio, setResolvedAudio] = useState<{ raw: string; src: string } | null>(null);
 
   const lastSyncedTimeRef = useRef(-1);
+  const pendingSeekRef = useRef<{ time: number; play: boolean } | null>(null);
+  const errorRetryKeyRef = useRef("");
 
   const [playing, setPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -92,7 +95,7 @@ export function useSongscriptionPlayback({
     }));
   }, [activeItem?.transcript?.streams, activeItem?.available_streams]);
 
-  const activeAudioSrc = useMemo(() => {
+  const rawAudioSrc = useMemo(() => {
     if (!activeItem) return "";
     if (audioSourceMode.startsWith("stream:")) {
       const stId = audioSourceMode.slice(7);
@@ -109,37 +112,73 @@ export function useSongscriptionPlayback({
     return urls.songscriptionAudio(activeItem.id);
   }, [activeItem, audioSourceMode, hasVocalStemAudio, hasInstrumentalAudio, isolatedStreams]);
 
-  const loadLocalAudioAt = (resumeTime: number, autoPlay: boolean) => {
+  // Resolve fresh authenticated / R2 presigned URL whenever local <audio> is active
+  // so expired 5-minute JWTs never break Vocal / Instrumental / Solo playback with 401.
+  useEffect(() => {
+    if (!rawAudioSrc || useYouTubeAudio) return;
+    let cancelled = false;
+    const controller = new AbortController();
+    void resolveMediaPlaybackUrl(rawAudioSrc, controller.signal)
+      .then(freshUrl => {
+        if (cancelled) return;
+        setResolvedAudio({ raw: rawAudioSrc, src: freshUrl });
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setStemLoading(false);
+      });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [rawAudioSrc, useYouTubeAudio]);
+
+  const activeAudioSrc =
+    useYouTubeAudio || !rawAudioSrc
+      ? ""
+      : resolvedAudio && resolvedAudio.raw === rawAudioSrc
+        ? resolvedAudio.src
+        : "";
+
+  const handleAudioLoadedMetadata = (el: HTMLAudioElement) => {
+    const loaded = el.duration;
+    setAudioDuration(Number.isFinite(loaded) && loaded > 0 ? loaded : activeItem?.duration || 0);
+    setStemLoading(false);
+    const pending = pendingSeekRef.current;
+    if (pending) {
+      pendingSeekRef.current = null;
+      const targetEnd = Number.isFinite(loaded) && loaded > 0 ? loaded : duration;
+      el.currentTime = targetEnd > 0 ? getPlaybackPosition(pending.time, targetEnd) : Math.max(0, pending.time);
+      el.playbackRate = playbackRate;
+      el.volume = Math.min(1, Math.max(0, volume));
+      el.muted = muted || volume <= 0.001;
+      lastSyncedTimeRef.current = el.currentTime;
+      setCurrentTime(el.currentTime);
+      if (pending.play) void el.play().catch(() => {});
+      return;
+    }
+    if (!useYouTubeAudio) handleAudioTimeUpdate(el);
+  };
+
+  const handleAudioError = () => {
+    if (useYouTubeAudio || !rawAudioSrc) {
+      setStemLoading(false);
+      return;
+    }
+    if (errorRetryKeyRef.current === rawAudioSrc) {
+      setStemLoading(false);
+      return;
+    }
+    errorRetryKeyRef.current = rawAudioSrc;
+    pendingSeekRef.current = { time: currentTime, play: playing };
     setStemLoading(true);
-    requestAnimationFrame(() => {
-      const a = audioRef.current;
-      if (!a) {
+    void resolveMediaPlaybackUrl(rawAudioSrc)
+      .then(freshUrl => {
+        setResolvedAudio({ raw: rawAudioSrc, src: freshUrl });
+      })
+      .catch(() => {
         setStemLoading(false);
-        return;
-      }
-      const cleanup = () => {
-        a.removeEventListener("loadedmetadata", restore);
-        a.removeEventListener("error", onErr);
-      };
-      const onErr = () => {
-        setStemLoading(false);
-        cleanup();
-      };
-      const restore = () => {
-        setStemLoading(false);
-        a.currentTime = Math.max(0, resumeTime);
-        a.playbackRate = playbackRate;
-        a.volume = Math.min(1, Math.max(0, volume));
-        a.muted = muted || volume <= 0.001;
-        lastSyncedTimeRef.current = a.currentTime;
-        setCurrentTime(a.currentTime);
-        if (autoPlay) void a.play().catch(() => {});
-        cleanup();
-      };
-      a.addEventListener("loadedmetadata", restore);
-      a.addEventListener("error", onErr);
-      a.load();
-    });
+      });
   };
 
   const switchAudioSource = (nextMode: AudioSourceMode) => {
@@ -149,11 +188,14 @@ export function useSongscriptionPlayback({
     if (nextMode.startsWith("stream:") && !isolatedStreams.some(st => st.id === nextMode.slice(7))) return;
 
     const el = audioRef.current;
+    errorRetryKeyRef.current = "";
     if (youtubeVideoId) {
       if (nextMode === "original") {
         const resumeTime = el ? el.currentTime : currentTime;
         const wasPlaying = el ? !el.paused : playing;
         if (el && !el.paused) el.pause();
+        pendingSeekRef.current = null;
+        setStemLoading(false);
         setAudioSourceMode("original");
         setCurrentTime(resumeTime);
         lastSyncedTimeRef.current = resumeTime;
@@ -169,15 +211,19 @@ export function useSongscriptionPlayback({
           : el
             ? el.currentTime
             : currentTime;
+      pendingSeekRef.current = { time: resumeTime, play: playing };
+      setStemLoading(true);
+      setResolvedAudio(null);
       setAudioSourceMode(nextMode);
-      loadLocalAudioAt(resumeTime, playing);
       return;
     }
 
     const resumeTime = el ? el.currentTime : currentTime;
     const wasPlaying = el ? !el.paused : false;
+    pendingSeekRef.current = { time: resumeTime, play: wasPlaying };
+    setStemLoading(true);
+    setResolvedAudio(null);
     setAudioSourceMode(nextMode);
-    loadLocalAudioAt(resumeTime, wasPlaying);
   };
 
   const highlightTime = playing ? currentTime + KARAOKE_SYNC_LEAD_SEC : currentTime;
@@ -453,6 +499,10 @@ export function useSongscriptionPlayback({
   const stopAndResetForSessionChange = () => {
     audioRef.current?.pause();
     ytPlayerRef.current?.pause();
+    pendingSeekRef.current = null;
+    errorRetryKeyRef.current = "";
+    setResolvedAudio(null);
+    setStemLoading(false);
     setAudioSourceMode("original");
     setCurrentTime(0);
     setAudioDuration(0);
@@ -498,6 +548,8 @@ export function useSongscriptionPlayback({
     activePlayingSegments,
     switchAudioSource,
     handleAudioTimeUpdate,
+    handleAudioLoadedMetadata,
+    handleAudioError,
     handleYouTubeTimeUpdate,
     handleYouTubePlayingChange,
     handleYouTubeManualSeek,

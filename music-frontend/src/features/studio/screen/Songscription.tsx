@@ -608,9 +608,9 @@ export function Songscription({
                   />
 
                   <audio
-                    key={`${activeItem.id}:${playback.audioSourceMode}`}
+                    key={`${activeItem.id}:${playback.audioSourceMode}:${playback.activeAudioSrc}`}
                     ref={audioRef}
-                    src={playback.activeAudioSrc}
+                    src={playback.activeAudioSrc || undefined}
                     preload="metadata"
                     onPlay={() => {
                       if (!playback.useYouTubeAudio) {
@@ -639,11 +639,8 @@ export function Songscription({
                     onSeeked={e => {
                       if (!playback.useYouTubeAudio) playback.handleAudioTimeUpdate(e.currentTarget);
                     }}
-                    onLoadedMetadata={e => {
-                      const loaded = e.currentTarget.duration;
-                      playback.setAudioDuration(Number.isFinite(loaded) && loaded > 0 ? loaded : activeItem.duration || 0);
-                      if (!playback.useYouTubeAudio) playback.handleAudioTimeUpdate(e.currentTarget);
-                    }}
+                    onLoadedMetadata={e => playback.handleAudioLoadedMetadata(e.currentTarget)}
+                    onError={playback.handleAudioError}
                     onVolumeChange={e => {
                       const audio = e.currentTarget;
                       playback.setVolume(audio.volume);
