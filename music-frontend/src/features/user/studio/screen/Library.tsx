@@ -7,7 +7,10 @@ import { songStatus } from "../../../../components/studio/NewSong";
 import { useT } from "../../../../i18n";
 import PianoKeyboard from "../../piano/screen/PianoKeyboard";
 import { ProfilePage } from "../../profile";
-import { AdminDashboard } from "../../../admin";
+import { AdminOverviewScreen } from "../../../admin/overview";
+import { AdminUsersScreen } from "../../../admin/users";
+import { AdminJobsScreen } from "../../../admin/jobs";
+import { AdminContentScreen } from "../../../admin/content";
 import { Songscription } from "./Songscription";
 import { formatDateTime } from "@/components/common";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
@@ -213,7 +216,17 @@ export function Library({
       <main className="studio-main">
         {!isSongscriptionRoute ? (
           isAdminRoute ? (
-            <AdminDashboard path={path} navigate={navigate} onAuth={() => navigate("/auth?mode=login")} />
+            path === "/admin/account" ? (
+              <ProfilePage navigate={navigate} onAuth={() => navigate("/auth?mode=login")} isAdminMode />
+            ) : path === "/admin/users" ? (
+              <AdminUsersScreen navigate={navigate} onAuth={() => navigate("/auth?mode=login")} />
+            ) : path === "/admin/jobs" ? (
+              <AdminJobsScreen navigate={navigate} onAuth={() => navigate("/auth?mode=login")} />
+            ) : path === "/admin/content" ? (
+              <AdminContentScreen navigate={navigate} onAuth={() => navigate("/auth?mode=login")} />
+            ) : (
+              <AdminOverviewScreen navigate={navigate} onAuth={() => navigate("/auth?mode=login")} />
+            )
           ) : isProfileRoute ? (
             <ProfilePage navigate={navigate} onAuth={() => navigate("/auth?mode=login")} projects={allProjects} />
           ) : path === "/piano" ? (
