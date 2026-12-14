@@ -33,6 +33,7 @@ type ToastState = { message: string; tone: "ok" | "error" } | null;
 type ConfirmAction =
   | { kind: "delete-project"; project: ProjectSummary }
   | { kind: "revoke-share"; share: AdminPublicShareRecord }
+  | { kind: "toggle-lock"; user: MergedAdminUser; locked: boolean }
   | null;
 
 type RefundModalState =
@@ -176,6 +177,7 @@ export function AdminDashboard({
   const [userSearch, setUserSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState<"all" | RoleCode>("all");
   const [planFilter, setPlanFilter] = useState<"all" | WalletPlan>("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "locked" | "unverified">("all");
   const [jobStatusFilter, setJobStatusFilter] = useState<string>("all");
   const [jobSearch, setJobSearch] = useState("");
   const [contentSearch, setContentSearch] = useState("");
@@ -194,6 +196,7 @@ export function AdminDashboard({
 
   const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
+  const [lockReason, setLockReason] = useState("");
 
   const [refundModal, setRefundModal] = useState<RefundModalState>(null);
   const [refundTxRef, setRefundTxRef] = useState("");
@@ -290,10 +293,13 @@ export function AdminDashboard({
     return mergedUsers.filter(u => {
       if (roleFilter !== "all" && u.role_code !== roleFilter) return false;
       if (planFilter !== "all" && u.plan !== planFilter) return false;
+      if (statusFilter === "locked" && !u.is_locked) return false;
+      if (statusFilter === "active" && (u.is_locked || u.verify_status !== "VERIFIED")) return false;
+      if (statusFilter === "unverified" && (u.is_locked || u.verify_status !== "UNVERIFIED")) return false;
       if (!q) return true;
       return u.email.toLowerCase().includes(q) || String(u.user_id).includes(q);
     });
-  }, [mergedUsers, userSearch, roleFilter, planFilter]);
+  }, [mergedUsers, userSearch, roleFilter, planFilter, statusFilter]);
 
   const activeJobs = useMemo(
     () => (jobsQuery.data ?? []).filter(j => j.state === "queued" || j.state === "running"),
@@ -488,6 +494,19 @@ export function AdminDashboard({
         await adminApi.deleteProject(confirmAction.project.id);
         await qc.invalidateQueries({ queryKey: ["admin-projects"] });
         showToast(`Đã xóa dự án "${confirmAction.project.title}".`);
+      } else if (confirmAction.kind === "toggle-lock") {
+        await adminApi.updateAccountLock(
+          confirmAction.user.user_id,
+          confirmAction.locked,
+          confirmAction.locked ? lockReason.trim() : "",
+        );
+        await qc.invalidateQueries({ queryKey: ["admin-accounts"] });
+        showToast(
+          confirmAction.locked
+            ? `Đã khóa tài khoản ${confirmAction.user.email}.`
+            : `Đã mở khóa tài khoản ${confirmAction.user.email}.`,
+        );
+        setLockReason("");
       } else {
         await adminApi.revokeShare(confirmAction.share.token);
         await qc.invalidateQueries({ queryKey: ["admin-usage"] });
@@ -1191,6 +1210,17 @@ export function AdminDashboard({
                   <option value="pro">Pro</option>
                   <option value="academy">Học viện</option>
                 </select>
+                <select
+                  className="admin-select"
+                  value={statusFilter}
+                  onChange={e => setStatusFilter(e.target.value as "all" | "active" | "locked" | "unverified")}
+                  aria-label="Lọc theo trạng thái tài khoản"
+                >
+                  <option value="all">Tất cả trạng thái</option>
+                  <option value="active">Đang hoạt động</option>
+                  <option value="locked">Đang bị khóa</option>
+                  <option value="unverified">Chưa xác thực</option>
+                </select>
               </div>
               <span className="admin-cell-sub">
                 Hiển thị {filteredUsers.length} / {mergedUsers.length} tài khoản
@@ -1203,7 +1233,7 @@ export function AdminDashboard({
                   <thead>
                     <tr>
                       <th>Tài khoản</th>
-                      <th>Xác thực</th>
+                      <th>Trạng thái</th>
                       <th>Vai trò</th>
                       <th>Gói dịch vụ</th>
                       <th>Số dư Credit</th>
@@ -1228,7 +1258,9 @@ export function AdminDashboard({
                             </div>
                           </td>
                           <td>
-                            {u.verify_status === "VERIFIED" ? (
+                            {u.is_locked || u.verify_status === "LOCKED" ? (
+                              <span className="admin-badge danger">Đang bị khóa</span>
+                            ) : u.verify_status === "VERIFIED" ? (
                               <span className="admin-badge ok">Đã xác thực</span>
                             ) : u.verify_status === "UNVERIFIED" ? (
                               <span className="admin-badge warn">Chưa xác thực</span>
@@ -1269,13 +1301,31 @@ export function AdminDashboard({
                           </td>
                           <td className="admin-num">{u.credits_used.toLocaleString("vi-VN")}</td>
                           <td>
-                            <button
-                              type="button"
-                              className="admin-btn admin-btn-sm"
-                              onClick={() => openWalletModal(u)}
-                            >
-                              Điều chỉnh ví
-                            </button>
+                            <div className="admin-row-actions">
+                              <button
+                                type="button"
+                                className="admin-btn admin-btn-sm"
+                                onClick={() => openWalletModal(u)}
+                              >
+                                Điều chỉnh ví
+                              </button>
+                              {u.has_django_account && !isSelf && u.role_code !== "ADMIN" && (
+                                <button
+                                  type="button"
+                                  className={`admin-btn admin-btn-sm ${u.is_locked ? "admin-btn-ok" : "admin-btn-danger"}`}
+                                  onClick={() => {
+                                    setLockReason("");
+                                    setConfirmAction({
+                                      kind: "toggle-lock",
+                                      user: u,
+                                      locked: !u.is_locked,
+                                    });
+                                  }}
+                                >
+                                  {u.is_locked ? "Mở khóa" : "Khóa"}
+                                </button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       );
@@ -1719,9 +1769,19 @@ export function AdminDashboard({
                 <h3>
                   {confirmAction.kind === "delete-project"
                     ? "Xóa dự án này?"
-                    : "Thu hồi liên kết chia sẻ?"}
+                    : confirmAction.kind === "toggle-lock"
+                      ? confirmAction.locked
+                        ? "Khóa tài khoản người dùng?"
+                        : "Mở khóa tài khoản người dùng?"
+                      : "Thu hồi liên kết chia sẻ?"}
                 </h3>
-                <p>Thao tác này không thể hoàn tác.</p>
+                <p>
+                  {confirmAction.kind === "toggle-lock"
+                    ? confirmAction.locked
+                      ? "Tài khoản bị khóa sẽ không thể đăng nhập hoặc sử dụng Studio cho đến khi được mở lại."
+                      : "Người dùng sẽ có thể đăng nhập và tiếp tục sử dụng hệ thống ngay lập tức."
+                    : "Thao tác này không thể hoàn tác."}
+                </p>
               </div>
               <button
                 type="button"
@@ -1740,6 +1800,27 @@ export function AdminDashboard({
                   Toàn bộ tệp âm thanh, MIDI, bản phối và bản nhạc của dự án{" "}
                   <strong>{confirmAction.project.title}</strong> sẽ bị xóa khỏi hệ thống.
                 </p>
+              ) : confirmAction.kind === "toggle-lock" ? (
+                <>
+                  <p className="admin-cell-sub">
+                    {confirmAction.locked ? "Bạn sắp khóa tài khoản " : "Bạn sắp mở khóa tài khoản "}
+                    <strong>{confirmAction.user.email}</strong> (ID {confirmAction.user.user_id}).
+                  </p>
+                  {confirmAction.locked && (
+                    <div className="admin-field">
+                      <label htmlFor="admin-lock-reason">Lý do khóa (tùy chọn)</label>
+                      <input
+                        id="admin-lock-reason"
+                        className="admin-input"
+                        type="text"
+                        maxLength={240}
+                        value={lockReason}
+                        onChange={e => setLockReason(e.target.value)}
+                        placeholder="Ví dụ: Vi phạm điều khoản hoặc tạm ngừng theo yêu cầu"
+                      />
+                    </div>
+                  )}
+                </>
               ) : (
                 <p className="admin-cell-sub">
                   Liên kết công khai của bản nhạc <strong>{confirmAction.share.title}</strong> (mã{" "}
@@ -1759,7 +1840,11 @@ export function AdminDashboard({
               </button>
               <button
                 type="button"
-                className="admin-btn admin-btn-danger"
+                className={`admin-btn ${
+                  confirmAction.kind === "toggle-lock" && !confirmAction.locked
+                    ? "admin-btn-ok"
+                    : "admin-btn-danger"
+                }`}
                 disabled={confirmBusy}
                 onClick={() => void handleConfirmDestructive()}
               >
@@ -1767,7 +1852,11 @@ export function AdminDashboard({
                   ? "Đang xử lý..."
                   : confirmAction.kind === "delete-project"
                     ? "Xác nhận xóa"
-                    : "Xác nhận thu hồi"}
+                    : confirmAction.kind === "toggle-lock"
+                      ? confirmAction.locked
+                        ? "Xác nhận khóa"
+                        : "Xác nhận mở khóa"
+                      : "Xác nhận thu hồi"}
               </button>
             </footer>
           </section>

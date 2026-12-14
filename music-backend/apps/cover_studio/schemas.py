@@ -171,6 +171,11 @@ class AdminServerStatusIn(BaseModel):
     cancel_queued_jobs: bool = False
 
 
+class AdminUserLockIn(BaseModel):
+    locked: bool
+    reason: str = ""
+
+
 class PracticeSessionIn(BaseModel):
     project_id: str = ""
     take_id: str = ""

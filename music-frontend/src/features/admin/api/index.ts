@@ -29,6 +29,7 @@ export type AdminAccountUser = {
   role_code: RoleCode | string | null;
   role_name: string | null;
   verify_status: string | null;
+  is_locked?: boolean;
   create_time: string;
   update_time: string;
 };
@@ -38,6 +39,7 @@ export type MergedAdminUser = {
   email: string;
   role_code: RoleCode;
   verify_status: string | null;
+  is_locked: boolean;
   create_time: string | null;
   plan: WalletPlan;
   credits_balance: number;
@@ -132,6 +134,23 @@ export const adminApi = {
     return res.data;
   },
 
+  updateAccountLock: async (userId: number, locked: boolean, reason = ""): Promise<AdminAccountUser> => {
+    const res = await fetchAccountsAuthed<{ message: string; data: AdminAccountUser }>(
+      "/api/accounts/admin/users/update-lock/",
+      {
+        method: "POST",
+        body: JSON.stringify({ user_id: userId, locked, reason }),
+      },
+    );
+    // Sync immediate lock/unlock enforcement to Cover Studio API as well
+    try {
+      await api.adminSetUserLock(userId, { locked, reason });
+    } catch {
+      // Django accounts lock is authoritative for login/refresh/auth
+    }
+    return res.data;
+  },
+
   getAnalytics: () => api.adminUsage(),
   topupWallet: (userId: number, payload: { add_credits: number; plan?: WalletPlan; email?: string }) =>
     api.adminTopupWallet(userId, payload),
@@ -180,9 +199,10 @@ export function mergeAccountsAndWallets(
       email: acc.email || w?.email || `ID ${acc.user_id}`,
       role_code: normRole,
       verify_status: acc.verify_status,
+      is_locked: Boolean(acc.is_locked || acc.verify_status === "LOCKED"),
       create_time: acc.create_time,
       plan: normPlan,
-      credits_balance: w?.credits_balance ?? (normRole === "ADMIN" ? 3000 : 100),
+      credits_balance: w?.credits_balance ?? (normRole === "ADMIN" ? 3000 : 50),
       credits_used: w?.credits_used ?? 0,
       wallet_updated_at: w?.updated_at ?? null,
       has_django_account: true,
@@ -197,6 +217,7 @@ export function mergeAccountsAndWallets(
       email: w.email || `ID ${w.user_id}`,
       role_code: w.plan === "academy" ? "ADMIN" : "USER",
       verify_status: null,
+      is_locked: false,
       create_time: null,
       plan: (w.plan as WalletPlan) || "free",
       credits_balance: w.credits_balance,

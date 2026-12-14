@@ -147,6 +147,13 @@
   color: var(--on-accent);
 }
 
+.admin-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
 .admin-btn-sm {
   height: 28px;
   padding: 0 9px;

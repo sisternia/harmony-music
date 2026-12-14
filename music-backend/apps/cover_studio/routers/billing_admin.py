@@ -19,6 +19,7 @@ from ..schemas import (
     AdminRefundApproveIn,
     AdminRefundRejectIn,
     AdminServerStatusIn,
+    AdminUserLockIn,
     AdminWalletTopupIn,
     BillingOrderCreateIn,
     RefundRequestCreateIn,
@@ -357,6 +358,18 @@ def build_billing_admin_router(ctx: AppContext) -> APIRouter:
             add_credits=body.add_credits,
             plan=body.plan,
             email=body.email,
+        )
+
+    @router.post("/api/admin/users/{user_id}/lock")
+    def admin_set_user_lock(user_id: int, body: AdminUserLockIn, request: Request):
+        admin = require_admin_user(request)
+        if body.locked and int(user_id) == int(admin.user_id):
+            raise HTTPException(400, "Không thể tự khóa tài khoản của chính mình.")
+        return ctx.usage.set_user_locked(
+            user_id=user_id,
+            locked=body.locked,
+            reason=body.reason,
+            updated_by=admin.email or f"admin#{admin.user_id}",
         )
 
     @router.get("/api/admin/refunds")

@@ -9,5 +9,6 @@ class UserDisplaySerializer(serializers.Serializer):
     role_code = serializers.CharField(allow_null=True)
     role_name = serializers.CharField(allow_null=True)
     verify_status = serializers.CharField(allow_null=True)
+    is_locked = serializers.BooleanField(default=False)
     create_time = serializers.DateTimeField()
     update_time = serializers.DateTimeField()

@@ -113,6 +113,20 @@ class AdminUpdateUserRoleSerializer(serializers.Serializer):
         return value
 
 
+class AdminUpdateUserLockSerializer(serializers.Serializer):
+
+    user_id = serializers.IntegerField()
+    locked = serializers.BooleanField()
+    reason = serializers.CharField(required=False, allow_blank=True, max_length=240)
+
+    def validate_user_id(self, value):
+        try:
+            self.account = Account.objects.select_related("role").get(user_id=value)
+        except Account.DoesNotExist:
+            raise serializers.ValidationError("Account not found.")
+        return value
+
+
 # Backward-compatible aliases used by the current views.
 LoginRequestSerializer = LoginSerializer
 RegisterRequestSerializer = RegisterSerializer

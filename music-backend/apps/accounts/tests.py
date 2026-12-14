@@ -511,6 +511,130 @@ class AccountAuthTests(APITestCase):
         )
         self.assertEqual(ok.status_code, status.HTTP_200_OK)
 
+    def test_admin_lock_and_unlock_user_account(self):
+        from apps.roles_permissions.models import RoleAccount
+
+        self.account.password = make_password(self.password)
+        self.account.save(update_fields=["password"])
+        self._create_verify_account(
+            status_value=VerifyAccount.VerifyStatus.VERIFIED,
+            verify_time=timezone.now(),
+        )
+
+        # User logs in normally before lock
+        user_login = self.client.post(
+            self.login_url,
+            {"email": self.email, "password": self.password},
+            format="json",
+        )
+        self.assertEqual(user_login.status_code, status.HTTP_200_OK)
+        user_headers = {"HTTP_AUTHORIZATION": f"Bearer {user_login.data['access']}"}
+        user_refresh = user_login.data["refresh"]
+
+        # Create admin and sign in
+        admin = Account.objects.create(
+            email="lock-admin@example.com",
+            password=make_password("StrongAdmin@123"),
+            role=RoleAccount.objects.get(role_code="ADMIN"),
+        )
+        admin_login = self.client.post(
+            self.login_url,
+            {"email": admin.email, "password": "StrongAdmin@123"},
+            format="json",
+        )
+        self.assertEqual(admin_login.status_code, status.HTTP_200_OK)
+        admin_headers = {"HTTP_AUTHORIZATION": f"Bearer {admin_login.data['access']}"}
+
+        lock_url = "/api/accounts/admin/users/update-lock/"
+
+        # Regular user cannot call lock endpoint
+        self.assertEqual(
+            self.client.post(
+                lock_url,
+                {"user_id": self.account.user_id, "locked": True},
+                format="json",
+                **user_headers,
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        # Admin cannot lock self
+        self.assertEqual(
+            self.client.post(
+                lock_url,
+                {"user_id": admin.user_id, "locked": True},
+                format="json",
+                **admin_headers,
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        # Admin locks regular user -> returns is_locked=True & verify_status=LOCKED
+        locked_res = self.client.post(
+            lock_url,
+            {"user_id": self.account.user_id, "locked": True, "reason": "Vi phạm điều khoản"},
+            format="json",
+            **admin_headers,
+        )
+        self.assertEqual(locked_res.status_code, status.HTTP_200_OK)
+        self.assertTrue(locked_res.data["data"]["is_locked"])
+        self.assertEqual(locked_res.data["data"]["verify_status"], VerifyAccount.VerifyStatus.LOCKED)
+
+        # Locked user is blocked from login, existing JWT API, refresh token, and OTP reset
+        self.assertEqual(
+            self.client.post(
+                self.login_url,
+                {"email": self.email, "password": self.password},
+                format="json",
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.get("/api/accounts/auth/me/", **user_headers).status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/accounts/auth/refresh/",
+                {"refresh": user_refresh},
+                format="json",
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.post(
+                self.send_verify_url,
+                {"email": self.email},
+                format="json",
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        # Admin unlocks user -> restores VERIFIED status & user can log in and call APIs again
+        unlocked_res = self.client.post(
+            lock_url,
+            {"user_id": self.account.user_id, "locked": False},
+            format="json",
+            **admin_headers,
+        )
+        self.assertEqual(unlocked_res.status_code, status.HTTP_200_OK)
+        self.assertFalse(unlocked_res.data["data"]["is_locked"])
+        self.assertEqual(unlocked_res.data["data"]["verify_status"], VerifyAccount.VerifyStatus.VERIFIED)
+
+        relogin = self.client.post(
+            self.login_url,
+            {"email": self.email, "password": self.password},
+            format="json",
+        )
+        self.assertEqual(relogin.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            self.client.get(
+                "/api/accounts/auth/me/",
+                HTTP_AUTHORIZATION=f"Bearer {relogin.data['access']}",
+            ).status_code,
+            status.HTTP_200_OK,
+        )
+
     def test_healthz_endpoint(self):
         for url in ("/healthz", "/healthz/"):
             res = self.client.get(url)

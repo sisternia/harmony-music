@@ -42,6 +42,7 @@ from .schemas import (  # noqa: F401 - re-exported for backward compatibility
     AdminRefundApproveIn,
     AdminRefundRejectIn,
     AdminServerStatusIn,
+    AdminUserLockIn,
     AdminWalletTopupIn,
     BillingOrderCreateIn,
     ContinueFrom,
@@ -79,7 +80,7 @@ def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None
 
     @app.middleware("http")
     async def server_maintenance_middleware(request: Request, call_next):
-        """Block non-admin API traffic with 503 while server is closed by Admin."""
+        """Block locked user accounts (403) and non-admin API traffic (503) while server is closed."""
         if request.method != "OPTIONS":
             path = request.url.path
             if path.startswith("/api/"):
@@ -89,14 +90,28 @@ def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None
                     or path.startswith("/api/billing/webhook")
                 )
                 if not exempt:
+                    user = None
+                    try:
+                        user = resolve_request_user(request, required=False, allow_query_token=True)
+                    except HTTPException:
+                        user = None
+
+                    if user is not None and not user.is_admin:
+                        lock_info = ctx.usage.is_user_locked(user.user_id)
+                        if lock_info is not None:
+                            return JSONResponse(
+                                {
+                                    "detail": "Tài khoản của bạn đã bị Quản trị viên tạm khóa. Vui lòng liên hệ hỗ trợ để được mở khóa.",
+                                    "code": "ACCOUNT_LOCKED",
+                                    "reason": lock_info.get("reason", ""),
+                                },
+                                status_code=403,
+                                headers={"Cache-Control": "no-store"},
+                            )
+
                     server_status = ctx.usage.get_server_status()
                     if server_status.get("is_closed"):
-                        is_admin = False
-                        try:
-                            user = resolve_request_user(request, required=False, allow_query_token=True)
-                            is_admin = bool(user and user.is_admin)
-                        except HTTPException:
-                            is_admin = False
+                        is_admin = bool(user and user.is_admin)
                         if not is_admin:
                             return JSONResponse(
                                 {

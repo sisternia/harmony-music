@@ -10,8 +10,34 @@ import { getApiBase } from "@/components/dom/StudioRouteScreen";
 import "./server-maintenance.css";
 
 export const SERVER_STATUS_EVENT = "harmony:server-status-changed";
+const SERVER_STATUS_CACHE_KEY = "harmony_auralis_server_status_cache";
+
+function readCachedServerStatus(): ServerStatus | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(SERVER_STATUS_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ServerStatus>;
+    if (parsed && typeof parsed.is_closed === "boolean") {
+      return parsed as ServerStatus;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
+
+function writeCachedServerStatus(status: ServerStatus) {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(SERVER_STATUS_CACHE_KEY, JSON.stringify(status));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export function emitServerStatusChanged(status: ServerStatus) {
+  writeCachedServerStatus(status);
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent<ServerStatus>(SERVER_STATUS_EVENT, { detail: status }));
   }
@@ -19,7 +45,7 @@ export function emitServerStatusChanged(status: ServerStatus) {
 
 export function ServerMaintenanceGate({ path }: { path: string }) {
   const router = useRouter();
-  const [status, setStatus] = useState<ServerStatus | null>(null);
+  const [status, setStatus] = useState<ServerStatus | null>(() => readCachedServerStatus());
   const [checking, setChecking] = useState(false);
   const [authUser, setAuthUser] = useState<AuthUserSession | null>(() => loadAuthSession());
 
@@ -36,6 +62,7 @@ export function ServerMaintenanceGate({ path }: { path: string }) {
       if (!res.ok) return;
       const data = (await res.json()) as ServerStatus;
       if (typeof data?.is_closed === "boolean") {
+        writeCachedServerStatus(data);
         setStatus(data);
       }
     } catch {
@@ -61,6 +88,7 @@ export function ServerMaintenanceGate({ path }: { path: string }) {
         if (!res.ok || !active) return;
         const data = (await res.json()) as ServerStatus;
         if (active && typeof data?.is_closed === "boolean") {
+          writeCachedServerStatus(data);
           setStatus(data);
         }
       } catch {
@@ -75,6 +103,7 @@ export function ServerMaintenanceGate({ path }: { path: string }) {
     const onCustom = (e: Event) => {
       const detail = (e as CustomEvent<ServerStatus>).detail;
       if (detail && typeof detail.is_closed === "boolean") {
+        writeCachedServerStatus(detail);
         setStatus(detail);
       }
     };
@@ -91,6 +120,7 @@ export function ServerMaintenanceGate({ path }: { path: string }) {
   if (!status?.is_closed) return null;
 
   const isAdmin = (authUser?.role || "").toUpperCase() === "ADMIN";
+  const isLandingRoute = path === "/" || path === "/landing";
   const isAuthRoute = path === "/auth" || path.startsWith("/auth/");
   const isAdminRoute = path === "/admin" || path.startsWith("/admin/");
 
@@ -113,8 +143,10 @@ export function ServerMaintenanceGate({ path }: { path: string }) {
     );
   }
 
-  // Always keep /auth open so Administrators can sign in to reopen the server
-  if (isAuthRoute) return null;
+  // Keep Landing (/) and Login (/auth) accessible even when server is closed:
+  // - Opening Studio / Piano / Profile or logging in as a regular USER triggers the maintenance screen.
+  // - Logging in as ADMIN proceeds straight to /admin normally.
+  if (isLandingRoute || isAuthRoute) return null;
 
   return (
     <div className="srv-maint-overlay" role="dialog" aria-modal="true" aria-labelledby="srv-maint-heading">
@@ -144,6 +176,13 @@ export function ServerMaintenanceGate({ path }: { path: string }) {
             onClick={() => void handleManualCheck()}
           >
             {checking ? "Đang kiểm tra..." : "↻ Kiểm tra lại trạng thái"}
+          </button>
+          <button
+            type="button"
+            className="srv-maint-btn"
+            onClick={() => router.push("/" as Href)}
+          >
+            ← Về trang chủ
           </button>
         </div>
       </section>

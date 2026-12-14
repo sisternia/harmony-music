@@ -473,6 +473,7 @@ class UsageStore:
         self._lock = threading.RLock()
         self._pending_notices: list[dict[str, Any]] = []
         self._server_status_cache: dict[str, Any] | None = None
+        self._locked_users_cache: dict[int, dict[str, Any]] | None = None
         self._init_schema()
 
     def _flush_notices(self) -> None:
@@ -667,6 +668,13 @@ class UsageStore:
                     estimated_reopen TEXT NOT NULL DEFAULT '',
                     updated_at TEXT NOT NULL,
                     updated_by TEXT NOT NULL DEFAULT ''
+                );
+
+                CREATE TABLE IF NOT EXISTS locked_users (
+                    user_id INTEGER PRIMARY KEY,
+                    reason TEXT NOT NULL DEFAULT '',
+                    locked_at TEXT NOT NULL,
+                    locked_by TEXT NOT NULL DEFAULT ''
                 );
                 """
             )
@@ -2614,6 +2622,76 @@ class UsageStore:
             self._server_status_cache = status
             return dict(status)
 
+    def _load_locked_users_locked(self) -> dict[int, dict[str, Any]]:
+        if self._locked_users_cache is not None:
+            return self._locked_users_cache
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT user_id, reason, locked_at, locked_by FROM locked_users"
+            ).fetchall()
+        cache_map: dict[int, dict[str, Any]] = {}
+        for r in rows:
+            cache_map[int(r["user_id"])] = {
+                "user_id": int(r["user_id"]),
+                "locked": True,
+                "reason": str(r["reason"] or "").strip(),
+                "locked_at": r["locked_at"],
+                "locked_by": str(r["locked_by"] or "").strip(),
+            }
+        self._locked_users_cache = cache_map
+        return cache_map
+
+    def is_user_locked(self, user_id: int) -> dict[str, Any] | None:
+        with self._lock:
+            entry = self._load_locked_users_locked().get(int(user_id))
+            return dict(entry) if entry is not None else None
+
+    def set_user_locked(
+        self,
+        *,
+        user_id: int,
+        locked: bool,
+        reason: str = "",
+        updated_by: str = "",
+    ) -> dict[str, Any]:
+        uid = int(user_id)
+        now = _utc_now()
+        clean_reason = str(reason or "").strip()[:240]
+        actor = str(updated_by or "").strip()[:160]
+        with self._lock:
+            cache_map = self._load_locked_users_locked()
+            with self._connect() as conn:
+                if locked:
+                    conn.execute(
+                        """
+                        INSERT INTO locked_users (user_id, reason, locked_at, locked_by)
+                        VALUES (?, ?, ?, ?)
+                        ON CONFLICT(user_id) DO UPDATE SET
+                            reason = excluded.reason,
+                            locked_at = excluded.locked_at,
+                            locked_by = excluded.locked_by
+                        """,
+                        (uid, clean_reason, now, actor),
+                    )
+                    entry = {
+                        "user_id": uid,
+                        "locked": True,
+                        "reason": clean_reason,
+                        "locked_at": now,
+                        "locked_by": actor,
+                    }
+                    cache_map[uid] = entry
+                    return dict(entry)
+                conn.execute("DELETE FROM locked_users WHERE user_id = ?", (uid,))
+                cache_map.pop(uid, None)
+                return {
+                    "user_id": uid,
+                    "locked": False,
+                    "reason": "",
+                    "locked_at": None,
+                    "locked_by": actor,
+                }
+
     def set_server_status(
         self,
         *,
@@ -2663,5 +2741,75 @@ class UsageStore:
             }
             self._server_status_cache = status
             return dict(status)
+
+    def _load_locked_users_locked(self) -> dict[int, dict[str, Any]]:
+        if self._locked_users_cache is not None:
+            return self._locked_users_cache
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT user_id, reason, locked_at, locked_by FROM locked_users"
+            ).fetchall()
+        cache_map: dict[int, dict[str, Any]] = {}
+        for r in rows:
+            cache_map[int(r["user_id"])] = {
+                "user_id": int(r["user_id"]),
+                "locked": True,
+                "reason": str(r["reason"] or "").strip(),
+                "locked_at": r["locked_at"],
+                "locked_by": str(r["locked_by"] or "").strip(),
+            }
+        self._locked_users_cache = cache_map
+        return cache_map
+
+    def is_user_locked(self, user_id: int) -> dict[str, Any] | None:
+        with self._lock:
+            entry = self._load_locked_users_locked().get(int(user_id))
+            return dict(entry) if entry is not None else None
+
+    def set_user_locked(
+        self,
+        *,
+        user_id: int,
+        locked: bool,
+        reason: str = "",
+        updated_by: str = "",
+    ) -> dict[str, Any]:
+        uid = int(user_id)
+        now = _utc_now()
+        clean_reason = str(reason or "").strip()[:240]
+        actor = str(updated_by or "").strip()[:160]
+        with self._lock:
+            cache_map = self._load_locked_users_locked()
+            with self._connect() as conn:
+                if locked:
+                    conn.execute(
+                        """
+                        INSERT INTO locked_users (user_id, reason, locked_at, locked_by)
+                        VALUES (?, ?, ?, ?)
+                        ON CONFLICT(user_id) DO UPDATE SET
+                            reason = excluded.reason,
+                            locked_at = excluded.locked_at,
+                            locked_by = excluded.locked_by
+                        """,
+                        (uid, clean_reason, now, actor),
+                    )
+                    entry = {
+                        "user_id": uid,
+                        "locked": True,
+                        "reason": clean_reason,
+                        "locked_at": now,
+                        "locked_by": actor,
+                    }
+                    cache_map[uid] = entry
+                    return dict(entry)
+                conn.execute("DELETE FROM locked_users WHERE user_id = ?", (uid,))
+                cache_map.pop(uid, None)
+                return {
+                    "user_id": uid,
+                    "locked": False,
+                    "reason": "",
+                    "locked_at": None,
+                    "locked_by": actor,
+                }
 
 

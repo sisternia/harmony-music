@@ -91,7 +91,7 @@ export function AdminServerControlCard({
           </div>
           <p className="admin-server-desc">
             {isClosed
-              ? "Người dùng thường và khách đang thấy màn hình tạm đóng bảo trì (API trả về 503). Riêng tài khoản Quản trị viên và cổng đăng nhập vẫn hoạt động bình thường để bạn kiểm tra và mở lại bất cứ lúc nào."
+              ? "Trang giới thiệu (/) và cổng Đăng nhập (/auth) vẫn hiển thị bình thường. Khi bấm mở Studio hoặc đăng nhập bằng tài khoản người dùng thường, hệ thống sẽ hiện màn hình tạm đóng bảo trì; riêng tài khoản Quản trị vẫn vào trang Admin bình thường."
               : "Hệ thống đang phục vụ toàn bộ người dùng bình thường. Khi cần bảo trì, nâng cấp hoặc kiểm tra sự cố, bạn có thể tạm đóng máy chủ ngay tại đây mà không bị tự khóa quyền quản trị."}
           </p>
         </div>

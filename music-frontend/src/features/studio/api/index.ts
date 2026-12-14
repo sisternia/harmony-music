@@ -1378,6 +1378,11 @@ export const api = {
   adminUsage: () => request<AdminUsageAnalytics>("/api/admin/usage"),
   adminTopupWallet: (userId: number, body: { add_credits: number; plan?: string; email?: string }) =>
     request<UserUsageSummary["wallet"]>(`/api/admin/wallets/${userId}/credits`, json("POST", body)),
+  adminSetUserLock: (userId: number, body: { locked: boolean; reason?: string }) =>
+    request<{ user_id: number; locked: boolean; reason: string; locked_at: string | null }>(
+      `/api/admin/users/${userId}/lock`,
+      json("POST", body),
+    ),
   adminListRefunds: (status?: string) =>
     request<{ refunds: RefundRequestRecord[] }>(`/api/admin/refunds${status ? `?status=${encodeURIComponent(status)}` : ""}`),
   adminApproveRefund: (

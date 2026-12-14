@@ -19,9 +19,10 @@ from apps.roles_permissions.models import RoleAccount
 from apps.roles_permissions.permissions import IsAdminOrUserRole, IsAdminRole
 
 from .admin_serializers import UserDisplaySerializer
-from .authentication import account_password_fingerprint
+from .authentication import account_password_fingerprint, is_account_locked
 from .models import Account, VerifyAccount
 from .serializers import (
+    AdminUpdateUserLockSerializer,
     AdminUpdateUserRoleSerializer,
     ChangePasswordSerializer,
     LoginSerializer,
@@ -196,6 +197,17 @@ class LoginView(APIView):
             _clear_failed_logins(email_input, verify)
             is_admin = _is_admin_account(account)
 
+            if verify and verify.verify_status == VerifyAccount.VerifyStatus.LOCKED:
+                return Response(
+                    {
+                        "message": (
+                            "Tài khoản của bạn đã bị Quản trị viên tạm khóa. "
+                            "Vui lòng liên hệ hỗ trợ để được mở khóa."
+                        )
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
             if not is_admin and (not verify or verify.verify_status == VerifyAccount.VerifyStatus.UNVERIFIED):
                 return Response(
                     {"message": "Account is not verified."},
@@ -266,6 +278,11 @@ class TokenRefreshAccountView(APIView):
             refresh = RefreshToken(raw_refresh)
             user_id = refresh.get("user_id")
             account = Account.objects.select_related("role").get(user_id=user_id)
+            if is_account_locked(account):
+                return Response(
+                    {"message": "Tài khoản của bạn đã bị Quản trị viên tạm khóa."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
             token_fp = refresh.get("pw_fp")
             if token_fp and token_fp != account_password_fingerprint(account):
                 return Response(
@@ -403,6 +420,16 @@ class SendVerifyCodeView(APIView):
                     },
                     status=status.HTTP_403_FORBIDDEN,
                 )
+            if is_account_locked(account):
+                return Response(
+                    {
+                        "message": (
+                            "Tài khoản này đang bị tạm khóa. "
+                            "Vui lòng liên hệ Quản trị viên để được mở khóa."
+                        )
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
+                )
             verify = MailService.send_verify_email(account)
 
             payload = {
@@ -528,6 +555,20 @@ class ConfirmVerifyCodeView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        target_account = Account.objects.select_related("role").filter(
+            email=serializer.validated_data["email"]
+        ).first()
+        if target_account and is_account_locked(target_account):
+            return Response(
+                {
+                    "message": (
+                        "Tài khoản này đang bị tạm khóa. "
+                        "Vui lòng liên hệ Quản trị viên để được mở khóa."
+                    )
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
         try:
             result = VerifyCodeService.confirm_code(
                 email=serializer.validated_data["email"],
@@ -613,6 +654,16 @@ class ValidateVerifyCodeView(APIView):
                 },
                 status=status.HTTP_403_FORBIDDEN,
             )
+        if target_account and is_account_locked(target_account):
+            return Response(
+                {
+                    "message": (
+                        "Tài khoản này đang bị tạm khóa. "
+                        "Vui lòng liên hệ Quản trị viên để được mở khóa."
+                    )
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
 
         try:
             result = VerifyCodeService.validate_code(
@@ -687,6 +738,16 @@ class ResetPasswordView(APIView):
                     "message": (
                         "Tài khoản Quản trị viên không hỗ trợ đặt lại mật khẩu qua web. "
                         "Vui lòng sử dụng lệnh CLI trên máy chủ."
+                    )
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        if target_account and is_account_locked(target_account):
+            return Response(
+                {
+                    "message": (
+                        "Tài khoản này đang bị tạm khóa. "
+                        "Vui lòng liên hệ Quản trị viên để được mở khóa."
                     )
                 },
                 status=status.HTTP_403_FORBIDDEN,
@@ -904,12 +965,15 @@ class AdminUserListView(APIView):
             .order_by("-create_time")
             .first()
         )
-
-        verify_status = (
-            VerifyAccount.VerifyStatus.VERIFIED
-            if account.role and account.role.role_code == RoleAccount.RoleCode.ADMIN
-            else (latest_verify.verify_status if latest_verify else None)
+        locked = bool(
+            latest_verify and latest_verify.verify_status == VerifyAccount.VerifyStatus.LOCKED
         )
+        if locked:
+            verify_status = VerifyAccount.VerifyStatus.LOCKED
+        elif account.role and account.role.role_code == RoleAccount.RoleCode.ADMIN:
+            verify_status = VerifyAccount.VerifyStatus.VERIFIED
+        else:
+            verify_status = latest_verify.verify_status if latest_verify else None
 
         return UserDisplaySerializer(
             {
@@ -919,6 +983,7 @@ class AdminUserListView(APIView):
                 "role_code": account.role.role_code if account.role else None,
                 "role_name": account.role.role_name if account.role else None,
                 "verify_status": verify_status,
+                "is_locked": locked,
                 "create_time": account.create_time,
                 "update_time": account.update_time,
             }
@@ -997,6 +1062,9 @@ class AdminUpdateUserRoleView(APIView):
                         "role_code": role.role_code,
                         "role_name": role.role_name,
                         "verify_status": verify_status,
+                        "is_locked": bool(
+                            latest_verify and latest_verify.verify_status == VerifyAccount.VerifyStatus.LOCKED
+                        ),
                         "create_time": account.create_time,
                         "update_time": account.update_time,
                     },
@@ -1018,6 +1086,126 @@ class AdminUpdateUserRoleView(APIView):
 
         except Exception as e:
             logger.exception("Accounts API unexpected error")
+            return Response(
+                _server_error_payload("Internal Server Error", e),
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+
+class AdminUpdateUserLockView(APIView):
+
+    permission_classes = [IsAdminRole]
+
+    @swagger_auto_schema(
+        tags=["Admin"],
+        operation_summary="Lock or Unlock User Account",
+        operation_description="Lock or unlock a non-admin user account by user_id.",
+        request_body=AdminUpdateUserLockSerializer,
+        responses={
+            200: "Account lock status updated successfully.",
+            400: "Validation Error",
+            404: "Not Found",
+            500: "Internal Server Error",
+        },
+    )
+    def post(self, request):
+
+        serializer = AdminUpdateUserLockSerializer(data=request.data)
+
+        if not serializer.is_valid():
+            return Response(
+                {"message": "Validation Error", "errors": serializer.errors},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            account = serializer.account
+            locked = bool(serializer.validated_data["locked"])
+
+            if locked:
+                if account.user_id == request.user.user_id:
+                    return Response(
+                        {"message": "Không thể tự khóa tài khoản của chính mình."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                if _is_admin_account(account):
+                    return Response(
+                        {"message": "Không thể khóa tài khoản Quản trị viên qua giao diện web."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+            latest_verify = (
+                VerifyAccount.objects.filter(user=account)
+                .order_by("-create_time")
+                .first()
+            )
+            now = timezone.now()
+
+            if locked:
+                if latest_verify:
+                    # Preserve prior VERIFIED state via verify_time so unlocking restores it accurately
+                    if (
+                        latest_verify.verify_status == VerifyAccount.VerifyStatus.VERIFIED
+                        and latest_verify.verify_time is None
+                    ):
+                        latest_verify.verify_time = now
+                    latest_verify.verify_status = VerifyAccount.VerifyStatus.LOCKED
+                    latest_verify.lock_time = now
+                    latest_verify.save(update_fields=["verify_status", "verify_time", "lock_time"])
+                else:
+                    latest_verify = VerifyAccount.objects.create(
+                        user=account,
+                        verify_code="000000",
+                        verify_status=VerifyAccount.VerifyStatus.LOCKED,
+                        lock_time=now,
+                    )
+            else:
+                if latest_verify:
+                    if latest_verify.verify_status == VerifyAccount.VerifyStatus.LOCKED:
+                        restored_status = (
+                            VerifyAccount.VerifyStatus.VERIFIED
+                            if latest_verify.verify_time is not None
+                            else VerifyAccount.VerifyStatus.UNVERIFIED
+                        )
+                        latest_verify.verify_status = restored_status
+                    latest_verify.lock_time = None
+                    latest_verify.save(update_fields=["verify_status", "lock_time"])
+                _clear_failed_logins(account.email, latest_verify)
+
+            account.save(update_fields=["update_time"])
+
+            verify_status = (
+                VerifyAccount.VerifyStatus.LOCKED
+                if locked
+                else (
+                    VerifyAccount.VerifyStatus.VERIFIED
+                    if _is_admin_account(account)
+                    else (latest_verify.verify_status if latest_verify else None)
+                )
+            )
+
+            return Response(
+                {
+                    "message": "Đã khóa tài khoản thành công." if locked else "Đã mở khóa tài khoản thành công.",
+                    "data": UserDisplaySerializer(
+                        {
+                            "user_id": account.user_id,
+                            "email": account.email,
+                            "role_id": account.role.role_id if account.role else None,
+                            "role_code": account.role.role_code if account.role else None,
+                            "role_name": account.role.role_name if account.role else None,
+                            "verify_status": verify_status,
+                            "is_locked": locked,
+                            "create_time": account.create_time,
+                            "update_time": account.update_time,
+                        }
+                    ).data,
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        except Exception as e:
+            logger.exception("AdminUpdateUserLockView unexpected error")
             return Response(
                 _server_error_payload("Internal Server Error", e),
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,

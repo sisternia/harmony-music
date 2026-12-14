@@ -2,6 +2,7 @@ from django.urls import path
 
 from .views import (
     AccountMeView,
+    AdminUpdateUserLockView,
     AdminUserListView,
     AdminUpdateUserRoleView,
     ChangePasswordView,
@@ -86,5 +87,11 @@ urlpatterns = [
         "admin/users/update-role/",
         AdminUpdateUserRoleView.as_view(),
         name="admin_update_user_role",
+    ),
+
+    path(
+        "admin/users/update-lock/",
+        AdminUpdateUserLockView.as_view(),
+        name="admin_update_user_lock",
     ),
 ]
