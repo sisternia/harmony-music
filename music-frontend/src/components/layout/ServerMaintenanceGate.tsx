@@ -103,6 +103,10 @@ export function ServerMaintenanceGate({ path }: { path: string }) {
   const handleLogout = () => {
     clearAuthSession();
     setAuthUser(null);
+    if (typeof window !== "undefined") {
+      window.location.replace("/");
+      return;
+    }
     router.replace("/" as Href);
   };
 

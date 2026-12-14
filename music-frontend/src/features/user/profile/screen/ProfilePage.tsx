@@ -466,6 +466,10 @@ export function ProfilePage({
 
   const handleLogout = () => {
     clearAuthSession();
+    if (typeof window !== "undefined") {
+      window.location.replace("/");
+      return;
+    }
     navigate("/");
   };
 
