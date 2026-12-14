@@ -1,5 +1,5 @@
 .profile-page {
-  --profile-font: "Be Vietnam Pro", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --profile-font: var(--font-sans);
   height: 100%;
   min-height: 0;
   overflow-y: auto;
@@ -12,16 +12,16 @@
 .profile-page h1,
 .profile-page h2,
 .profile-page h3 {
-  font-family: "Be Vietnam Pro", "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-family: var(--font-sans);
   letter-spacing: normal;
 }
 
 .profile-shell {
   width: 100%;
-  padding: 20px 24px 36px;
+  padding: var(--layout-page-pad-y) var(--layout-page-pad-x) var(--layout-page-pad-bottom);
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: var(--layout-section-gap);
 }
 
 /* =========================================================
@@ -77,15 +77,16 @@
 
 .profile-identity-text h1 {
   margin: 0;
-  font-size: 22px;
+  font-size: var(--page-title-size);
   font-weight: 700;
+  letter-spacing: -0.015em;
   line-height: 1.25;
   color: var(--text);
 }
 
 .profile-subline {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--page-subtitle-size);
   color: var(--text-2);
   line-height: 1.45;
   overflow-wrap: anywhere;
@@ -224,31 +225,32 @@
 .profile-stack {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--layout-section-gap);
 }
 
 .profile-grid-primary {
   display: grid;
   grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.95fr);
-  gap: 16px;
+  gap: var(--layout-grid-gap);
   align-items: stretch;
 }
 
 .profile-grid-even {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+  gap: var(--layout-grid-gap);
   align-items: stretch;
 }
 
 .profile-surface {
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 18px 20px;
+  border-radius: var(--radius-lg);
+  padding: var(--layout-card-pad);
+  box-shadow: var(--shadow-sm);
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
   min-width: 0;
 }
 
@@ -261,7 +263,7 @@
 
 .profile-surface-head h2 {
   margin: 0;
-  font-size: 15px;
+  font-size: var(--section-title-size);
   font-weight: 600;
   line-height: 1.35;
   color: var(--text);
@@ -1696,7 +1698,7 @@
   max-height: calc(100dvh - 24px);
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  border-radius: 20px;
+  border-radius: var(--radius-xl);
   border: 1px solid var(--line);
   background: var(--panel);
   box-shadow: var(--shadow-lg);
@@ -2135,10 +2137,6 @@
 }
 
 @media (max-width: 680px) {
-  .profile-shell {
-    padding: 14px 12px max(28px, env(safe-area-inset-bottom));
-    gap: 14px;
-  }
   .profile-header {
     gap: 12px;
   }
@@ -2146,9 +2144,6 @@
     width: 44px;
     height: 44px;
     font-size: 17px;
-  }
-  .profile-identity-text h1 {
-    font-size: 18px;
   }
   .profile-tabs {
     gap: 16px;
@@ -2216,10 +2211,6 @@
 }
 
 @media (max-height: 500px) and (orientation: landscape) {
-  .profile-shell {
-    padding: 12px 16px 24px;
-    gap: 12px;
-  }
   .pb-plans-grid,
   .pb-refund-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));

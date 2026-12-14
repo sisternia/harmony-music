@@ -1,0 +1,64 @@
+/* Harmony Auralis — Unified Layout & Architectural Geometry Tokens
+   Single source of truth for page shell padding, headers, cards, controls, and responsive spacing.
+   Strictly zero literal colors: all colors come exclusively from src/styles/theme.css. */
+
+:root {
+  --font-sans: "Be Vietnam Pro", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-serif: "Playfair Display", Georgia, "Times New Roman", serif;
+
+  /* Unified Page Shell Rhythm across Studio, Projects, Songscription, Profile, and Admin */
+  --layout-page-pad-y: 20px;
+  --layout-page-pad-x: clamp(18px, 2.4vw, 28px);
+  --layout-page-pad-bottom: 32px;
+  --layout-section-gap: 16px;
+  --layout-grid-gap: 12px;
+  --layout-card-pad: 16px;
+  --layout-header-pad-bottom: 14px;
+  --layout-sidebar-w: 248px;
+  --layout-sidebar-collapsed-w: 64px;
+
+  /* Unified Architectural Radius Scale (crisp, cohesive, zero pill bloat) */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 14px;
+
+  /* Unified Page Typography Scale */
+  --page-eyebrow-size: 11px;
+  --page-title-size: clamp(20px, 1.9vw, 23px);
+  --page-subtitle-size: 13px;
+  --section-title-size: 14.5px;
+
+  /* Unified Control Geometry */
+  --control-h: 36px;
+  --control-h-sm: 32px;
+  --control-h-lg: 42px;
+}
+
+@media (max-width: 680px) {
+  :root {
+    --layout-page-pad-y: 14px;
+    --layout-page-pad-x: 12px;
+    --layout-page-pad-bottom: max(24px, env(safe-area-inset-bottom));
+    --layout-section-gap: 12px;
+    --layout-grid-gap: 10px;
+    --layout-card-pad: 12px;
+    --layout-header-pad-bottom: 10px;
+    --page-title-size: 18px;
+  }
+}
+
+@media (max-height: 500px) and (orientation: landscape) {
+  :root {
+    --layout-page-pad-y: 10px;
+    --layout-page-pad-x: 14px;
+    --layout-page-pad-bottom: max(18px, env(safe-area-inset-bottom));
+    --layout-section-gap: 10px;
+    --layout-grid-gap: 10px;
+    --layout-card-pad: 12px;
+    --layout-header-pad-bottom: 8px;
+    --page-title-size: 17px;
+  }
+}
+

@@ -2,6 +2,7 @@
 
 import "../../styles/fonts.css";
 import "../../styles/theme.css";
+import "../../styles/layout.css";
 import { LandingPage } from "../../features/landing/screen/LandingPage";
 
 export default function LandingDOM({

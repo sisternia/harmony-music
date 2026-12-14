@@ -2,6 +2,7 @@
 
 import React, { useCallback, useMemo, useState, useEffect, useRef } from 'react';
 import '../../../../styles/theme.css';
+import '../../../../styles/layout.css';
 import { useWindowDimensions } from 'react-native';
 import Icon from '../components/PianoControlIcon';
 import VolumeControl from '../../../../components/ui/VolumeControl';

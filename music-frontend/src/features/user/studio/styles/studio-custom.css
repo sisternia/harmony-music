@@ -25,11 +25,11 @@
   align-items: center;
   justify-content: space-between;
   padding: 10px 14px;
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   background: var(--panel);
   border: 1px solid var(--line);
   box-shadow: var(--shadow-sm);
-  margin-bottom: 12px;
+  margin-bottom: var(--layout-grid-gap);
   gap: 10px 14px;
   flex-wrap: wrap;
 }
@@ -46,8 +46,9 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 5px 10px;
-  border-radius: 999px;
+  min-height: var(--control-h-sm);
+  padding: 0 10px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--line);
   background: var(--panel-2);
   color: var(--text-2);
@@ -77,7 +78,7 @@
   align-items: center;
   gap: 3px;
   padding: 3px;
-  border-radius: 999px;
+  border-radius: var(--radius-md);
   background: var(--panel-2);
   border: 1px solid var(--line);
 }
@@ -92,7 +93,7 @@
   font-size: 0.8rem;
   font-weight: 600;
   padding: 5px 12px;
-  border-radius: 999px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
   transition: background 0.14s ease, color 0.14s ease;
 }
@@ -127,9 +128,9 @@
 }
 
 .studio-menu-btn {
-  width: 32px;
-  height: 32px;
-  border-radius: 999px;
+  width: var(--control-h-sm);
+  height: var(--control-h-sm);
+  border-radius: var(--radius-md);
   border: 1px solid var(--line);
   background: var(--panel-2);
   color: var(--text-2);
@@ -153,7 +154,7 @@
   min-width: 196px;
   max-width: calc(100vw - 24px);
   padding: 5px;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--panel);
   border: 1px solid var(--line-strong);
   box-shadow: var(--shadow-md);
@@ -318,7 +319,7 @@
   flex-direction: column;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 14px 18px 32px;
+  padding: var(--layout-page-pad-y) var(--layout-page-pad-x) var(--layout-page-pad-bottom);
 }
 
 .studio-custom .center.is-arrange-mode > * {
@@ -680,10 +681,10 @@
 .td-hero-btn {
   width: 100%;
   justify-content: center;
-  min-height: 40px;
-  border-radius: 11px;
+  min-height: var(--control-h);
+  border-radius: var(--radius-md);
   font-weight: 600;
-  font-size: 0.88rem;
+  font-size: 0.86rem;
 }
 
 .td-quick-row {
@@ -703,8 +704,8 @@
 .td-quick-btn {
   width: 100%;
   justify-content: center;
-  min-height: 34px;
-  border-radius: 10px;
+  min-height: var(--control-h-sm);
+  border-radius: var(--radius-md);
   font-size: 0.8rem;
   padding: 6px 10px;
 }
@@ -733,8 +734,8 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 12px;
-  border-radius: 14px;
+  padding: var(--layout-card-pad);
+  border-radius: var(--radius-lg);
   border: 1px solid var(--line);
   background: var(--panel);
   box-shadow: var(--shadow-sm);

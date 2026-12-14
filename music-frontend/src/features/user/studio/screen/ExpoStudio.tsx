@@ -3,6 +3,7 @@ import { useRouter, type Href } from "expo-router";
 import { StrictMode, useEffect, useState } from "react";
 import "../../../../styles/fonts.css";
 import "../../../../styles/theme.css";
+import "../../../../styles/layout.css";
 import { API_VERSION, api, configureApiBase } from "../api";
 import { loadAuthSession, subscribeAuthSession, type AuthUserSession } from "../../../auth/api";
 import { useT } from "../../../../i18n";

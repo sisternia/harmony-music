@@ -8,7 +8,7 @@
   min-height: 0;
   background: var(--studio-paper);
   color: var(--studio-ink);
-  font: 14px/1.5 var(--font), system-ui, "Segoe UI", sans-serif;
+  font: 14px/1.5 var(--font-sans);
 }
 
 .app-content {
@@ -47,12 +47,12 @@
 
 .cover-home .studio-sidebar {
   display: flex;
-  flex: 0 0 248px;
+  flex: 0 0 var(--layout-sidebar-w);
   flex-direction: column;
-  width: 248px;
+  width: var(--layout-sidebar-w);
   min-height: 0;
   overflow: hidden;
-  padding: 20px 10px 14px;
+  padding: 18px 10px 14px;
   border-right: 1px solid var(--studio-line);
   background: var(--panel-2);
   will-change: width, flex-basis;
@@ -288,7 +288,7 @@
   height: 100%;
   min-height: 0;
   overflow: auto;
-  padding: 20px 28px 16px;
+  padding: var(--layout-page-pad-y) var(--layout-page-pad-x) var(--layout-page-pad-bottom);
   scrollbar-width: thin;
 }
 
@@ -399,11 +399,11 @@
 
 .cover-home .transcription-entry {
   z-index: 2;
-  width: min(410px, 100%);
+  width: min(420px, 100%);
   height: fit-content;
-  padding: 18px;
+  padding: var(--layout-card-pad);
   border: 1px solid var(--line);
-  border-radius: 20px;
+  border-radius: var(--radius-lg);
   background: linear-gradient(160deg, var(--rose-soft), var(--panel) 44%, var(--panel));
   box-shadow: var(--shadow-md);
   color: var(--text);
@@ -606,7 +606,7 @@
 .cover-home .studio-projects {
   height: 100%;
   overflow: auto;
-  padding: 52px clamp(20px, 5vw, 72px);
+  padding: var(--layout-page-pad-y) var(--layout-page-pad-x) var(--layout-page-pad-bottom);
   color: var(--text);
 }
 
@@ -2608,8 +2608,8 @@
    Uses the shared studio theme.
    ============================================================ */
 .cover-home .ss-workspace {
-  padding: 16px clamp(14px, 2.2vw, 28px) 16px;
-  gap: 12px;
+  padding: var(--layout-page-pad-y) var(--layout-page-pad-x) var(--layout-page-pad-y);
+  gap: var(--layout-grid-gap);
   overflow: hidden;
   scrollbar-width: none;
   -ms-overflow-style: none;
@@ -3675,44 +3675,60 @@
   max-width: none;
   margin: 0;
   overflow: auto;
-  padding: 52px clamp(20px, 5vw, 72px);
+  padding: var(--layout-page-pad-y) var(--layout-page-pad-x) var(--layout-page-pad-bottom);
   color: var(--text);
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: var(--layout-section-gap);
 }
 
 .cover-home .ss-lib-header {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 12px 16px;
   flex-wrap: wrap;
+  padding-bottom: var(--layout-header-pad-bottom);
+  border-bottom: 1px solid var(--line);
+}
+
+.cover-home .ss-lib-title-block .studio-eyebrow {
+  display: block;
+  font-size: var(--page-eyebrow-size);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--text-3);
 }
 
 .cover-home .ss-lib-title-block h1 {
-  margin: 8px 0 6px;
+  margin: 3px 0 3px;
   color: var(--text);
-  font-size: clamp(27px, 3vw, 40px);
-  font-weight: 500;
-  line-height: 1.18;
+  font-family: var(--font-sans);
+  font-size: var(--page-title-size);
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
 }
 
 .cover-home .ss-lib-title-block h1 em {
   font-style: italic;
+  font-weight: 600;
   color: var(--accent);
 }
 
 .cover-home .ss-lib-subtitle {
   margin: 0;
   color: var(--text-2);
-  font-size: 14px;
+  font-size: var(--page-subtitle-size);
+  line-height: 1.45;
 }
 
 .cover-home .ss-lib-create-btn {
-  min-height: 40px;
-  padding: 10px 16px;
-  border-radius: 10px;
+  min-height: var(--control-h);
+  padding: 0 14px;
+  border-radius: var(--radius-md);
+  font-size: 13px;
+  font-weight: 600;
   white-space: nowrap;
 }
 
@@ -3720,13 +3736,13 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 36px;
-  padding: 0 12px;
+  min-height: var(--control-h-sm);
+  padding: 0 11px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--panel);
   color: var(--text-2);
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
@@ -3783,14 +3799,14 @@
 
 .cover-home .ss-lib-search-wrap input {
   width: 100%;
-  min-height: 40px;
-  padding: 0 14px 0 34px;
+  min-height: var(--control-h);
+  padding: 0 12px 0 34px;
   border: 1px solid var(--control-border);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--panel);
   color: var(--text);
   font: inherit;
-  font-size: 13.5px;
+  font-size: 13px;
 }
 
 .cover-home .ss-lib-search-wrap input:focus-visible,
@@ -3810,10 +3826,10 @@
 }
 
 .cover-home .ss-lib-sort-wrap select {
-  min-height: 40px;
-  padding: 0 12px;
+  min-height: var(--control-h);
+  padding: 0 10px;
   border: 1px solid var(--control-border);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--panel);
   color: var(--text);
   font: inherit;
@@ -3824,17 +3840,17 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .cover-home .ss-lib-filter-chips .ss-filter-pill {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  min-height: 34px;
-  padding: 0 12px;
+  min-height: var(--control-h-sm);
+  padding: 0 11px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-sm);
   background: var(--panel);
   color: var(--text-2);
   font: inherit;
@@ -3885,7 +3901,7 @@
 .cover-home .ss-lib-list {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(290px, 100%), 1fr));
-  gap: 14px;
+  gap: var(--layout-grid-gap);
   align-items: stretch;
 }
 
@@ -3895,9 +3911,9 @@
   justify-content: space-between;
   gap: 12px;
   min-width: 0;
-  padding: 14px 15px;
+  padding: var(--layout-card-pad);
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   background: var(--panel);
   box-shadow: var(--shadow-sm);
   transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease;
@@ -4263,10 +4279,6 @@
 
 /* Responsive Library & Full-screen Mobile Create Dialog (1024px, 768px, 375px) */
 @media (max-width: 768px) {
-  .cover-home .ss-library-page {
-    padding: 24px 16px 32px;
-  }
-
   .cover-home .ss-lib-list {
     grid-template-columns: 1fr;
   }
@@ -5091,11 +5103,6 @@
 }
 
 @media (max-width: 480px) {
-  .cover-home .ss-library-page {
-    padding: 28px 14px 20px;
-    gap: 16px;
-  }
-
   .cover-home .ss-lib-header {
     align-items: stretch;
   }

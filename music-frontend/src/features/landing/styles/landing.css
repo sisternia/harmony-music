@@ -3,12 +3,12 @@
    Strictly uses semantic design tokens from src/styles/theme.css — zero literal colors. */
 
 .lp-root {
-  --lp-serif: "Playfair Display", "Times New Roman", serif;
-  --lp-sans: "Be Vietnam Pro", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --lp-serif: var(--font-serif);
+  --lp-sans: var(--font-sans);
   --lp-max: 1140px;
-  --lp-radius-sm: 4px;
-  --lp-radius-md: 6px;
-  --lp-radius-lg: 10px;
+  --lp-radius-sm: var(--radius-xs);
+  --lp-radius-md: var(--radius-md);
+  --lp-radius-lg: var(--radius-lg);
   --lp-ease: cubic-bezier(0.22, 1, 0.36, 1);
 
   position: relative;
@@ -45,7 +45,7 @@
   width: 100%;
   max-width: var(--lp-max);
   margin: 0 auto;
-  padding: 0 clamp(16px, 2.8vw, 28px);
+  padding: 0 var(--layout-page-pad-x);
 }
 
 /* =========================================================

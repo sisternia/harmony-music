@@ -2,6 +2,7 @@
 
 import { useRef } from 'react';
 import '../../styles/fonts.css';
+import '../../styles/layout.css';
 import AuthDialog, { type AuthStep } from '../../features/auth/screen/AuthDialog';
 
 const STEP_TITLES: Record<AuthStep, string> = {
