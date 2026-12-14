@@ -211,7 +211,7 @@ export function ServerMaintenanceGate({ path }: { path: string }) {
     <div className="srv-maint-overlay" role="dialog" aria-modal="true" aria-labelledby="srv-maint-heading">
       <div className="srv-maint-ambient" aria-hidden="true">
         <div className="srv-maint-glow" />
-        <svg className="srv-maint-staff" viewBox="0 0 1440 280" fill="none" stroke="currentColor" strokeWidth="1.05">
+        <svg className="srv-maint-staff" viewBox="0 0 1440 280" fill="none" stroke="currentColor" strokeWidth="1">
           <path d="M0 78 Q 360 28, 720 78 T 1440 78" />
           <path d="M0 100 Q 360 50, 720 100 T 1440 100" />
           <path d="M0 122 Q 360 72, 720 122 T 1440 122" />
@@ -220,94 +220,84 @@ export function ServerMaintenanceGate({ path }: { path: string }) {
         </svg>
       </div>
 
-      <article className="srv-maint-stage">
-        {/* Left Editorial Motion Stage showcasing Vid Ha.mp4 */}
-        <div className="srv-maint-media">
-          <div className="srv-maint-media-bar">
-            <span className="srv-maint-brand-tag">HARMONY AURALIS</span>
-            <span className="srv-maint-eq-label">
-              <span className="srv-maint-eq" aria-hidden="true">
-                <i />
-                <i />
-                <i />
-              </span>
-              BẢO TRÌ HỆ THỐNG
-            </span>
-          </div>
-
-          <div className="srv-maint-video-wrap">
-            {videoFailed ? (
-              <div className="srv-maint-fallback">
-                <img src="/images/Logo_HA.png" alt="Harmony Auralis" className="srv-maint-logo" />
-              </div>
-            ) : (
-              <div className="srv-maint-video-frame">
-                <video
-                  ref={videoRef}
-                  className="srv-maint-video"
-                  src={MAINTENANCE_VIDEO_SRC}
-                  poster="/images/Logo_HA.png"
-                  autoPlay
-                  loop
-                  muted={videoMuted}
-                  playsInline
-                  preload="auto"
-                  aria-label="Hoạt họa biểu trưng Harmony Auralis"
-                  onError={() => setVideoFailed(true)}
-                />
-              </div>
-            )}
-          </div>
-
-          <div className="srv-maint-media-foot">
-            <span className="srv-maint-media-caption">Phòng thu Piano &amp; Chuyển soạn Bản nhạc</span>
-            {!videoFailed ? (
-              <button
-                type="button"
-                className="srv-maint-sound-btn"
-                onClick={() => setVideoMuted((prev) => !prev)}
-                aria-label={videoMuted ? "Bật âm thanh video" : "Tắt âm thanh video"}
-                aria-pressed={!videoMuted}
-              >
-                {videoMuted ? (
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <path d="M11 5L6 9H2v6h4l5 4V5z" />
-                    <line x1="22" y1="9" x2="16" y2="15" />
-                    <line x1="16" y1="9" x2="22" y2="15" />
-                  </svg>
-                ) : (
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <path d="M11 5L6 9H2v6h4l5 4V5z" />
-                    <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-                    <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
-                  </svg>
-                )}
-                <span>{videoMuted ? "Bật tiếng" : "Tắt tiếng"}</span>
-              </button>
-            ) : null}
-          </div>
+      {/* Minimal Top Architectural Header Bar */}
+      <header className="srv-maint-topbar">
+        <div className="srv-maint-topbar-brand">
+          <span className="srv-maint-brand-tag">HARMONY AURALIS</span>
+          <span className="srv-maint-brand-sep" aria-hidden="true">/</span>
+          <span className="srv-maint-brand-sub">Phòng thu Piano &amp; Chuyển soạn Bản nhạc</span>
         </div>
 
-        {/* Right Editorial Notice, Signed-in Account Status & Actions */}
-        <section className="srv-maint-content">
-          <div className="srv-maint-badge">
+        <div className="srv-maint-topbar-right">
+          <span className="srv-maint-badge">
             <span className="srv-maint-dot" aria-hidden="true" />
             <span>Đang tạm đóng bảo trì</span>
-          </div>
+          </span>
+          {!videoFailed ? (
+            <button
+              type="button"
+              className="srv-maint-sound-btn"
+              onClick={() => setVideoMuted((prev) => !prev)}
+              aria-label={videoMuted ? "Bật âm thanh video" : "Tắt âm thanh video"}
+              aria-pressed={!videoMuted}
+            >
+              {videoMuted ? (
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M11 5L6 9H2v6h4l5 4V5z" />
+                  <line x1="22" y1="9" x2="16" y2="15" />
+                  <line x1="16" y1="9" x2="22" y2="15" />
+                </svg>
+              ) : (
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M11 5L6 9H2v6h4l5 4V5z" />
+                  <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+                  <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+                </svg>
+              )}
+              <span>{videoMuted ? "Bật tiếng" : "Tắt tiếng"}</span>
+            </button>
+          ) : null}
+        </div>
+      </header>
 
-          <div className="srv-maint-copy">
-            <h1 id="srv-maint-heading">
-              Harmony Auralis <em>đang tạm đóng</em>
-            </h1>
-            <p className="srv-maint-msg">
-              {status.message ||
-                "Hệ thống Harmony Auralis đang tạm đóng để bảo trì và nâng cấp. Vui lòng quay lại sau!"}
-            </p>
-          </div>
+      {/* Open Full-Bleed Centerpiece Stage — Video Blends Seamlessly Into Canvas */}
+      <main className="srv-maint-main">
+        <div className="srv-maint-hero-media">
+          {videoFailed ? (
+            <img src="/images/Logo_HA.png" alt="Harmony Auralis" className="srv-maint-logo" />
+          ) : (
+            <video
+              ref={videoRef}
+              className="srv-maint-video"
+              src={MAINTENANCE_VIDEO_SRC}
+              poster="/images/Logo_HA.png"
+              autoPlay
+              loop
+              muted={videoMuted}
+              playsInline
+              preload="auto"
+              aria-label="Hoạt họa biểu trưng Harmony Auralis"
+              onError={() => setVideoFailed(true)}
+            />
+          )}
+        </div>
+
+        <div className="srv-maint-divider" aria-hidden="true" />
+
+        <section className="srv-maint-body">
+          <h1 id="srv-maint-heading">
+            Harmony Auralis <em>đang tạm đóng</em>
+          </h1>
+
+          <p className="srv-maint-msg">
+            {status.message ||
+              "Hệ thống Harmony Auralis đang tạm đóng để bảo trì và nâng cấp. Vui lòng quay lại sau!"}
+          </p>
 
           {status.estimated_reopen ? (
             <div className="srv-maint-eta">
               <span className="srv-maint-eta-label">Dự kiến mở lại</span>
+              <span className="srv-maint-eta-sep" aria-hidden="true">·</span>
               <strong>{status.estimated_reopen}</strong>
             </div>
           ) : null}
@@ -324,7 +314,7 @@ export function ServerMaintenanceGate({ path }: { path: string }) {
                 </div>
               </div>
               <p className="srv-maint-account-note">
-                Quyền truy cập Studio và Hồ sơ tạm ngưng trong lúc máy chủ bảo trì. Toàn bộ bản nhạc và dữ liệu của bạn vẫn được giữ an toàn — bạn có thể quay lại sau hoặc đăng xuất tại đây.
+                Quyền truy cập Studio và Hồ sơ tạm ngưng trong lúc bảo trì. Toàn bộ bản nhạc và dữ liệu của bạn vẫn được giữ an toàn — bạn có thể quay lại sau hoặc đăng xuất ngay tại đây.
               </p>
             </div>
           ) : null}
@@ -381,16 +371,27 @@ export function ServerMaintenanceGate({ path }: { path: string }) {
               </button>
             ) : null}
           </div>
-
-          <div className="srv-maint-foot" aria-live="polite">
-            {lastCheckNote ? (
-              <span className="srv-maint-check-note">{lastCheckNote}</span>
-            ) : (
-              <span>Tự động kiểm tra trạng thái mỗi 15 giây · Hệ thống sẽ tự mở lại khi hoàn tất.</span>
-            )}
-          </div>
         </section>
-      </article>
+      </main>
+
+      {/* Minimal Bottom Architectural Status Footer */}
+      <footer className="srv-maint-footer" aria-live="polite">
+        <div className="srv-maint-footer-note">
+          {lastCheckNote ? (
+            <span className="srv-maint-check-note">{lastCheckNote}</span>
+          ) : (
+            <span>Tự động kiểm tra trạng thái mỗi 15 giây · Hệ thống sẽ tự mở lại ngay khi hoàn tất.</span>
+          )}
+        </div>
+        <span className="srv-maint-eq-label">
+          <span className="srv-maint-eq" aria-hidden="true">
+            <i />
+            <i />
+            <i />
+          </span>
+          BẢO TRÌ HỆ THỐNG
+        </span>
+      </footer>
     </div>
   );
 }
