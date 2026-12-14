@@ -243,6 +243,7 @@ export function LandingPage() {
   const [activeLyricId, setActiveLyricId] = useState(1);
   const [yearlyBilling, setYearlyBilling] = useState(true);
   const [openFaq, setOpenFaq] = useState<number | null>(0);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   const isLoggedIn = Boolean(authUser?.access);
   const isAdmin = (authUser?.role || "").toUpperCase() === "ADMIN";
@@ -332,6 +333,7 @@ export function LandingPage() {
   );
 
   const scrollToSection = useCallback((id: string) => {
+    setMobileNavOpen(false);
     const host = rootRef.current;
     const target = host?.querySelector<HTMLElement>(`#${id}`);
     if (target) {
@@ -450,8 +452,34 @@ export function LandingPage() {
                 </button>
               </>
             )}
+            <button
+              type="button"
+              className={`lp-mobile-menu-btn ${mobileNavOpen ? "is-open" : ""}`}
+              onClick={() => setMobileNavOpen((v) => !v)}
+              aria-label={mobileNavOpen ? "Đóng mục lục trang" : "Mở mục lục trang"}
+              aria-expanded={mobileNavOpen}
+            >
+              {mobileNavOpen ? (
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                  <path d="M6 6l12 12M18 6 6 18" />
+                </svg>
+              ) : (
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                  <path d="M4 7h16M4 12h16M4 17h16" />
+                </svg>
+              )}
+            </button>
           </div>
         </div>
+        {mobileNavOpen && (
+          <nav className="lp-mobile-nav-panel" aria-label="Điều hướng di động">
+            <a href="#tinh-nang" onClick={(e) => { e.preventDefault(); scrollToSection("tinh-nang"); }}>Tính năng</a>
+            <a href="#quy-trinh" onClick={(e) => { e.preventDefault(); scrollToSection("quy-trinh"); }}>Quy trình</a>
+            <a href="#so-sanh" onClick={(e) => { e.preventDefault(); scrollToSection("so-sanh"); }}>So sánh</a>
+            <a href="#bang-gia" onClick={(e) => { e.preventDefault(); scrollToSection("bang-gia"); }}>Bảng giá</a>
+            <a href="#faq" onClick={(e) => { e.preventDefault(); scrollToSection("faq"); }}>Hỏi đáp</a>
+          </nav>
+        )}
         <div className="lp-scroll-progress" aria-hidden="true">
           <span style={{ transform: `scaleX(${scrollProgress})` }} />
         </div>

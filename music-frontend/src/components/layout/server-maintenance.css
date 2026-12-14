@@ -610,6 +610,31 @@
   }
 }
 
+@media (max-height: 500px) and (orientation: landscape) {
+  .srv-maint-topbar {
+    padding: 8px 16px;
+  }
+
+  .srv-maint-main {
+    padding: 10px 16px 14px;
+    gap: 10px;
+  }
+
+  .srv-maint-hero-media {
+    max-height: 155px;
+  }
+
+  .srv-maint-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
+  .srv-maint-btn {
+    width: auto;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .srv-maint-main,
   .srv-maint-dot,

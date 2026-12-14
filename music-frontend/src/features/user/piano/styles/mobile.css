@@ -42,13 +42,18 @@ html:has(.native-host), body:has(.native-host) { margin: 0; height: 100%; overfl
   .piano-page .bar.tool-bar > #recorder-app { display: none; }
 }
 @media (max-height: 500px) and (orientation: landscape) {
-  .piano-page.zoomed-keys .keyboard { height: 95px; }
-  .piano-page .piano-range-controls { padding: 2px 8px; }
-  .piano-page .piano-range-controls button { min-height: 28px; }
-  .piano-page .bar.tool-bar { min-height: 42px; padding-top: 3px; padding-bottom: 3px; }
-  .piano-page .piano-song-heading { padding-top: 3px; }
+  .piano-page.zoomed-keys .keyboard { height: clamp(92px, 34dvh, 132px); }
+  .piano-page:not(.zoomed-keys) .keyboard { height: 0; padding-bottom: max(76px, 11%); }
+  .piano-page .piano-range-controls { padding: 2px 8px; gap: 6px; }
+  .piano-page .piano-range-controls button { min-height: 28px; min-width: 30px; padding: 3px 8px; font-size: 11px; }
+  .piano-page .bar.tool-bar { min-height: 38px; padding: 3px 6px calc(3px + env(safe-area-inset-bottom)); gap: 4px; }
+  .piano-page .bar.tool-bar :is(button, label.volume-label) { width: 34px; min-width: 34px; height: 34px; min-height: 34px; }
+  .piano-page .bar.tool-bar .iconify { width: 18px; height: 18px; }
+  .piano-page .piano-song-heading { padding: 3px 10px 2px; }
+  .piano-page .piano-song-heading h2 { font-size: 13px; -webkit-line-clamp: 1; }
   .piano-page .piano-song-heading span, .piano-page .piano-song-heading small { display: none; }
   .piano-page .piano-score-navigation a { display: none; }
+  .piano-page .piano-song-transport { padding: 3px 8px; gap: 5px; }
 }
 
 /* Keep each control centered, with state markers inside its own cell. */

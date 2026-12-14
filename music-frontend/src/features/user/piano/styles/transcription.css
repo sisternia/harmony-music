@@ -761,12 +761,28 @@
   color: var(--danger);
 }
 @media (max-width: 680px) {
-  .piano-import-modal { width: min(430px, 100%); }
-  .piano-import { padding: 20px 16px 16px; }
-  .piano-song-heading { padding: 10px 12px 4px; }
+  .piano-import-modal {
+    width: min(430px, 100%);
+    max-height: calc(100dvh - 20px);
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .piano-import { padding: 18px 14px 14px; }
+  .piano-song-heading { padding: 8px 12px 4px; }
   .piano-song-heading h2 { font-size: 15px; }
   .piano-score-navigation { padding: 5px 12px; }
   .piano-song-transport { gap: 6px; padding: 7px 10px; }
-  .midi-sheet-toolbar { padding: 4px 12px; gap: 6px; }
+  .midi-sheet-toolbar { padding: 4px 12px; gap: 6px; flex-wrap: wrap; }
   .midi-sheet-scroll { padding: 4px 6px 12px; }
+  .coach-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .coach-drill-item { flex-wrap: wrap; gap: 6px; }
+  .coach-history-row { flex-wrap: wrap; gap: 4px 8px; }
+}
+
+@media (max-height: 500px) and (orientation: landscape) {
+  .piano-import-modal {
+    max-height: calc(100dvh - 16px);
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
 }

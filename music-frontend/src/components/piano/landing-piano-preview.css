@@ -355,19 +355,63 @@
 
 @media (max-width: 720px) {
   .piano-landing-preview .lpp-waterfall-stage {
-    height: 164px;
+    height: 146px;
   }
 
   .piano-landing-preview .keyboard {
-    height: 126px;
+    height: 118px;
+    touch-action: manipulation;
   }
 
   .piano-landing-preview .keyboard button {
-    font-size: 9.5px;
+    font-size: 9px;
+    touch-action: manipulation;
   }
 
   .piano-landing-preview .top-keys button {
     font-size: 8px;
+  }
+
+  .piano-landing-preview .lpp-head,
+  .piano-landing-preview .lpp-toolbar,
+  .piano-landing-preview .lpp-footer {
+    gap: 8px;
+  }
+}
+
+@media (max-width: 520px) {
+  .piano-landing-preview .lpp-mode-group {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .piano-landing-preview .lpp-mode-group button {
+    text-align: center;
+  }
+
+  .piano-landing-preview .lpp-open-full-btn {
+    width: 100%;
+    justify-content: center;
+  }
+}
+
+@media (max-height: 500px) and (orientation: landscape) {
+  .piano-landing-preview .lpp-waterfall-stage {
+    height: 104px;
+  }
+
+  .piano-landing-preview .keyboard {
+    height: 96px;
+    touch-action: manipulation;
+  }
+
+  .piano-landing-preview .lpp-head {
+    padding-bottom: 8px;
+  }
+
+  .piano-landing-preview .lpp-toolbar {
+    padding: 6px 0;
   }
 }
 

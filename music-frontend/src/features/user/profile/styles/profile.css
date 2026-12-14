@@ -88,6 +88,7 @@
   font-size: 13px;
   color: var(--text-2);
   line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 /* Inline Credit Summary (No card box, no stacked buttons) */
@@ -156,18 +157,28 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 12px;
   border-bottom: 1px solid var(--line);
+  min-width: 0;
 }
 
 .profile-tabs {
   display: flex;
   align-items: center;
   gap: 24px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.profile-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .profile-tab {
   position: relative;
+  flex: 0 0 auto;
   padding: 0 0 11px;
   border: 0;
   background: transparent;
@@ -1682,8 +1693,9 @@
 
 .pb-modal.pb-chk-modal {
   width: min(440px, 100%);
-  max-height: 92vh;
+  max-height: calc(100dvh - 24px);
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   border-radius: 20px;
   border: 1px solid var(--line);
   background: var(--panel);
@@ -1918,7 +1930,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 215px;
+  max-width: min(215px, 46vw);
 }
 
 .pb-copy-btn {
@@ -2124,7 +2136,28 @@
 
 @media (max-width: 680px) {
   .profile-shell {
-    padding: 16px 16px 32px;
+    padding: 14px 12px max(28px, env(safe-area-inset-bottom));
+    gap: 14px;
+  }
+  .profile-header {
+    gap: 12px;
+  }
+  .profile-avatar {
+    width: 44px;
+    height: 44px;
+    font-size: 17px;
+  }
+  .profile-identity-text h1 {
+    font-size: 18px;
+  }
+  .profile-tabs {
+    gap: 16px;
+    width: 100%;
+  }
+  .profile-tabs-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
   }
   .profile-setting-row {
     flex-direction: column;
@@ -2135,8 +2168,12 @@
     width: 100%;
     max-width: none;
   }
+  .profile-page :is(input, select, textarea) {
+    font-size: 16px;
+  }
   .profile-kpi-strip,
-  .profile-storage-grid {
+  .profile-storage-grid,
+  .pb-refund-grid {
     grid-template-columns: 1fr;
   }
   .profile-kpi {
@@ -2147,5 +2184,48 @@
   .profile-kpi:last-child {
     border-bottom: 0;
     padding-bottom: 0;
+  }
+  .pb-modal-backdrop {
+    padding: 10px;
+  }
+  .pb-modal.pb-chk-modal {
+    padding: 16px 14px 14px;
+    border-radius: 14px;
+    gap: 12px;
+  }
+  .pb-chk-qr-card img,
+  .pb-qr-sandbox {
+    width: min(180px, 60vw);
+    height: auto;
+  }
+}
+
+@media (max-width: 420px) {
+  .pb-chk-copy-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+  }
+  .pb-copy-line {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .pb-copy-line .pb-code {
+    max-width: 68vw;
+  }
+}
+
+@media (max-height: 500px) and (orientation: landscape) {
+  .profile-shell {
+    padding: 12px 16px 24px;
+    gap: 12px;
+  }
+  .pb-plans-grid,
+  .pb-refund-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pb-modal.pb-chk-modal {
+    max-height: calc(100dvh - 16px);
+    padding: 14px 16px;
   }
 }

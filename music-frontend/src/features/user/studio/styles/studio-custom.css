@@ -151,6 +151,7 @@
   right: 0;
   z-index: 40;
   min-width: 196px;
+  max-width: calc(100vw - 24px);
   padding: 5px;
   border-radius: 12px;
   background: var(--panel);
@@ -340,6 +341,101 @@
 @media (max-width: 820px) {
   .studio.studio-custom.is-expanded > .center {
     display: flex;
+  }
+
+  .studio-custom .song-head.studio-header-card {
+    padding: 9px 10px;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+
+  .studio-header-left {
+    flex: 1 1 100%;
+    gap: 8px;
+  }
+
+  .studio-custom .song-head.studio-header-card h1 {
+    font-size: 1.02rem;
+  }
+
+  .studio-custom .song-actions {
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .studio-custom .studio-mode-tabs {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .studio-custom .studio-mode-tabs button {
+    justify-content: center;
+    padding: 6px 8px;
+    font-size: 0.76rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .studio-custom .studio-create-toggle-btn {
+    display: none;
+  }
+
+  .studio-custom .studio-menu-wrap {
+    margin-left: auto;
+  }
+
+  .studio-custom .center.is-arrange-mode {
+    padding: 10px 12px 24px;
+  }
+
+  .studio-custom[data-tab="play"] .roll-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+    padding: 8px 10px;
+  }
+
+  .studio-custom .roll-mode-switch {
+    margin-left: 0;
+  }
+
+  .pre-toolbar,
+  .pre-inspector {
+    padding: 8px 10px;
+    gap: 6px 8px;
+  }
+
+  .td-export-wrap > .studio-menu-dropdown {
+    min-width: min(204px, calc(100vw - 24px));
+    right: 0;
+    left: auto;
+  }
+}
+
+@media (max-height: 500px) and (orientation: landscape) {
+  .studio.studio-custom {
+    grid-template-columns: 240px minmax(0, 1fr);
+  }
+
+  .studio.studio-custom.hide-left,
+  .studio.studio-custom.is-expanded {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .studio-custom .song-head.studio-header-card {
+    padding: 6px 10px;
+    gap: 6px 10px;
+    margin-bottom: 8px;
+  }
+
+  .studio-custom .song-head.studio-header-card h1 {
+    font-size: 0.96rem;
   }
 }
 

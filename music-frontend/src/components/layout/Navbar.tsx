@@ -45,10 +45,23 @@ export default function Navbar({ path, navigate, collapsed, onToggle, onAuth, pr
   const isSongscription = path === "/songscription" || path.startsWith("/songscription/");
   const isProfileRoute = path === "/profile" || path.startsWith("/profile/") || path === "/admin/account";
   const [authUser, setAuthUser] = useState<AuthUserSession | null>(() => loadAuthSession());
+  const [drawerPath, setDrawerPath] = useState<string | null>(null);
+  const mobileOpen = drawerPath === path;
+  const closeMobile = () => setDrawerPath(null);
+  const toggleMobile = () => setDrawerPath(prev => (prev === path ? null : path));
 
   useEffect(() => {
     return subscribeAuthSession(() => setAuthUser(loadAuthSession()));
   }, []);
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setDrawerPath(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mobileOpen]);
 
   const usageQuery = useQuery({
     queryKey: ["usage-me", authUser?.user_id ?? "guest"],
@@ -70,6 +83,7 @@ export default function Navbar({ path, navigate, collapsed, onToggle, onAuth, pr
     (authUser?.role || usageQuery.data?.user?.role || "").toUpperCase() === "ADMIN";
 
   const handleProfileClick = () => {
+    closeMobile();
     if (!authUser) {
       onAuth();
       return;
@@ -86,126 +100,231 @@ export default function Navbar({ path, navigate, collapsed, onToggle, onAuth, pr
   const isAdminJobs = path === "/admin/jobs";
   const isAdminContent = path === "/admin/content";
 
-  return <aside className="studio-sidebar" onClickCapture={playNavbarFeedback}>
-    <div className="studio-brand">
-      <img
-        src="/images/harmony-auralis-logo.png"
-        alt="Harmony Auralis"
-        style={{ cursor: "pointer" }}
-        title={isAdmin ? "Tổng quan quản trị" : "Về trang chủ Harmony Auralis"}
-        onClick={() => navigate(isAdmin ? "/admin" : "/")}
-      />
-      <button type="button" onClick={onToggle} aria-label={collapsed ? "Mở thanh bên" : "Thu gọn thanh bên"} aria-expanded={!collapsed}>◫</button>
-    </div>
+  const mobileSectionTitle = isAdmin
+    ? isAdminUsers
+      ? "Người dùng"
+      : isAdminJobs
+        ? "Tác vụ GPU"
+        : isAdminContent
+          ? "Nội dung & Chia sẻ"
+          : path === "/admin/account"
+            ? "Tài khoản"
+            : "Quản trị"
+    : isStudioHome
+      ? "Tạo bản nhạc mới"
+      : path === "/piano"
+        ? "Đàn Piano 88 phím"
+        : isSongscription
+          ? "Songscription"
+          : path === "/projects"
+            ? "Dự án"
+            : path.startsWith("/p/")
+              ? "Phòng thu"
+              : isProfileRoute
+                ? "Hồ sơ & Cài đặt"
+                : "Harmony Auralis";
 
-    {isAdmin ? (
-      <>
-        {!collapsed && <div className="studio-section-label">QUẢN TRỊ HỆ THỐNG</div>}
-        <nav className="studio-navigation" aria-label="Quản trị hệ thống">
-          <button
-            className={isAdminOverview ? "active" : ""}
-            aria-current={isAdminOverview ? "page" : undefined}
-            onClick={() => navigate("/admin")}
-          >
-            <b><OverviewMark /></b>
-            <span>Tổng quan</span>
-          </button>
-          <button
-            className={isAdminUsers ? "active" : ""}
-            aria-current={isAdminUsers ? "page" : undefined}
-            onClick={() => navigate("/admin/users")}
-          >
-            <b><UsersMark /></b>
-            <span>Người dùng</span>
-          </button>
-          <button
-            className={isAdminJobs ? "active" : ""}
-            aria-current={isAdminJobs ? "page" : undefined}
-            onClick={() => navigate("/admin/jobs")}
-          >
-            <b><JobsMark /></b>
-            <span>Tác vụ GPU</span>
-          </button>
-          <button
-            className={isAdminContent ? "active" : ""}
-            aria-current={isAdminContent ? "page" : undefined}
-            onClick={() => navigate("/admin/content")}
-          >
-            <b><ContentMark /></b>
-            <span>Nội dung &amp; Chia sẻ</span>
-          </button>
-        </nav>
-      </>
-    ) : (
-      <>
-        <nav className="studio-navigation" aria-label="Không gian âm nhạc">
-          <button className={isStudioHome ? "active" : ""} aria-current={isStudioHome ? "page" : undefined} onClick={() => navigate("/studio")}><b>＋</b><span>Tạo bản nhạc mới</span></button>
-          <button className={path === "/piano" ? "active" : ""} aria-current={path === "/piano" ? "page" : undefined} onClick={() => navigate("/piano")}><b><PianoMark /></b><span>Piano</span></button>
-          <button className={isSongscription ? "active" : ""} aria-current={isSongscription ? "page" : undefined} onClick={() => navigate("/songscription")}><b><SongscriptionMark /></b><span>Songscription</span></button>
-          <div className="studio-nav-divider" />
-          <button className={isProject ? "active" : ""} aria-current={isProject ? "page" : undefined} onClick={() => navigate("/projects")}><b>♫</b><span>Dự án</span><em>{projectList.length}</em></button>
-        </nav>
-        <div className="studio-recent">
-          <div className="studio-section-label">DỰ ÁN GẦN ĐÂY</div>
-          {projectList.slice(0, 5).map(project => <button key={project.id} onClick={() => navigate(`/p/${encodeURIComponent(project.id)}`)} title={project.title}><i>♫</i><span>{project.title}</span></button>)}
-          {!projectList.length && <p>Bản nhạc của bạn sẽ xuất hiện ở đây.</p>}
-        </div>
-      </>
-    )}
-
-    <div className="studio-sidebar-bottom">
-      {!collapsed && !isAdmin && (
+  return (
+    <>
+      <header className="studio-mobile-bar">
         <button
           type="button"
-          className="studio-landing-link"
-          onClick={() => navigate("/")}
-          title="Về trang chủ giới thiệu dịch vụ Harmony Auralis"
+          className={`studio-mobile-menu-btn ${mobileOpen ? "is-open" : ""}`}
+          onClick={toggleMobile}
+          aria-label={mobileOpen ? "Đóng menu điều hướng" : "Mở menu điều hướng"}
+          aria-expanded={mobileOpen}
         >
-          <span>Trang giới thiệu</span>
-          <span aria-hidden="true">↗</span>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+            <path d="M4 7h16M4 12h16M4 17h16" />
+          </svg>
         </button>
-      )}
-      {!collapsed && configQuery.data && (
-        <div
-          className={`studio-compliance-pill ${commercialSafe ? "is-commercial" : "is-research"}`}
-          title={
-            complianceLabel ||
-            (commercialSafe
-              ? "Commercial-Safe: chỉ dùng mã nguồn & trọng số hợp pháp thương mại"
-              : "Research Prototype: bao gồm trọng số nghiên cứu CC BY-NC 4.0")
-          }
-        >
-          <span className="studio-compliance-dot" aria-hidden="true" />
-          <span>{commercialSafe ? "Chế độ Thương mại" : "Bản thử nghiệm"}</span>
+
+        <div className="studio-mobile-bar-center">
+          <button
+            type="button"
+            className="studio-mobile-brand-btn"
+            onClick={() => {
+              closeMobile();
+              if (isAdmin) {
+                navigate("/admin");
+              } else {
+                navigate("/");
+              }
+            }}
+            aria-label="Harmony Auralis"
+          >
+            <img src="/images/harmony-auralis-logo.png" alt="Harmony Auralis" />
+          </button>
+          <span className="studio-mobile-bar-sep" aria-hidden="true">/</span>
+          <span className="studio-mobile-bar-title">{mobileSectionTitle}</span>
         </div>
+
+        <button
+          type="button"
+          className={`studio-mobile-account-btn ${isProfileRoute ? "active" : ""}`}
+          onClick={handleProfileClick}
+          aria-label={authUser ? "Mở hồ sơ tài khoản" : "Đăng nhập"}
+        >
+          <span className="studio-mobile-avatar">{avatarChar}</span>
+          {authUser ? (
+            !isAdmin && creditsBalance != null ? (
+              <span className="studio-mobile-credit">{creditsBalance} cr</span>
+            ) : null
+          ) : (
+            <span className="studio-mobile-login-label">Đăng nhập</span>
+          )}
+        </button>
+      </header>
+
+      {mobileOpen && (
+        <div
+          className="studio-mobile-backdrop"
+          aria-hidden="true"
+          onClick={closeMobile}
+        />
       )}
-      <button
-        className={`studio-profile ${isProfileRoute ? "active" : ""}`}
-        aria-current={isProfileRoute ? "page" : undefined}
-        onClick={handleProfileClick}
-        title={
-          authUser
-            ? isAdmin
-              ? `${authUser.email} · Tài khoản Quản trị & Cài đặt`
-              : `${authUser.email} · Hồ sơ, Credit & Cài đặt`
-            : "Đăng nhập / Đăng ký"
-        }
-      >
-        <span className="studio-avatar">{avatarChar}</span>
-        <span>
-          {authUser ? authUser.email.split("@")[0] : "Đăng nhập"}
-          <small>
-            {authUser
-              ? isAdmin
-                ? "Quản trị viên"
-                : creditsBalance != null
-                  ? `${creditsBalance} credit`
-                  : (planName || "Hồ sơ & Cài đặt")
-              : "Tạo tài khoản miễn phí"}
-          </small>
-        </span>
-        <b>{authUser ? "⚙" : "⌄"}</b>
-      </button>
-    </div>
-  </aside>;
+
+      <aside className={`studio-sidebar ${mobileOpen ? "mobile-open" : ""}`} onClickCapture={playNavbarFeedback}>
+        <div className="studio-brand">
+          <img
+            src="/images/harmony-auralis-logo.png"
+            alt="Harmony Auralis"
+            style={{ cursor: "pointer" }}
+            title={isAdmin ? "Tổng quan quản trị" : "Về trang chủ Harmony Auralis"}
+            onClick={() => {
+              closeMobile();
+              navigate(isAdmin ? "/admin" : "/");
+            }}
+          />
+          <button
+            type="button"
+            className="studio-collapse-btn"
+            onClick={onToggle}
+            aria-label={collapsed ? "Mở thanh bên" : "Thu gọn thanh bên"}
+            aria-expanded={!collapsed}
+          >
+            ◫
+          </button>
+          <button
+            type="button"
+            className="studio-drawer-close"
+            onClick={closeMobile}
+            aria-label="Đóng menu điều hướng"
+          >
+            ✕
+          </button>
+        </div>
+
+        {isAdmin ? (
+          <>
+            {!collapsed && <div className="studio-section-label">QUẢN TRỊ HỆ THỐNG</div>}
+            <nav className="studio-navigation" aria-label="Quản trị hệ thống">
+              <button
+                className={isAdminOverview ? "active" : ""}
+                aria-current={isAdminOverview ? "page" : undefined}
+                onClick={() => { closeMobile(); navigate("/admin"); }}
+              >
+                <b><OverviewMark /></b>
+                <span>Tổng quan</span>
+              </button>
+              <button
+                className={isAdminUsers ? "active" : ""}
+                aria-current={isAdminUsers ? "page" : undefined}
+                onClick={() => { closeMobile(); navigate("/admin/users"); }}
+              >
+                <b><UsersMark /></b>
+                <span>Người dùng</span>
+              </button>
+              <button
+                className={isAdminJobs ? "active" : ""}
+                aria-current={isAdminJobs ? "page" : undefined}
+                onClick={() => { closeMobile(); navigate("/admin/jobs"); }}
+              >
+                <b><JobsMark /></b>
+                <span>Tác vụ GPU</span>
+              </button>
+              <button
+                className={isAdminContent ? "active" : ""}
+                aria-current={isAdminContent ? "page" : undefined}
+                onClick={() => { closeMobile(); navigate("/admin/content"); }}
+              >
+                <b><ContentMark /></b>
+                <span>Nội dung &amp; Chia sẻ</span>
+              </button>
+            </nav>
+          </>
+        ) : (
+          <>
+            <nav className="studio-navigation" aria-label="Không gian âm nhạc">
+              <button className={isStudioHome ? "active" : ""} aria-current={isStudioHome ? "page" : undefined} onClick={() => { closeMobile(); navigate("/studio"); }}><b>＋</b><span>Tạo bản nhạc mới</span></button>
+              <button className={path === "/piano" ? "active" : ""} aria-current={path === "/piano" ? "page" : undefined} onClick={() => { closeMobile(); navigate("/piano"); }}><b><PianoMark /></b><span>Piano</span></button>
+              <button className={isSongscription ? "active" : ""} aria-current={isSongscription ? "page" : undefined} onClick={() => { closeMobile(); navigate("/songscription"); }}><b><SongscriptionMark /></b><span>Songscription</span></button>
+              <div className="studio-nav-divider" />
+              <button className={isProject ? "active" : ""} aria-current={isProject ? "page" : undefined} onClick={() => { closeMobile(); navigate("/projects"); }}><b>♫</b><span>Dự án</span><em>{projectList.length}</em></button>
+            </nav>
+            <div className="studio-recent">
+              <div className="studio-section-label">DỰ ÁN GẦN ĐÂY</div>
+              {projectList.slice(0, 5).map(project => <button key={project.id} onClick={() => { closeMobile(); navigate(`/p/${encodeURIComponent(project.id)}`); }} title={project.title}><i>♫</i><span>{project.title}</span></button>)}
+              {!projectList.length && <p>Bản nhạc của bạn sẽ xuất hiện ở đây.</p>}
+            </div>
+          </>
+        )}
+
+        <div className="studio-sidebar-bottom">
+          {!collapsed && !isAdmin && (
+            <button
+              type="button"
+              className="studio-landing-link"
+              onClick={() => { closeMobile(); navigate("/"); }}
+              title="Về trang chủ giới thiệu dịch vụ Harmony Auralis"
+            >
+              <span>Trang giới thiệu</span>
+              <span aria-hidden="true">↗</span>
+            </button>
+          )}
+          {!collapsed && configQuery.data && (
+            <div
+              className={`studio-compliance-pill ${commercialSafe ? "is-commercial" : "is-research"}`}
+              title={
+                complianceLabel ||
+                (commercialSafe
+                  ? "Commercial-Safe: chỉ dùng mã nguồn & trọng số hợp pháp thương mại"
+                  : "Research Prototype: bao gồm trọng số nghiên cứu CC BY-NC 4.0")
+              }
+            >
+              <span className="studio-compliance-dot" aria-hidden="true" />
+              <span>{commercialSafe ? "Chế độ Thương mại" : "Bản thử nghiệm"}</span>
+            </div>
+          )}
+          <button
+            className={`studio-profile ${isProfileRoute ? "active" : ""}`}
+            aria-current={isProfileRoute ? "page" : undefined}
+            onClick={handleProfileClick}
+            title={
+              authUser
+                ? isAdmin
+                  ? `${authUser.email} · Tài khoản Quản trị & Cài đặt`
+                  : `${authUser.email} · Hồ sơ, Credit & Cài đặt`
+                : "Đăng nhập / Đăng ký"
+            }
+          >
+            <span className="studio-avatar">{avatarChar}</span>
+            <span>
+              {authUser ? authUser.email.split("@")[0] : "Đăng nhập"}
+              <small>
+                {authUser
+                  ? isAdmin
+                    ? "Quản trị viên"
+                    : creditsBalance != null
+                      ? `${creditsBalance} credit`
+                      : (planName || "Hồ sơ & Cài đặt")
+                  : "Tạo tài khoản miễn phí"}
+              </small>
+            </span>
+            <b>{authUser ? "⚙" : "⌄"}</b>
+          </button>
+        </div>
+      </aside>
+    </>
+  );
 }

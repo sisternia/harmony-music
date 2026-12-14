@@ -298,3 +298,9 @@
   }
 }
 
+@media (max-height: 500px) and (orientation: landscape) {
+  .admin-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+

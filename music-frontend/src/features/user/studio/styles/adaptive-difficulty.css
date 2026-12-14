@@ -783,3 +783,58 @@
   font-size: 0.84rem;
   font-weight: 600;
 }
+
+@media (max-width: 680px) {
+  .adaptive-topbar {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+
+  .adaptive-topbar-left,
+  .adaptive-topbar-right {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .adaptive-source-select,
+  .adaptive-name-input {
+    width: 100%;
+    max-width: 100%;
+    font-size: 16px;
+  }
+
+  .adaptive-config-panel {
+    padding: 11px 12px;
+    gap: 12px;
+  }
+
+  .adaptive-hand-grid {
+    gap: 6px;
+  }
+
+  .adaptive-hand-btn {
+    padding: 6px 4px;
+  }
+
+  .adaptive-card {
+    padding: 12px;
+  }
+
+  .adaptive-finger-bars {
+    gap: 4px;
+  }
+
+  .adaptive-finger-bar {
+    width: 11px;
+  }
+}
+
+@media (max-height: 500px) and (orientation: landscape) {
+  .adaptive-levels {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .adaptive-config-panel {
+    padding: 10px 12px;
+  }
+}

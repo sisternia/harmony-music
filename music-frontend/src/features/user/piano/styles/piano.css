@@ -1504,6 +1504,7 @@ F=G=A=B=126546 units     C=D=E=124096 units
   display: inline-flex;
   align-items: center;
   gap: 10px;
+  max-width: calc(100% - 20px);
   padding: 8px 14px;
   border-radius: 10px;
   border: 1px solid var(--line-strong);
@@ -1630,4 +1631,17 @@ F=G=A=B=126546 units     C=D=E=124096 units
 }
 .piano-page .keyboard .top-keys button[data-note*="#"][data-target="L"] {
   background: var(--piano-left);
+}
+
+@media (max-width: 680px), (max-height: 500px) and (orientation: landscape) {
+  .piano-midi-popover {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    bottom: max(58px, calc(env(safe-area-inset-bottom) + 52px));
+    width: auto;
+    max-width: 360px;
+    margin: 0 auto;
+    z-index: 2100;
+  }
 }

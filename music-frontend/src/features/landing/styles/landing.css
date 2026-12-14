@@ -15,7 +15,7 @@
   width: 100%;
   height: 100%;
   overflow-y: auto;
-  overflow-x: hidden;
+  overflow-x: clip;
   scroll-behavior: smooth;
   background: var(--bg);
   color: var(--text);
@@ -288,6 +288,31 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+}
+
+.lp-mobile-menu-btn {
+  display: none;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  place-items: center;
+  padding: 0;
+  border-radius: var(--lp-radius-md);
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  color: var(--text);
+  touch-action: manipulation;
+}
+
+.lp-mobile-menu-btn.is-open {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.lp-mobile-nav-panel {
+  display: none;
 }
 
 .lp-account-link {
@@ -1362,6 +1387,7 @@
   border-top: 2px solid var(--text);
   border-bottom: 1px solid var(--line-strong);
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .lp-compare {
@@ -1890,8 +1916,117 @@
     display: none;
   }
 
-  .lp-stage-chrome {
+  .lp-nav-inner {
+    gap: 8px;
+    min-height: 52px;
+  }
+
+  .lp-brand img {
+    height: 30px;
+  }
+
+  .lp-nav-actions {
+    gap: 6px;
+  }
+
+  .lp-nav-actions .lp-btn {
+    min-height: 34px;
+    padding: 0 10px;
+    font-size: 0.78rem;
+  }
+
+  .lp-account-link {
+    min-height: 34px;
+    padding: 0 8px 0 5px;
+    font-size: 0.78rem;
+  }
+
+  .lp-account-link span:not(.lp-account-avatar) {
+    max-width: 82px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .lp-mobile-menu-btn {
+    display: inline-grid;
+  }
+
+  .lp-mobile-nav-panel {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    padding: 10px 16px 12px;
+    border-top: 1px solid var(--line);
+    background: var(--panel);
+    box-shadow: var(--shadow-sm);
+  }
+
+  .lp-mobile-nav-panel a {
+    display: inline-flex;
+    align-items: center;
     justify-content: center;
+    min-height: 34px;
+    padding: 4px 8px;
+    border-radius: var(--lp-radius-sm);
+    border: 1px solid var(--line);
+    background: var(--panel-2);
+    color: var(--text);
+    font-size: 0.8rem;
+    font-weight: 600;
+    text-decoration: none;
+  }
+
+  .lp-hero {
+    padding: 20px 0 26px;
+  }
+
+  .lp-hero-title {
+    font-size: clamp(1.75rem, 7.6vw, 2.3rem);
+  }
+
+  .lp-stage-chrome {
+    justify-content: flex-start;
+    padding: 8px 10px;
+  }
+
+  .lp-stage-tabs {
+    display: flex;
+    flex-wrap: nowrap;
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .lp-stage-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .lp-stage-tabs button {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    padding: 6px 11px;
+  }
+
+  .lp-stage-body {
+    padding: 12px;
+  }
+
+  .lp-level-tabs {
+    width: 100%;
+  }
+
+  .lp-level-tabs button {
+    flex: 1 1 auto;
+    text-align: center;
+  }
+
+  .lp-compare th,
+  .lp-compare td {
+    padding: 9px 10px;
+    font-size: 0.8rem;
   }
 
   .lp-mini-keyboard {
@@ -1904,6 +2039,79 @@
 
   .lp-footer-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 440px) {
+  .lp-container {
+    padding: 0 12px;
+  }
+
+  .lp-brand img {
+    height: 26px;
+  }
+
+  .lp-account-link span:not(.lp-account-avatar) {
+    display: none;
+  }
+
+  .lp-account-link {
+    padding: 0 4px;
+  }
+
+  .lp-nav-actions .lp-btn-ghost {
+    padding: 0 7px;
+  }
+
+  .lp-hero-ctas {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .lp-hero-ctas .lp-btn {
+    width: 100%;
+  }
+
+  .lp-mobile-nav-panel {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-height: 500px) and (orientation: landscape) {
+  .lp-nav-inner {
+    min-height: 44px;
+  }
+
+  .lp-brand img {
+    height: 26px;
+  }
+
+  .lp-hero {
+    padding: 14px 0 22px;
+  }
+
+  .lp-hero-title {
+    font-size: clamp(1.6rem, 4vw, 2.2rem);
+    margin-bottom: 8px;
+  }
+
+  .lp-hero-sub {
+    margin-bottom: 14px;
+    font-size: 0.88rem;
+  }
+
+  .lp-metrics-ledger {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    margin-bottom: 18px;
+  }
+
+  .lp-metric-col {
+    padding: 8px 10px;
+    border-bottom: 0;
+  }
+
+  .lp-metric-col:nth-child(2) {
+    border-right: 1px solid var(--line);
   }
 }
 

@@ -647,7 +647,7 @@
 
 .cover-home .studio-project-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(270px, 100%), 1fr));
   gap: 14px;
 }
 
@@ -790,77 +790,244 @@
   }
 }
 
+.cover-home .studio-mobile-bar,
+.cover-home .studio-mobile-backdrop,
+.cover-home .studio-drawer-close {
+  display: none;
+}
+
 .cover-home .studio-mobile-menu-btn {
-  display: none;
+  display: inline-grid;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-2);
+  color: var(--text);
+  touch-action: manipulation;
+  transition: background .15s ease, border-color .15s ease;
 }
 
-.cover-home .studio-mobile-backdrop {
-  display: none;
+.cover-home .studio-mobile-menu-btn:hover {
+  background: var(--hover-bg);
+  border-color: var(--line-strong);
 }
 
-@media (max-width: 900px) {
-  .cover-home .studio-sidebar {
-    flex-basis: 64px;
-    width: 64px;
+.cover-home .studio-mobile-bar-center {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.cover-home .studio-mobile-brand-btn {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.cover-home .studio-mobile-brand-btn img {
+  height: 28px;
+  width: auto;
+  display: block;
+  object-fit: contain;
+}
+
+.cover-home .studio-mobile-bar-sep {
+  color: var(--text-3);
+  font-size: 13px;
+  flex-shrink: 0;
+}
+
+.cover-home .studio-mobile-bar-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.cover-home .studio-mobile-account-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 8px 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  flex-shrink: 0;
+  white-space: nowrap;
+  touch-action: manipulation;
+}
+
+.cover-home .studio-mobile-account-btn.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.cover-home .studio-mobile-avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 11.5px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.cover-home .studio-mobile-credit,
+.cover-home .studio-mobile-login-label {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 860px), (max-height: 500px) and (orientation: landscape) {
+  .auralis-workspace.cover-home,
+  .app.project-app {
+    flex-direction: column;
   }
 
-  .cover-home .studio-brand {
-    gap: 0;
-    padding: 0 6px 22px;
+  .cover-home .studio-mobile-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex: 0 0 auto;
+    width: 100%;
+    min-height: calc(48px + env(safe-area-inset-top));
+    padding: env(safe-area-inset-top) max(10px, env(safe-area-inset-right)) 0 max(10px, env(safe-area-inset-left));
+    border-bottom: 1px solid var(--line);
+    background: var(--panel);
+    z-index: 90;
   }
 
-  .cover-home .studio-brand img {
-    opacity: 0;
-    max-width: 0;
-    pointer-events: none;
+  .cover-home .studio-main,
+  .project-app .app-content {
+    flex: 1 1 auto;
+    width: 100%;
+    height: auto;
+    min-width: 0;
+    min-height: 0;
   }
 
-  .cover-home .studio-brand button {
-    margin-left: 0;
+  .cover-home .studio-mobile-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 2190;
+    display: block;
+    background: var(--overlay);
+    backdrop-filter: blur(2px);
   }
 
-  .cover-home .studio-navigation button>span {
-    opacity: 0;
-    max-width: 0;
-    pointer-events: none;
+  .cover-home .studio-sidebar,
+  .cover-home.sidebar-collapsed .studio-sidebar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    z-index: 2200;
+    flex: none;
+    width: min(276px, 84vw);
+    padding: max(14px, env(safe-area-inset-top)) 12px max(14px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+    overflow-y: auto;
+    transform: translateX(-106%);
+    box-shadow: var(--shadow-lg);
+    transition: transform .22s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .cover-home .studio-sidebar.mobile-open,
+  .cover-home.sidebar-collapsed .studio-sidebar.mobile-open {
+    transform: translateX(0);
+  }
+
+  .cover-home .studio-collapse-btn {
+    display: none;
+  }
+
+  .cover-home .studio-drawer-close {
+    display: grid;
+    flex: 0 0 34px;
+    width: 34px;
+    height: 34px;
+    margin-left: auto;
+    place-items: center;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--panel);
+    color: var(--text);
+    font-size: 16px;
+    line-height: 1;
+  }
+
+  .cover-home .studio-brand,
+  .cover-home.sidebar-collapsed .studio-brand {
+    gap: 8px;
+    padding: 0 4px 14px;
+    min-height: 54px;
+  }
+
+  .cover-home .studio-brand img,
+  .cover-home.sidebar-collapsed .studio-brand img {
+    opacity: 1;
+    width: 146px;
+    height: 44px;
+    max-width: 158px;
+    pointer-events: auto;
+  }
+
+  .cover-home .studio-navigation button>span,
+  .cover-home.sidebar-collapsed .studio-navigation button>span {
+    opacity: 1;
+    max-width: 185px;
+    pointer-events: auto;
   }
 
   .cover-home .studio-navigation button em,
-  .cover-home .studio-profile b {
-    opacity: 0;
-    width: 0;
-    margin: 0;
-    overflow: hidden;
-    pointer-events: none;
+  .cover-home .studio-profile b,
+  .cover-home.sidebar-collapsed .studio-navigation button em,
+  .cover-home.sidebar-collapsed .studio-profile b {
+    opacity: 1;
+    width: auto;
+    margin-left: auto;
+    overflow: visible;
+    pointer-events: auto;
   }
 
-  .cover-home .studio-recent {
-    opacity: 0;
-    max-height: 0;
-    padding-top: 0;
-    padding-bottom: 0;
-    overflow: hidden;
-    pointer-events: none;
+  .cover-home .studio-recent,
+  .cover-home.sidebar-collapsed .studio-recent {
+    opacity: 1;
+    max-height: 40dvh;
+    padding: 14px 4px;
+    overflow-y: auto;
+    pointer-events: auto;
   }
 
-  .cover-home .studio-profile>span:not(.studio-avatar) {
-    opacity: 0;
-    max-width: 0;
-    pointer-events: none;
-  }
-
-  .cover-home .studio-lang-row {
-    flex-direction: column;
-    gap: 4px;
-  }
-
-  .cover-home .studio-lang-row button {
-    padding: 4px 2px;
-    font-size: 11px;
+  .cover-home .studio-profile>span:not(.studio-avatar),
+  .cover-home.sidebar-collapsed .studio-profile>span:not(.studio-avatar) {
+    opacity: 1;
+    max-width: 175px;
+    pointer-events: auto;
   }
 
   .cover-home .studio-new {
-    padding: 18px 16px;
+    padding: 16px 14px max(16px, env(safe-area-inset-bottom));
   }
 
   .cover-home .studio-topline>span:last-child,
@@ -869,130 +1036,108 @@
   }
 
   .cover-home .studio-welcome {
-    margin-top: 18px;
+    margin-top: 8px;
   }
 
   .cover-home .studio-notes-decoration {
-    opacity: .35;
-  }
-}
-
-@media (max-width: 640px) {
-  .cover-home .studio-mobile-menu-btn {
-    position: fixed;
-    top: max(10px, env(safe-area-inset-top));
-    left: 10px;
-    z-index: 95;
-    display: grid;
-    width: 40px;
-    height: 40px;
-    place-items: center;
-    padding: 0;
-    border: 1px solid var(--line-strong);
-    border-radius: 11px;
-    background: var(--panel);
-    color: var(--text);
-    font-size: 19px;
-    line-height: 1;
-    box-shadow: var(--shadow-sm);
-    touch-action: manipulation;
-  }
-
-  .cover-home .studio-mobile-menu-btn.is-open {
-    opacity: 0;
-    pointer-events: none;
-  }
-
-  .cover-home .studio-mobile-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 96;
-    display: block;
-    background: var(--overlay);
-    backdrop-filter: blur(2px);
-  }
-
-  .cover-home .studio-sidebar {
-    position: fixed;
-    top: 0;
-    left: 0;
-    bottom: 0;
-    z-index: 98;
-    flex: none;
-    width: min(264px, 84vw);
-    transform: translateX(-104%);
-    box-shadow: var(--shadow-lg);
-    transition: transform .22s cubic-bezier(0.22, 1, 0.36, 1);
-  }
-
-  .cover-home .studio-sidebar.mobile-open {
-    transform: translateX(0);
-  }
-
-  .cover-home .studio-sidebar.mobile-open .studio-brand {
-    gap: 8px;
-    padding: 0 6px 18px;
-  }
-
-  .cover-home .studio-sidebar.mobile-open .studio-brand img {
-    opacity: 1;
-    max-width: 158px;
-    pointer-events: auto;
-  }
-
-  .cover-home .studio-sidebar.mobile-open .studio-brand button {
-    margin-left: auto;
-  }
-
-  .cover-home .studio-sidebar.mobile-open .studio-navigation button>span {
-    opacity: 1;
-    max-width: 180px;
-    pointer-events: auto;
-  }
-
-  .cover-home .studio-sidebar.mobile-open .studio-navigation button em,
-  .cover-home .studio-sidebar.mobile-open .studio-profile b {
-    opacity: 1;
-    width: auto;
-    margin-left: auto;
-    overflow: visible;
-    pointer-events: auto;
-  }
-
-  .cover-home .studio-sidebar.mobile-open .studio-recent {
-    opacity: 1;
-    max-height: 44vh;
-    padding: 18px 5px;
-    overflow: auto;
-    pointer-events: auto;
-  }
-
-  .cover-home .studio-sidebar.mobile-open .studio-profile>span:not(.studio-avatar) {
-    opacity: 1;
-    max-width: 170px;
-    pointer-events: auto;
-  }
-
-  .cover-home .studio-sidebar.mobile-open .studio-lang-row {
-    flex-direction: row;
-    gap: 6px;
-  }
-
-  .cover-home .studio-sidebar.mobile-open .studio-lang-row button {
-    padding: 6px 8px;
-    font-size: 12px;
-  }
-
-  .cover-home .studio-new {
-    padding-top: 56px;
+    display: none;
   }
 
   .cover-home .studio-projects {
-    padding-top: 62px;
+    padding: 18px 14px max(24px, env(safe-area-inset-bottom));
   }
 
-  .cover-home .songscription-studio {
-    padding-top: 62px;
+  .cover-home .studio-projects-actions input,
+  .cover-home .upload-title,
+  .cover-home .youtube-field input {
+    font-size: 16px;
+  }
+
+  .cover-home .studio-import-stage {
+    min-height: 0;
+  }
+
+  .cover-home .transcription-entry {
+    padding: 14px;
+    border-radius: 16px;
+  }
+}
+
+@media (max-height: 500px) and (orientation: landscape) {
+  .cover-home .studio-mobile-bar {
+    min-height: calc(40px + env(safe-area-inset-top));
+    padding-top: env(safe-area-inset-top);
+  }
+
+  .cover-home .studio-mobile-menu-btn {
+    width: 32px;
+    height: 32px;
+    flex-basis: 32px;
+  }
+
+  .cover-home .studio-mobile-brand-btn img {
+    height: 22px;
+  }
+
+  .cover-home .studio-mobile-account-btn {
+    height: 30px;
+  }
+
+  .cover-home .studio-new {
+    padding: 10px 16px 14px;
+  }
+
+  .cover-home .studio-topline {
+    display: none;
+  }
+
+  .cover-home .studio-welcome {
+    margin-top: 2px;
+  }
+
+  .cover-home .studio-welcome img {
+    width: 118px;
+    height: 38px;
+    margin-bottom: 2px;
+  }
+
+  .cover-home .studio-welcome h1 {
+    font-size: 22px;
+    margin: 4px 0;
+  }
+
+  .cover-home .studio-welcome h1 em {
+    font-size: 24px;
+  }
+
+  .cover-home .studio-welcome p {
+    font-size: 13px;
+    margin-bottom: 10px;
+  }
+
+  .cover-home .studio-brand,
+  .cover-home.sidebar-collapsed .studio-brand {
+    min-height: 44px;
+    padding-bottom: 8px;
+  }
+}
+
+@media (max-width: 420px) {
+  .cover-home .studio-mobile-brand-btn img {
+    height: 24px;
+  }
+
+  .cover-home .studio-mobile-bar-sep,
+  .cover-home .studio-mobile-bar-title {
+    font-size: 12.5px;
+  }
+
+  .cover-home .studio-mobile-login-label {
+    display: none;
+  }
+
+  .cover-home .studio-mobile-account-btn {
+    padding: 0 5px;
   }
 }
 
@@ -1003,19 +1148,15 @@
   }
 
   .cover-home .studio-welcome h1 {
-    font-size: 28px;
+    font-size: 26px;
   }
 
   .cover-home .studio-welcome h1 em {
-    font-size: 30px;
+    font-size: 28px;
   }
 
   .cover-home .studio-welcome p {
-    max-width: 320px;
-  }
-
-  .cover-home .studio-notes-decoration {
-    display: none;
+    max-width: min(320px, 100%);
   }
 
   .cover-home .studio-process {
@@ -3743,7 +3884,7 @@
 
 .cover-home .ss-lib-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(290px, 100%), 1fr));
   gap: 14px;
   align-items: stretch;
 }
@@ -4541,6 +4682,12 @@
   pointer-events: none;
   overflow: hidden;
   z-index: -1;
+}
+
+.ss-bg-dock .studio-mobile-bar,
+.ss-bg-dock .studio-sidebar,
+.ss-bg-dock .studio-mobile-backdrop {
+  display: none !important;
 }
 
 .ss-bg-mini-player {
@@ -5364,7 +5511,7 @@
 }
 
 .cover-home .ss-export-menu {
-  min-width: 290px;
+  min-width: min(290px, calc(100vw - 24px));
 }
 
 .cover-home .ss-export-policy-box {

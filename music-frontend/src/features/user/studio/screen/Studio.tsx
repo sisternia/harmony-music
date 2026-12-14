@@ -309,26 +309,28 @@ export function Studio({ pid, config, navigate }: { pid: string; config: Config;
   return (
     <>
       {/* 携帯だけに出る切り替え (広い画面では styles.css が .tabs を隠す) */}
-      <nav className="tabs" role="tablist" aria-label={t.viewSwitch}>
-        {(
-          [
-            ["create", t.tabCreate],
-            ["play", t.tabPlay],
-            ["detail", t.tabDetail],
-          ] as [Tab, string][]
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            role="tab"
-            aria-selected={tab === id}
-            className={tab === id ? "on" : ""}
-            onClick={() => setTab(id)}
-          >
-            {label}
-            {id === "play" && takes.length > 0 && <span className="count">{takes.length}</span>}
-          </button>
-        ))}
-      </nav>
+      {centerView === "piano" && (
+        <nav className="tabs" role="tablist" aria-label={t.viewSwitch}>
+          {(
+            [
+              ["create", t.tabCreate],
+              ["play", t.tabPlay],
+              ["detail", t.tabDetail],
+            ] as [Tab, string][]
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              role="tab"
+              aria-selected={tab === id}
+              className={tab === id ? "on" : ""}
+              onClick={() => setTab(id)}
+            >
+              {label}
+              {id === "play" && takes.length > 0 && <span className="count">{takes.length}</span>}
+            </button>
+          ))}
+        </nav>
+      )}
       <div
         className={`studio studio-custom ${centerView !== "piano" ? "is-expanded" : ""} ${
           !showCreatePanel ? "hide-left" : ""
@@ -386,7 +388,10 @@ export function Studio({ pid, config, navigate }: { pid: string; config: Config;
                   aria-selected={centerView === "arrange"}
                   className={centerView === "arrange" ? "on" : ""}
                   disabled={!data.source && doneTakes.length === 0}
-                  onClick={() => setCenterView("arrange")}
+                  onClick={() => {
+                    setCenterView("arrange");
+                    setTab("play");
+                  }}
                 >
                   4 Trình độ &amp; Ngón tay
                 </button>
@@ -396,8 +401,14 @@ export function Studio({ pid, config, navigate }: { pid: string; config: Config;
                 <>
                   <button
                     type="button"
-                    className={`btn small ${showCreatePanel ? "" : "primary"}`}
-                    onClick={() => setCreateOpen(!showCreatePanel)}
+                    className={`btn small studio-create-toggle-btn ${showCreatePanel ? "" : "primary"}`}
+                    onClick={() => {
+                      if (isPhone()) {
+                        setTab(tab === "create" ? "play" : "create");
+                      } else {
+                        setCreateOpen(!showCreatePanel);
+                      }
+                    }}
                   >
                     <Icon name="plus" size={14} /> {showCreatePanel ? "Đóng tạo phối" : "Tạo phối mới"}
                   </button>

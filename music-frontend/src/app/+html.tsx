@@ -13,7 +13,7 @@ export default function Root({ children }: { children: ReactNode }) {
         <meta charSet="utf-8" />
         <title>Harmony Auralis</title>
         <meta httpEquiv="X-UA-Compatible" content="IE=edge" />
-        <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no" />
+        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, shrink-to-fit=no" />
         <meta name="theme-color" content={colors.background} />
         <link rel="icon" type="image/png" sizes="64x64" href="/images/favicon.png?v=ha3" />
         <link rel="icon" type="image/png" sizes="192x192" href="/images/favicon-192.png?v=ha3" />
@@ -41,4 +41,4 @@ export default function Root({ children }: { children: ReactNode }) {
   );
 }
 
-const shellBackground = `html { color-scheme: light; } body { background-color: ${colors.background}; }`;
+const shellBackground = `html { color-scheme: light; max-width: 100%; overflow-x: clip; } body { background-color: ${colors.background}; max-width: 100%; overflow-x: clip; overscroll-behavior-x: none; }`;
