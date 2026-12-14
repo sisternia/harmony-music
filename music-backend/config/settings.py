@@ -1,5 +1,6 @@
 from datetime import timedelta
 from pathlib import Path
+from urllib.parse import unquote, urlparse
 from decouple import config
 
 # =========================
@@ -129,7 +130,21 @@ WSGI_APPLICATION = "config.wsgi.application"
 # DATABASE
 # =========================
 
-if config("DB_NAME", default=""):
+_database_url = config("DATABASE_URL", default="").strip()
+if _database_url.startswith(("postgres://", "postgresql://")):
+    _parsed_db = urlparse(_database_url)
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.postgresql",
+            "NAME": unquote((_parsed_db.path or "").lstrip("/")),
+            "USER": unquote(_parsed_db.username or ""),
+            "PASSWORD": unquote(_parsed_db.password or ""),
+            "HOST": _parsed_db.hostname or "localhost",
+            "PORT": str(_parsed_db.port or 5432),
+            "CONN_MAX_AGE": config("DB_CONN_MAX_AGE", default=60, cast=int),
+        }
+    }
+elif config("DB_NAME", default=""):
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.postgresql",
@@ -138,6 +153,7 @@ if config("DB_NAME", default=""):
             "PASSWORD": config("DB_PASSWORD", default=""),
             "HOST": config("DB_HOST", default="localhost"),
             "PORT": config("DB_PORT", default="5432"),
+            "CONN_MAX_AGE": config("DB_CONN_MAX_AGE", default=60, cast=int),
         }
     }
 else:

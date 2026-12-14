@@ -12,6 +12,7 @@ Routes are modularized by domain under `cover_studio.routers`:
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import os
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -67,9 +68,28 @@ from .storage import MediaStorage
 from .youtube import download_youtube_audio  # noqa: F401 - patchable entrypoint for tests
 
 
-def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None = None) -> FastAPI:
+def create_app(
+    root: str | Path,
+    engine: Engine,
+    *,
+    storage: MediaStorage | None = None,
+    database_url: str | None = None,
+    redis_url: str | None = None,
+    embedded_worker: bool | None = None,
+    worker_concurrency: int | None = None,
+    keep_queued_on_shutdown: bool | None = None,
+) -> FastAPI:
     validate_security_config()
-    ctx = AppContext(root, engine, storage=storage)
+    ctx = AppContext(
+        root,
+        engine,
+        storage=storage,
+        database_url=database_url,
+        redis_url=redis_url,
+        embedded_worker=embedded_worker,
+        worker_concurrency=worker_concurrency,
+        keep_queued_on_shutdown=keep_queued_on_shutdown,
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -133,6 +153,9 @@ def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None
         allow_headers=["*"],
     )
     app.state.context = ctx
+    app.state.db = ctx.db
+    app.state.metadata = ctx.metadata
+    app.state.job_store = ctx.job_store
     app.state.runner = ctx.runner
     app.state.engine = ctx.engine
     app.state.usage = ctx.usage
@@ -165,3 +188,30 @@ def create_app(root: str | Path, engine: Engine, *, storage: MediaStorage | None
         return FileResponse(frontend_dist / "index.html", headers={"Cache-Control": "no-cache"})
 
     return app
+
+
+def create_app_from_env() -> FastAPI:
+    """ASGI app factory for multi-worker Uvicorn (`uvicorn --factory cover_studio.app:create_app_from_env`)."""
+    from piano_ar.hub import HF_REPOS
+
+    from .engine import REPO_ROOT, TsumugiSetup, find_models, find_score_models
+
+    def _opt_dir(env_name: str, default: Path | None) -> Path | None:
+        raw = os.environ.get(env_name)
+        if raw is None:
+            return default
+        raw = raw.strip()
+        return Path(raw).resolve() if raw else None
+
+    root = Path(os.environ.get("COVER_STUDIO_ROOT") or (REPO_ROOT / "music-backend" / "projects")).resolve()
+    pretrained_dir = _opt_dir("COVER_STUDIO_PRETRAINED_DIR", None)
+    checkpoints_dir = _opt_dir("COVER_STUDIO_CHECKPOINTS_DIR", None)
+    hub_raw = os.environ.get("COVER_STUDIO_HUB_REPOS", "").strip()
+    hub_repos = [r.strip() for r in hub_raw.split(",") if r.strip()] if hub_raw else list(HF_REPOS)
+    device = os.environ.get("COVER_STUDIO_DEVICE", "cpu").strip() or "cpu"
+
+    models = find_models(pretrained_dir, checkpoints_dir, hub_repos)
+    score_models = find_score_models(pretrained_dir, checkpoints_dir, hub_repos)
+    tsumugi = TsumugiSetup.detect(None, None, None)
+    engine = Engine(models, device, tsumugi, None, None, score_models)
+    return create_app(root, engine)

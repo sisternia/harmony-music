@@ -21,6 +21,7 @@ import secrets
 import sqlite3
 import subprocess
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,7 @@ from fastapi import HTTPException
 
 from .auth_guard import AuthUser
 from .billing_mailer import get_billing_mailer_status, send_billing_notification
+from .db import DBConnection, Database
 from .payos_client import (
     bin_to_bank_name,
     cancel_payos_payment_link,
@@ -465,16 +467,32 @@ DEFAULT_MAINTENANCE_MESSAGE = (
 
 
 class UsageStore:
-    """Thread-safe SQLite store for user credit wallets and GPU usage telemetry."""
+    """Thread-safe PostgreSQL / SQLite store for user credit wallets and GPU usage telemetry."""
 
-    def __init__(self, root: str | Path) -> None:
-        self.db_path = Path(root).resolve() / ".usage.db"
+    def __init__(
+        self,
+        root: str | Path,
+        *,
+        db: Database | None = None,
+        database_url: str | None = None,
+    ) -> None:
+        self.root = Path(root).resolve()
+        self.db_path = self.root / ".usage.db"
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self.db = db if db is not None else Database(sqlite_path=self.db_path, database_url=database_url)
+        self._owns_db = db is None
         self._lock = threading.RLock()
         self._pending_notices: list[dict[str, Any]] = []
         self._server_status_cache: dict[str, Any] | None = None
+        self._server_status_cache_ts: float = 0.0
         self._locked_users_cache: dict[int, dict[str, Any]] | None = None
+        self._locked_users_cache_ts: float = 0.0
+        self._cache_ttl_sec: float = 2.0 if self.db.is_postgres else 60.0
         self._init_schema()
+
+    def close(self) -> None:
+        if self._owns_db:
+            self.db.close()
 
     def _flush_notices(self) -> None:
         with self._lock:
@@ -494,47 +512,45 @@ class UsageStore:
             )
 
     @contextmanager
-    def _connect(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(str(self.db_path), timeout=15.0)
-        conn.row_factory = sqlite3.Row
-        try:
-            with conn:
-                yield conn
-        finally:
-            conn.close()
+    def _connect(self) -> Iterator[DBConnection]:
+        with self.db.connect() as conn:
+            yield conn
 
     def _init_schema(self) -> None:
         with self._lock, self._connect() as conn:
+            pk_id = "BIGSERIAL PRIMARY KEY" if conn.is_postgres else "INTEGER PRIMARY KEY AUTOINCREMENT"
+            bigint = "BIGINT" if conn.is_postgres else "INTEGER"
+            real = "DOUBLE PRECISION" if conn.is_postgres else "REAL"
             conn.executescript(
-                """
+                f"""
                 CREATE TABLE IF NOT EXISTS user_wallets (
-                    user_id INTEGER PRIMARY KEY,
+                    user_id {bigint} PRIMARY KEY,
                     email TEXT NOT NULL DEFAULT '',
                     plan TEXT NOT NULL DEFAULT 'free',
                     plan_expires_at TEXT,
-                    credits_balance INTEGER NOT NULL DEFAULT 50,
-                    credits_used INTEGER NOT NULL DEFAULT 0,
+                    credits_balance {bigint} NOT NULL DEFAULT 50,
+                    credits_used {bigint} NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
 
                 CREATE TABLE IF NOT EXISTS gpu_usage_logs (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    id {pk_id},
                     job_id TEXT NOT NULL UNIQUE,
-                    user_id INTEGER,
+                    user_id {bigint},
                     user_email TEXT NOT NULL DEFAULT '',
                     job_kind TEXT NOT NULL,
                     project_id TEXT NOT NULL DEFAULT '',
                     compute_backend TEXT NOT NULL DEFAULT 'local-cpu',
                     status TEXT NOT NULL DEFAULT 'queued',
-                    credits_charged INTEGER NOT NULL DEFAULT 0,
-                    credits_refunded INTEGER NOT NULL DEFAULT 0,
+                    credits_charged {bigint} NOT NULL DEFAULT 0,
+                    credits_refunded {bigint} NOT NULL DEFAULT 0,
                     started_at TEXT,
                     finished_at TEXT,
-                    duration_sec REAL NOT NULL DEFAULT 0.0,
-                    audio_duration_sec REAL NOT NULL DEFAULT 0.0,
+                    duration_sec {real} NOT NULL DEFAULT 0.0,
+                    audio_duration_sec {real} NOT NULL DEFAULT 0.0,
                     duration_tier INTEGER NOT NULL DEFAULT 1,
-                    estimated_cost_usd REAL NOT NULL DEFAULT 0.0,
+                    estimated_cost_usd {real} NOT NULL DEFAULT 0.0,
                     error TEXT,
                     created_at TEXT NOT NULL
                 );
@@ -544,19 +560,19 @@ class UsageStore:
 
                 CREATE TABLE IF NOT EXISTS payment_orders (
                     order_code TEXT PRIMARY KEY,
-                    user_id INTEGER NOT NULL,
+                    user_id {bigint} NOT NULL,
                     user_email TEXT NOT NULL DEFAULT '',
                     sku TEXT NOT NULL,
                     item_kind TEXT NOT NULL DEFAULT 'pack',
                     title TEXT NOT NULL,
                     plan_grant TEXT,
-                    credits_grant INTEGER NOT NULL,
-                    amount_vnd INTEGER NOT NULL,
+                    credits_grant {bigint} NOT NULL,
+                    amount_vnd {bigint} NOT NULL,
                     provider TEXT NOT NULL DEFAULT 'vietqr',
                     status TEXT NOT NULL DEFAULT 'pending',
                     transfer_content TEXT NOT NULL,
                     qr_url TEXT NOT NULL DEFAULT '',
-                    payos_order_code INTEGER,
+                    payos_order_code {bigint},
                     payment_link_id TEXT NOT NULL DEFAULT '',
                     checkout_url TEXT NOT NULL DEFAULT '',
                     qr_code TEXT NOT NULL DEFAULT '',
@@ -573,13 +589,13 @@ class UsageStore:
                 CREATE INDEX IF NOT EXISTS idx_orders_status ON payment_orders(status, created_at DESC);
 
                 CREATE TABLE IF NOT EXISTS wallet_transactions (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    user_id INTEGER NOT NULL,
+                    id {pk_id},
+                    user_id {bigint} NOT NULL,
                     user_email TEXT NOT NULL DEFAULT '',
                     tx_type TEXT NOT NULL,
-                    credits_delta INTEGER NOT NULL,
-                    balance_after INTEGER NOT NULL,
-                    amount_vnd INTEGER NOT NULL DEFAULT 0,
+                    credits_delta {bigint} NOT NULL,
+                    balance_after {bigint} NOT NULL,
+                    amount_vnd {bigint} NOT NULL DEFAULT 0,
                     reference_id TEXT NOT NULL DEFAULT '',
                     note TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL
@@ -589,25 +605,25 @@ class UsageStore:
                 CREATE INDEX IF NOT EXISTS idx_wallet_tx_created ON wallet_transactions(created_at DESC, id DESC);
 
                 CREATE TABLE IF NOT EXISTS refund_requests (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    id {pk_id},
                     order_code TEXT NOT NULL,
-                    user_id INTEGER NOT NULL,
+                    user_id {bigint} NOT NULL,
                     user_email TEXT NOT NULL DEFAULT '',
                     order_title TEXT NOT NULL DEFAULT '',
                     item_kind TEXT NOT NULL DEFAULT 'pack',
                     plan_grant TEXT,
-                    amount_vnd INTEGER NOT NULL,
-                    credits_grant INTEGER NOT NULL,
+                    amount_vnd {bigint} NOT NULL,
+                    credits_grant {bigint} NOT NULL,
                     reason TEXT NOT NULL DEFAULT '',
                     bank_name TEXT NOT NULL DEFAULT '',
                     bank_account_no TEXT NOT NULL DEFAULT '',
                     bank_account_name TEXT NOT NULL DEFAULT '',
                     status TEXT NOT NULL DEFAULT 'pending',
-                    admin_id INTEGER,
+                    admin_id {bigint},
                     admin_email TEXT NOT NULL DEFAULT '',
                     admin_note TEXT NOT NULL DEFAULT '',
                     refund_tx_ref TEXT NOT NULL DEFAULT '',
-                    credits_reclaimed INTEGER NOT NULL DEFAULT 0,
+                    credits_reclaimed {bigint} NOT NULL DEFAULT 0,
                     plan_reverted_to TEXT,
                     created_at TEXT NOT NULL,
                     reviewed_at TEXT
@@ -618,24 +634,24 @@ class UsageStore:
                 CREATE INDEX IF NOT EXISTS idx_refunds_status ON refund_requests(status, created_at DESC);
 
                 CREATE TABLE IF NOT EXISTS practice_sessions (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    user_id INTEGER,
+                    id {pk_id},
+                    user_id {bigint},
                     user_email TEXT NOT NULL DEFAULT '',
                     project_id TEXT NOT NULL DEFAULT '',
                     take_id TEXT NOT NULL DEFAULT '',
                     song_title TEXT NOT NULL DEFAULT '',
                     mode TEXT NOT NULL DEFAULT 'wait',
                     practice_hand TEXT NOT NULL DEFAULT 'both',
-                    speed REAL NOT NULL DEFAULT 1.0,
+                    speed {real} NOT NULL DEFAULT 1.0,
                     score_total INTEGER NOT NULL DEFAULT 0,
-                    pitch_accuracy REAL NOT NULL DEFAULT 0.0,
-                    timing_accuracy REAL NOT NULL DEFAULT 0.0,
-                    avg_timing_ms REAL NOT NULL DEFAULT 0.0,
+                    pitch_accuracy {real} NOT NULL DEFAULT 0.0,
+                    timing_accuracy {real} NOT NULL DEFAULT 0.0,
+                    avg_timing_ms {real} NOT NULL DEFAULT 0.0,
                     hits INTEGER NOT NULL DEFAULT 0,
                     misses INTEGER NOT NULL DEFAULT 0,
                     extra_notes INTEGER NOT NULL DEFAULT 0,
                     max_streak INTEGER NOT NULL DEFAULT 0,
-                    duration_sec REAL NOT NULL DEFAULT 0.0,
+                    duration_sec {real} NOT NULL DEFAULT 0.0,
                     weak_spots_json TEXT NOT NULL DEFAULT '[]',
                     created_at TEXT NOT NULL
                 );
@@ -647,15 +663,15 @@ class UsageStore:
                     token TEXT PRIMARY KEY,
                     project_id TEXT NOT NULL,
                     take_id TEXT NOT NULL,
-                    owner_id INTEGER,
+                    owner_id {bigint},
                     owner_email TEXT NOT NULL DEFAULT '',
                     title TEXT NOT NULL DEFAULT '',
                     subtitle TEXT NOT NULL DEFAULT '',
                     difficulty_level TEXT,
-                    difficulty_score REAL,
+                    difficulty_score {real},
                     ergonomic_score INTEGER,
                     hand_size TEXT NOT NULL DEFAULT 'medium',
-                    views INTEGER NOT NULL DEFAULT 0,
+                    views {bigint} NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL
                 );
 
@@ -671,25 +687,25 @@ class UsageStore:
                 );
 
                 CREATE TABLE IF NOT EXISTS locked_users (
-                    user_id INTEGER PRIMARY KEY,
+                    user_id {bigint} PRIMARY KEY,
                     reason TEXT NOT NULL DEFAULT '',
                     locked_at TEXT NOT NULL,
                     locked_by TEXT NOT NULL DEFAULT ''
                 );
                 """
             )
-            # Safe schema upgrade for existing SQLite databases created before P1-02 / PayOS v2 / Plan Expiry
-            w_cols = {r["name"] for r in conn.execute("PRAGMA table_info(user_wallets)").fetchall()}
+            # Safe schema upgrade for existing databases created before P1-02 / PayOS v2 / Plan Expiry
+            w_cols = conn.table_columns("user_wallets")
             if "plan_expires_at" not in w_cols:
                 conn.execute("ALTER TABLE user_wallets ADD COLUMN plan_expires_at TEXT")
-            cols = {r["name"] for r in conn.execute("PRAGMA table_info(gpu_usage_logs)").fetchall()}
+            cols = conn.table_columns("gpu_usage_logs")
             if "audio_duration_sec" not in cols:
-                conn.execute("ALTER TABLE gpu_usage_logs ADD COLUMN audio_duration_sec REAL NOT NULL DEFAULT 0.0")
+                conn.execute(f"ALTER TABLE gpu_usage_logs ADD COLUMN audio_duration_sec {real} NOT NULL DEFAULT 0.0")
             if "duration_tier" not in cols:
                 conn.execute("ALTER TABLE gpu_usage_logs ADD COLUMN duration_tier INTEGER NOT NULL DEFAULT 1")
-            ord_cols = {r["name"] for r in conn.execute("PRAGMA table_info(payment_orders)").fetchall()}
+            ord_cols = conn.table_columns("payment_orders")
             for col_name, col_ddl in (
-                ("payos_order_code", "INTEGER"),
+                ("payos_order_code", bigint),
                 ("payment_link_id", "TEXT NOT NULL DEFAULT ''"),
                 ("checkout_url", "TEXT NOT NULL DEFAULT ''"),
                 ("qr_code", "TEXT NOT NULL DEFAULT ''"),
@@ -705,7 +721,7 @@ class UsageStore:
 
     def _append_tx_conn(
         self,
-        conn: sqlite3.Connection,
+        conn: DBConnection,
         *,
         user_id: int,
         email: str,
@@ -718,7 +734,7 @@ class UsageStore:
         created_at: str | None = None,
     ) -> dict[str, Any]:
         ts = created_at or _utc_now()
-        cur = conn.execute(
+        tx_id = conn.insert_returning_id(
             """
             INSERT INTO wallet_transactions (
                 user_id, user_email, tx_type, credits_delta, balance_after,
@@ -737,7 +753,7 @@ class UsageStore:
                 ts,
             ),
         )
-        row = conn.execute("SELECT * FROM wallet_transactions WHERE id = ?", (cur.lastrowid,)).fetchone()
+        row = conn.execute("SELECT * FROM wallet_transactions WHERE id = ?", (tx_id,)).fetchone()
         return dict(row)
 
     def _ensure_wallet_conn(self, conn: sqlite3.Connection, user: AuthUser) -> dict[str, Any]:
@@ -910,10 +926,22 @@ class UsageStore:
 
             conn.execute(
                 """
-                INSERT OR REPLACE INTO gpu_usage_logs (
+                INSERT INTO gpu_usage_logs (
                     job_id, user_id, user_email, job_kind, project_id, compute_backend,
                     status, credits_charged, credits_refunded, audio_duration_sec, duration_tier, created_at
                 ) VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, 0, ?, ?, ?)
+                ON CONFLICT(job_id) DO UPDATE SET
+                    user_id = excluded.user_id,
+                    user_email = excluded.user_email,
+                    job_kind = excluded.job_kind,
+                    project_id = excluded.project_id,
+                    compute_backend = excluded.compute_backend,
+                    status = excluded.status,
+                    credits_charged = excluded.credits_charged,
+                    credits_refunded = excluded.credits_refunded,
+                    audio_duration_sec = excluded.audio_duration_sec,
+                    duration_tier = excluded.duration_tier,
+                    created_at = excluded.created_at
                 """,
                 (job_id, uid, email, job_kind, project_id, compute_backend, charged, dur_val, tier, now),
             )
@@ -1659,7 +1687,7 @@ class UsageStore:
             if dup is not None:
                 raise HTTPException(409, "Đơn hàng này đang có yêu cầu hoàn tiền chờ Quản trị viên xử lý.")
 
-            cur = conn.execute(
+            ref_id = conn.insert_returning_id(
                 """
                 INSERT INTO refund_requests (
                     order_code, user_id, user_email, order_title, item_kind, plan_grant,
@@ -1683,7 +1711,7 @@ class UsageStore:
                     now,
                 ),
             )
-            ref_row = conn.execute("SELECT * FROM refund_requests WHERE id = ?", (cur.lastrowid,)).fetchone()
+            ref_row = conn.execute("SELECT * FROM refund_requests WHERE id = ?", (ref_id,)).fetchone()
             w_row = conn.execute("SELECT * FROM user_wallets WHERE user_id = ?", (int(ord_row["user_id"]),)).fetchone()
             ord_dict = self._serialize_order(dict(ord_row))
             ref_dict = self._enrich_refund_row(dict(ref_row), w_row)
@@ -1899,7 +1927,7 @@ class UsageStore:
             )
             ref_id = int(refund_row["id"])
         else:
-            cur_ref = conn.execute(
+            ref_id = conn.insert_returning_id(
                 """
                 INSERT INTO refund_requests (
                     order_code, user_id, user_email, order_title, item_kind, plan_grant,
@@ -1928,7 +1956,6 @@ class UsageStore:
                     now,
                 ),
             )
-            ref_id = int(cur_ref.lastrowid)
 
         ord_after = conn.execute("SELECT * FROM payment_orders WHERE order_code = ?", (code,)).fetchone()
         w_after = conn.execute("SELECT * FROM user_wallets WHERE user_id = ?", (uid,)).fetchone()
@@ -2385,7 +2412,7 @@ class UsageStore:
         norm_hand = practice_hand if practice_hand in ("both", "R", "L") else "both"
         spots_json = json.dumps(list(weak_spots or [])[:5], ensure_ascii=False)
         with self._lock, self._connect() as conn:
-            cur = conn.execute(
+            session_id = conn.insert_returning_id(
                 """
                 INSERT INTO practice_sessions (
                     user_id, user_email, project_id, take_id, song_title, mode, practice_hand,
@@ -2415,7 +2442,7 @@ class UsageStore:
                     now,
                 ),
             )
-            row = conn.execute("SELECT * FROM practice_sessions WHERE id = ?", (cur.lastrowid,)).fetchone()
+            row = conn.execute("SELECT * FROM practice_sessions WHERE id = ?", (session_id,)).fetchone()
             return self._serialize_practice_row(dict(row))
 
     @staticmethod
@@ -2593,7 +2620,11 @@ class UsageStore:
     def get_server_status(self) -> dict[str, Any]:
         """Return persistent server open/close (maintenance mode) status."""
         with self._lock:
-            if self._server_status_cache is not None:
+            now_mono = time.monotonic()
+            if (
+                self._server_status_cache is not None
+                and (now_mono - self._server_status_cache_ts) < self._cache_ttl_sec
+            ):
                 return dict(self._server_status_cache)
             with self._connect() as conn:
                 row = conn.execute(
@@ -2620,77 +2651,8 @@ class UsageStore:
                     "updated_by": str(row["updated_by"] or "").strip(),
                 }
             self._server_status_cache = status
+            self._server_status_cache_ts = now_mono
             return dict(status)
-
-    def _load_locked_users_locked(self) -> dict[int, dict[str, Any]]:
-        if self._locked_users_cache is not None:
-            return self._locked_users_cache
-        with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT user_id, reason, locked_at, locked_by FROM locked_users"
-            ).fetchall()
-        cache_map: dict[int, dict[str, Any]] = {}
-        for r in rows:
-            cache_map[int(r["user_id"])] = {
-                "user_id": int(r["user_id"]),
-                "locked": True,
-                "reason": str(r["reason"] or "").strip(),
-                "locked_at": r["locked_at"],
-                "locked_by": str(r["locked_by"] or "").strip(),
-            }
-        self._locked_users_cache = cache_map
-        return cache_map
-
-    def is_user_locked(self, user_id: int) -> dict[str, Any] | None:
-        with self._lock:
-            entry = self._load_locked_users_locked().get(int(user_id))
-            return dict(entry) if entry is not None else None
-
-    def set_user_locked(
-        self,
-        *,
-        user_id: int,
-        locked: bool,
-        reason: str = "",
-        updated_by: str = "",
-    ) -> dict[str, Any]:
-        uid = int(user_id)
-        now = _utc_now()
-        clean_reason = str(reason or "").strip()[:240]
-        actor = str(updated_by or "").strip()[:160]
-        with self._lock:
-            cache_map = self._load_locked_users_locked()
-            with self._connect() as conn:
-                if locked:
-                    conn.execute(
-                        """
-                        INSERT INTO locked_users (user_id, reason, locked_at, locked_by)
-                        VALUES (?, ?, ?, ?)
-                        ON CONFLICT(user_id) DO UPDATE SET
-                            reason = excluded.reason,
-                            locked_at = excluded.locked_at,
-                            locked_by = excluded.locked_by
-                        """,
-                        (uid, clean_reason, now, actor),
-                    )
-                    entry = {
-                        "user_id": uid,
-                        "locked": True,
-                        "reason": clean_reason,
-                        "locked_at": now,
-                        "locked_by": actor,
-                    }
-                    cache_map[uid] = entry
-                    return dict(entry)
-                conn.execute("DELETE FROM locked_users WHERE user_id = ?", (uid,))
-                cache_map.pop(uid, None)
-                return {
-                    "user_id": uid,
-                    "locked": False,
-                    "reason": "",
-                    "locked_at": None,
-                    "locked_by": actor,
-                }
 
     def set_server_status(
         self,
@@ -2740,10 +2702,15 @@ class UsageStore:
                 "updated_by": actor,
             }
             self._server_status_cache = status
+            self._server_status_cache_ts = time.monotonic()
             return dict(status)
 
     def _load_locked_users_locked(self) -> dict[int, dict[str, Any]]:
-        if self._locked_users_cache is not None:
+        now_mono = time.monotonic()
+        if (
+            self._locked_users_cache is not None
+            and (now_mono - self._locked_users_cache_ts) < self._cache_ttl_sec
+        ):
             return self._locked_users_cache
         with self._connect() as conn:
             rows = conn.execute(
@@ -2759,6 +2726,7 @@ class UsageStore:
                 "locked_by": str(r["locked_by"] or "").strip(),
             }
         self._locked_users_cache = cache_map
+        self._locked_users_cache_ts = now_mono
         return cache_map
 
     def is_user_locked(self, user_id: int) -> dict[str, Any] | None:
@@ -2801,9 +2769,11 @@ class UsageStore:
                         "locked_by": actor,
                     }
                     cache_map[uid] = entry
+                    self._locked_users_cache_ts = time.monotonic()
                     return dict(entry)
                 conn.execute("DELETE FROM locked_users WHERE user_id = ?", (uid,))
                 cache_map.pop(uid, None)
+                self._locked_users_cache_ts = time.monotonic()
                 return {
                     "user_id": uid,
                     "locked": False,

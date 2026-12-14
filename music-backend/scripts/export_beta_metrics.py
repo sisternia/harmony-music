@@ -81,13 +81,36 @@ def sus_grade(score: float | None) -> str:
     return "D/F (Cần cải thiện gấp)"
 
 
-def read_usage_metrics(usage_db: Path) -> dict[str, Any]:
-    if not usage_db.is_file():
-        raise FileNotFoundError(f"Usage DB not found: {usage_db}")
+def _open_metrics_db(sqlite_path: Path | None, database_url: str | None):
+    """Open either a PostgreSQL URL (via cover_studio.db) or read-only SQLite file."""
+    if database_url and database_url.strip():
+        apps_dir = Path(__file__).resolve().parents[1] / "apps"
+        import sys
 
-    conn = sqlite3.connect(f"file:{usage_db}?mode=ro", uri=True)
+        if str(apps_dir) not in sys.path:
+            sys.path.insert(0, str(apps_dir))
+        from cover_studio.db import Database
+
+        db = Database(database_url=database_url.strip())
+        return db, None
+
+    if sqlite_path is None or not sqlite_path.is_file():
+        raise FileNotFoundError(f"Usage DB not found: {sqlite_path}")
+    conn = sqlite3.connect(f"file:{sqlite_path}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
-    try:
+    return None, conn
+
+
+def _conn_table_exists(conn: Any, table: str) -> bool:
+    if hasattr(conn, "table_exists"):
+        return bool(conn.table_exists(table))
+    return _table_exists(conn, table)
+
+
+def read_usage_metrics(usage_db: Path | None, *, database_url: str | None = None) -> dict[str, Any]:
+    pg_db, raw_sq = _open_metrics_db(usage_db, database_url)
+
+    def _collect(conn: Any) -> dict[str, Any]:
         data: dict[str, Any] = {
             "wallets": {"total": 0, "by_plan": {}, "total_credits_used": 0, "total_credits_balance": 0},
             "jobs": {
@@ -127,7 +150,7 @@ def read_usage_metrics(usage_db: Path) -> dict[str, Any]:
             },
         }
 
-        if _table_exists(conn, "user_wallets"):
+        if _conn_table_exists(conn, "user_wallets"):
             rows = conn.execute("SELECT plan, credits_balance, credits_used FROM user_wallets").fetchall()
             plan_counts = Counter((r["plan"] or "free").lower() for r in rows)
             data["wallets"] = {
@@ -137,7 +160,7 @@ def read_usage_metrics(usage_db: Path) -> dict[str, Any]:
                 "total_credits_balance": sum(int(r["credits_balance"] or 0) for r in rows),
             }
 
-        if _table_exists(conn, "gpu_usage_logs"):
+        if _conn_table_exists(conn, "gpu_usage_logs"):
             rows = conn.execute(
                 """
                 SELECT job_kind, compute_backend, status, credits_charged, credits_refunded,
@@ -171,7 +194,7 @@ def read_usage_metrics(usage_db: Path) -> dict[str, Any]:
                 "by_backend": dict(by_backend),
             }
 
-        if _table_exists(conn, "practice_sessions"):
+        if _conn_table_exists(conn, "practice_sessions"):
             rows = conn.execute(
                 """
                 SELECT user_id, mode, score_total, pitch_accuracy, timing_accuracy, duration_sec
@@ -196,7 +219,7 @@ def read_usage_metrics(usage_db: Path) -> dict[str, Any]:
                     "by_mode": dict(by_mode),
                 }
 
-        if _table_exists(conn, "public_shares"):
+        if _conn_table_exists(conn, "public_shares"):
             rows = conn.execute(
                 "SELECT difficulty_level, hand_size, views FROM public_shares"
             ).fetchall()
@@ -207,7 +230,7 @@ def read_usage_metrics(usage_db: Path) -> dict[str, Any]:
                 "by_hand_size": dict(Counter(str(r["hand_size"] or "medium") for r in rows)),
             }
 
-        if _table_exists(conn, "payment_orders"):
+        if _conn_table_exists(conn, "payment_orders"):
             rows = conn.execute(
                 "SELECT user_id, item_kind, amount_vnd, status FROM payment_orders"
             ).fetchall()
@@ -232,11 +255,45 @@ def read_usage_metrics(usage_db: Path) -> dict[str, Any]:
             }
 
         return data
+
+    if pg_db is not None:
+        try:
+            with pg_db.connect() as conn:
+                return _collect(conn)
+        finally:
+            pg_db.close()
+
+    assert raw_sq is not None
+    try:
+        return _collect(raw_sq)
     finally:
-        conn.close()
+        raw_sq.close()
 
 
-def read_accounts_metrics(accounts_db: Path | None) -> dict[str, Any] | None:
+def read_accounts_metrics(
+    accounts_db: Path | None,
+    *,
+    database_url: str | None = None,
+) -> dict[str, Any] | None:
+    if database_url and database_url.strip():
+        pg_db, _ = _open_metrics_db(None, database_url)
+        assert pg_db is not None
+        try:
+            with pg_db.connect() as conn:
+                if conn.table_exists("account"):
+                    total = int(conn.execute("SELECT COUNT(*) FROM account").fetchone()[0])
+                    verified = None
+                    if conn.table_exists("verify_account"):
+                        verified = int(
+                            conn.execute(
+                                "SELECT COUNT(DISTINCT user_id) FROM verify_account WHERE UPPER(verify_status) = 'VERIFIED'"
+                            ).fetchone()[0]
+                        )
+                    return {"total_accounts": total, "verified_accounts": verified}
+            return None
+        finally:
+            pg_db.close()
+
     if accounts_db is None or not accounts_db.is_file():
         return None
     conn = sqlite3.connect(f"file:{accounts_db}?mode=ro", uri=True)
@@ -441,14 +498,16 @@ def render_markdown_report(payload: dict[str, Any]) -> str:
 
 
 def build_report(
-    usage_db: Path,
+    usage_db: Path | None = None,
     accounts_db: Path | None = None,
     survey_csv: Path | None = None,
+    *,
+    database_url: str | None = None,
 ) -> tuple[dict[str, Any], str]:
     payload: dict[str, Any] = {
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
-        "usage": read_usage_metrics(usage_db),
-        "accounts": read_accounts_metrics(accounts_db),
+        "usage": read_usage_metrics(usage_db, database_url=database_url),
+        "accounts": read_accounts_metrics(accounts_db, database_url=database_url),
         "survey": read_survey_metrics(survey_csv),
     }
     return payload, render_markdown_report(payload)
@@ -456,17 +515,22 @@ def build_report(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Export anonymized Harmony Auralis Beta validation report.")
-    parser.add_argument("--usage-db", required=True, type=Path, help="Path to Cover Studio .usage.db SQLite file")
+    parser.add_argument("--usage-db", default=None, type=Path, help="Path to Cover Studio .usage.db SQLite file")
     parser.add_argument("--accounts-db", default=None, type=Path, help="Optional path to Django db.sqlite3")
+    parser.add_argument("--database-url", default=None, help="Optional unified PostgreSQL DATABASE_URL (replaces SQLite paths)")
     parser.add_argument("--survey-csv", default=None, type=Path, help="Optional path to Google Form survey CSV")
     parser.add_argument("--out-md", default=None, type=Path, help="Optional Markdown report output path")
     parser.add_argument("--out-json", default=None, type=Path, help="Optional JSON report output path")
     args = parser.parse_args()
 
+    if not args.database_url and args.usage_db is None:
+        parser.error("Provide either --usage-db or --database-url.")
+
     payload, markdown = build_report(
         usage_db=args.usage_db,
         accounts_db=args.accounts_db,
         survey_csv=args.survey_csv,
+        database_url=args.database_url,
     )
 
     if args.out_md:

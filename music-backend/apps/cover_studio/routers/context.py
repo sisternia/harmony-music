@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import uuid
 from pathlib import Path
@@ -20,8 +21,16 @@ from ..auth_guard import (
     is_guest_gpu_allowed,
     is_production_env,
 )
+from ..db import Database
 from ..engine import Engine
-from ..jobs import Job, LiveTranscription, Runner
+from ..job_store import (
+    DurableJobStore,
+    RedisJobBroker,
+    create_redis_broker_from_env,
+    resolve_redis_url,
+)
+from ..jobs import Job, Runner
+from ..metadata_store import StudioMetadataStore
 from ..project import Project, now, projects
 from ..songscription import SongscriptionStore, run_songscription_job
 from ..storage import MediaStorage
@@ -30,12 +39,29 @@ from ..usage_store import UsageStore, probe_media_duration_sec
 from ..youtube import MAX_AUDIO_BYTES
 
 
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.environ.get(name, "").strip().lower()
+    if not raw:
+        return default
+    return raw not in {"0", "false", "no", "off"}
+
+
+def _env_int(name: str, default: int, *, minimum: int = 1, maximum: int = 16) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return max(minimum, min(maximum, int(raw)))
+    except ValueError:
+        return default
+
+
 def attachment(name: str) -> str:
     return f"attachment; filename*=UTF-8''{quote(name)}"
 
 
 class AppContext:
-    """Centralized state container shared by all Cover Studio domain routers."""
+    """Centralized state container shared by all Cover Studio domain routers & background workers."""
 
     def __init__(
         self,
@@ -44,22 +70,80 @@ class AppContext:
         *,
         storage: MediaStorage | None = None,
         youtube_downloader: Callable[[str, Path], tuple[Path, str]] | None = None,
+        database_url: str | None = None,
+        redis_url: str | None = None,
+        embedded_worker: bool | None = None,
+        worker_concurrency: int | None = None,
+        keep_queued_on_shutdown: bool | None = None,
     ) -> None:
         self.root = Path(root).resolve()
         self.root.mkdir(parents=True, exist_ok=True)
-        for p in projects(self.root):
-            p.recover()
+
+        self.db = Database(sqlite_path=self.root / ".usage.db", database_url=database_url)
+        self.usage = UsageStore(self.root, db=self.db)
+        self.metadata = StudioMetadataStore(self.db)
+        self.job_store = DurableJobStore(self.db)
+
+        resolved_redis = resolve_redis_url(redis_url)
+        if redis_url is not None:
+            self.redis_broker: RedisJobBroker | None = (
+                RedisJobBroker(resolved_redis) if resolved_redis else None
+            )
+        else:
+            self.redis_broker = create_redis_broker_from_env()
 
         self.engine = engine
-        self.styles = StyleStore(self.root)
-        self.styles.recover()
-        self.songscriptions = SongscriptionStore(self.root)
-        self.songscriptions.recover()
-        self.usage = UsageStore(self.root)
+        self.styles = StyleStore(self.root, metadata_store=self.metadata)
+        self.songscriptions = SongscriptionStore(self.root, metadata_store=self.metadata)
         self.media = storage if storage is not None else MediaStorage(self.root)
-        self.rate_limiter = SlidingWindowRateLimiter()
+        self.rate_limiter = SlidingWindowRateLimiter(redis_url=resolved_redis if self.redis_broker else None)
         self._youtube_downloader = youtube_downloader
-        self.runner = Runner(self._handle_job, self._on_job_end, on_start=self._on_job_start)
+
+        # Mirror any legacy disk JSON metadata into the unified DB idempotently
+        self.metadata.sync_from_disk(self.root)
+
+        eff_embedded = (
+            _env_bool("COVER_STUDIO_EMBEDDED_WORKER", True)
+            if embedded_worker is None
+            else bool(embedded_worker)
+        )
+        eff_concurrency = (
+            _env_int("COVER_STUDIO_WORKER_CONCURRENCY", 1)
+            if worker_concurrency is None
+            else max(1, int(worker_concurrency))
+        )
+        self.runner = Runner(
+            self._handle_job,
+            self._on_job_end,
+            on_start=self._on_job_start,
+            job_store=self.job_store,
+            redis_broker=self.redis_broker,
+            embedded_worker=eff_embedded,
+            concurrency=eff_concurrency,
+            keep_queued_on_shutdown=keep_queued_on_shutdown,
+        )
+
+        # Recover stale project/style/songscription items without touching items owned by active durable jobs
+        active_jobs = self.runner.active_jobs()
+        active_transcribe_pids = {j.project for j in active_jobs if j.kind == "transcribe" and j.project}
+        active_takes_by_pid: dict[str, set[str]] = {}
+        active_sids: set[str] = set()
+        active_style_ids: set[str] = set()
+        for j in active_jobs:
+            if j.kind in ("generate", "score") and j.project:
+                active_takes_by_pid.setdefault(j.project, set()).update(j.takes)
+            elif j.kind == "songscription" and j.takes:
+                active_sids.add(j.takes[0])
+            elif j.kind == "style" and j.takes:
+                active_style_ids.add(j.takes[0])
+
+        for p in projects(self.root, metadata_store=self.metadata):
+            p.recover(
+                active_transcribe=(p.id in active_transcribe_pids),
+                active_take_ids=active_takes_by_pid.get(p.id),
+            )
+        self.styles.recover(active_style_ids=active_style_ids)
+        self.songscriptions.recover(active_sids=active_sids)
 
     def download_youtube_audio(self, url: str, target_dir: Path) -> tuple[Path, str]:
         if self._youtube_downloader is not None:
@@ -71,6 +155,9 @@ class AppContext:
     def close(self) -> None:
         self.runner.close()
         self.media.close()
+        if self.redis_broker is not None:
+            self.redis_broker.close()
+        self.db.close()
 
     def serve_media(
         self,
@@ -135,9 +222,14 @@ class AppContext:
 
     def open_project(self, pid: str, user: AuthUser | None = None, *, check_access: bool = False) -> Project:
         d = self.root / pid
-        if pid in ("", ".", "..") or Path(pid).name != pid or not (d / "project.json").is_file():
+        if pid in ("", ".", "..") or Path(pid).name != pid:
             raise HTTPException(404, f"Không tìm thấy dự án: {pid}")
-        proj = Project(d)
+        if not (d / "project.json").is_file() and self.metadata.get_project(pid) is None:
+            raise HTTPException(404, f"Không tìm thấy dự án: {pid}")
+        try:
+            proj = Project(d, metadata_store=self.metadata)
+        except FileNotFoundError as exc:
+            raise HTTPException(404, f"Không tìm thấy dự án: {pid}") from exc
         if check_access:
             assert_resource_access(proj.data.get("owner_id"), user, "dự án")
         return proj
@@ -150,7 +242,7 @@ class AppContext:
 
     def _handle_job(self, job: Job) -> None:
         def progress(value: float | None, message: str) -> None:
-            job.progress, job.message = value, message
+            job.sync_progress(value, message)
 
         if job.kind == "songscription":
             sid = job.takes[0]
@@ -186,7 +278,7 @@ class AppContext:
         p = self.open_project(job.project)
         if job.kind == "transcribe":
             p.update(transcribe={"state": "running", "error": None})
-            live = job._live = LiveTranscription()
+            live = self.runner.make_live_tracker(job)
 
             def log_line(line: str) -> None:
                 job.add_log(line)

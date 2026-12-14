@@ -43,12 +43,25 @@ def build_projects_router(ctx: AppContext) -> APIRouter:
     @router.get("/healthz")
     def healthz():
         server_status = ctx.usage.get_server_status()
+        db_health = ctx.db.healthcheck()
+        queue_health = (
+            ctx.redis_broker.healthcheck()
+            if ctx.redis_broker is not None
+            else {"ok": True, "backend": ctx.runner.queue_backend}
+        )
         return {
-            "status": "ok",
+            "status": "ok" if db_health.get("ok") else "degraded",
             "service": "cover-studio",
             "api_version": API_VERSION,
             "compute_backend": ctx.detect_compute_backend(),
             "storage_backend": ctx.media.backend_name,
+            "database_backend": ctx.db.backend,
+            "database": db_health,
+            "queue_backend": ctx.runner.queue_backend,
+            "queue": queue_health,
+            "worker_mode": ctx.runner.worker_mode,
+            "worker_concurrency": ctx.runner.concurrency,
+            "rate_limit_backend": ctx.rate_limiter.backend_name,
             "commercial_safe_mode": is_commercial_safe_mode(),
             "server_status": server_status,
         }
@@ -85,6 +98,10 @@ def build_projects_router(ctx: AppContext) -> APIRouter:
             "compute_backend": ctx.detect_compute_backend(),
             "storage_backend": ctx.media.backend_name,
             "storage_bucket": ctx.media.bucket_name,
+            "database_backend": ctx.db.backend,
+            "queue_backend": ctx.runner.queue_backend,
+            "worker_mode": ctx.runner.worker_mode,
+            "worker_concurrency": ctx.runner.concurrency,
             "commercial_safe_mode": commercial_safe,
             "youtube_import_allowed": is_youtube_import_allowed(),
             "compliance": get_compliance_profile(),
@@ -107,7 +124,11 @@ def build_projects_router(ctx: AppContext) -> APIRouter:
     @router.get("/api/projects")
     def list_projects(request: Request):
         user = resolve_request_user(request)
-        return [ctx.summary(p) for p in projects(ctx.root) if can_view_owned_item(p.data.get("owner_id"), user)]
+        return [
+            ctx.summary(p)
+            for p in projects(ctx.root, metadata_store=ctx.metadata)
+            if can_view_owned_item(p.data.get("owner_id"), user)
+        ]
 
     @router.post("/api/projects")
     def create_project(
@@ -164,6 +185,7 @@ def build_projects_router(ctx: AppContext) -> APIRouter:
                     youtube_id=yt_id,
                     owner_id=user.user_id if user else None,
                     owner_email=user.email if user else None,
+                    metadata_store=ctx.metadata,
                 )
             finally:
                 for path in (audio_path, midi_path):
@@ -218,9 +240,12 @@ def build_projects_router(ctx: AppContext) -> APIRouter:
         user = resolve_request_user(request)
         ctx.open_project(pid, user, check_access=True)
         job = next((j for j in ctx.runner.jobs(pid) if j.kind == "transcribe"), None)
-        if job is None or job._live is None:
-            return {"seq": 0, "events": [], "stems": [], "stage": None, "active": bool(job and job.active)}
-        return {**job._live.since(since), "active": job.active}
+        if job is None:
+            return {"seq": 0, "events": [], "stems": [], "stage": None, "active": False}
+        live_payload = ctx.runner.live_state(job.id, since)
+        if live_payload is None:
+            return {"seq": 0, "events": [], "stems": [], "stage": None, "active": job.active}
+        return live_payload
 
     @router.put("/api/projects/{pid}/source")
     def upload_source(pid: str, request: Request, midi: Annotated[UploadFile, File()]):
@@ -279,7 +304,7 @@ def build_projects_router(ctx: AppContext) -> APIRouter:
 
     def favorite_takes(user: AuthUser | None = None) -> list[dict]:
         out = []
-        for p in projects(ctx.root):
+        for p in projects(ctx.root, metadata_store=ctx.metadata):
             if not can_view_owned_item(p.data.get("owner_id"), user):
                 continue
             for take in p.takes():

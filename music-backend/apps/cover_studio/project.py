@@ -20,6 +20,10 @@ import shutil
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .metadata_store import StudioMetadataStore
 
 _LOCKS: dict[Path, threading.RLock] = {}
 _LOCKS_GUARD = threading.Lock()
@@ -58,11 +62,18 @@ def safe_name(name: str) -> str:
 
 
 class Project:
-    def __init__(self, path: str | Path) -> None:
+    def __init__(self, path: str | Path, *, metadata_store: StudioMetadataStore | None = None) -> None:
         # 絶対パスにしておく (tsumugi のプロセスは別の作業フォルダで動く)
         self.dir = Path(path).resolve()
+        self._meta = metadata_store
         if not (self.dir / "project.json").is_file():
-            raise FileNotFoundError(f"Thư mục không phải dự án hợp lệ: {self.dir}")
+            if metadata_store is not None:
+                db_data = metadata_store.get_project(self.dir.name)
+                if db_data is not None:
+                    self.dir.mkdir(parents=True, exist_ok=True)
+                    write_json(self.dir / "project.json", db_data)
+            if not (self.dir / "project.json").is_file():
+                raise FileNotFoundError(f"Thư mục không phải dự án hợp lệ: {self.dir}")
 
     @property
     def id(self) -> str:
@@ -70,14 +81,21 @@ class Project:
 
     @property
     def data(self) -> dict:
+        if self._meta is not None and self._meta.db.is_postgres:
+            db_data = self._meta.get_project(self.id)
+            if db_data is not None:
+                return db_data
         with _lock(self.dir):
             return read_json(self.dir / "project.json")
 
     def update(self, **values) -> None:
         with _lock(self.dir):
-            data = read_json(self.dir / "project.json")
+            data = self.data if (self._meta is not None and self._meta.db.is_postgres) else read_json(self.dir / "project.json")
             data.update(values)
+            self.dir.mkdir(parents=True, exist_ok=True)
             write_json(self.dir / "project.json", data)
+            if self._meta is not None:
+                self._meta.upsert_project(self.id, data)
 
     # ------------------------------------------------------------ 作る・消す
     @classmethod
@@ -92,11 +110,12 @@ class Project:
         youtube_id: str | None = None,
         owner_id: int | None = None,
         owner_email: str | None = None,
+        metadata_store: StudioMetadataStore | None = None,
     ) -> Project:
         root = Path(root).resolve()
         base = safe_name(title)
         d, n = root / base, 2
-        while d.exists():
+        while d.exists() or (metadata_store is not None and metadata_store.get_project(d.name) is not None):
             d, n = root / f"{base} ({n})", n + 1
         d.mkdir(parents=True)
         data = {
@@ -120,13 +139,17 @@ class Project:
             data["audio"] = f"audio/{audio.name}"
             data["audio_sha1"] = file_sha1(audio)
         write_json(d / "project.json", data)
-        p = cls(d)
+        if metadata_store is not None:
+            metadata_store.upsert_project(d.name, data)
+        p = cls(d, metadata_store=metadata_store)
         if midi is not None:
             p.set_source(midi, "upload")
         return p
 
     def delete(self) -> None:
-        shutil.rmtree(self.dir)
+        if self._meta is not None:
+            self._meta.delete_project(self.id)
+        shutil.rmtree(self.dir, ignore_errors=True)
 
     # ------------------------------------------------------------ ファイル
     @property
@@ -161,10 +184,13 @@ class Project:
     def new_takes(self, count: int, record: dict) -> list[dict]:
         """count 本のテイクを「待ち」で作る (同じ設定で一度に生成する 1 組。batch で組を見分ける)"""
         with _lock(self.dir):
-            data = read_json(self.dir / "project.json")
+            data = self.data if (self._meta is not None and self._meta.db.is_postgres) else read_json(self.dir / "project.json")
             first, batch = data.get("next_take", 1), data.get("next_batch", 1)
             data["next_take"], data["next_batch"] = first + count, batch + 1
+            self.dir.mkdir(parents=True, exist_ok=True)
             write_json(self.dir / "project.json", data)
+            if self._meta is not None:
+                self._meta.upsert_project(self.id, data)
         takes = []
         for i in range(count):
             number = first + i
@@ -184,22 +210,34 @@ class Project:
                 **record,
             }
             d = self.takes_dir / take["id"]
-            d.mkdir(parents=True)
+            d.mkdir(parents=True, exist_ok=True)
             write_json(d / "take.json", take)
+            if self._meta is not None:
+                self._meta.upsert_take(self.id, take)
             takes.append(take)
         return takes
 
     def take(self, take_id: str) -> dict:
         path = self.take_dir(take_id) / "take.json"
+        if self._meta is not None and self._meta.db.is_postgres:
+            db_take = self._meta.get_take(self.id, take_id)
+            if db_take is not None:
+                return db_take
         if not path.is_file():
+            if self._meta is not None:
+                db_take = self._meta.get_take(self.id, take_id)
+                if db_take is not None:
+                    return db_take
             raise KeyError(take_id)
         with _lock(self.dir):
             return read_json(path)
 
     def takes(self) -> list[dict]:
         """新しい順"""
+        if self._meta is not None and self._meta.db.is_postgres:
+            return self._meta.list_takes(self.id)
         if not self.takes_dir.is_dir():
-            return []
+            return self._meta.list_takes(self.id) if self._meta is not None else []
         out = []
         with _lock(self.dir):
             for d in self.takes_dir.iterdir():
@@ -210,13 +248,18 @@ class Project:
     def update_take(self, take_id: str, **values) -> dict:
         path = self.take_dir(take_id) / "take.json"
         with _lock(self.dir):
-            take = read_json(path)
+            take = self.take(take_id)
             take.update(values)
+            path.parent.mkdir(parents=True, exist_ok=True)
             write_json(path, take)
+            if self._meta is not None:
+                self._meta.upsert_take(self.id, take)
             return take
 
     def delete_take(self, take_id: str) -> None:
-        shutil.rmtree(self.take_dir(take_id))
+        if self._meta is not None:
+            self._meta.delete_take(self.id, take_id)
+        shutil.rmtree(self.take_dir(take_id), ignore_errors=True)
 
     def take_midi(self, take_id: str) -> Path:
         return self.take_dir(take_id) / "cover.mid"
@@ -224,21 +267,41 @@ class Project:
     def take_patches(self, take_id: str) -> list[list[int]]:
         return json.loads((self.take_dir(take_id) / "patches.json").read_text(encoding="utf-8"))
 
-    def recover(self) -> None:
-        """サーバを止めたときに待ち・実行中だったもの (ジョブはメモリにしかない) を中断にする"""
+    def recover(
+        self,
+        *,
+        active_transcribe: bool = False,
+        active_take_ids: set[str] | None = None,
+    ) -> None:
+        """Mark stale queued/running project items interrupted only when no durable job owns them."""
+        keep_takes = active_take_ids or set()
         transcribe = self.data.get("transcribe")
-        if transcribe and transcribe.get("state") in ("queued", "running"):
+        if not active_transcribe and transcribe and transcribe.get("state") in ("queued", "running"):
             self.update(transcribe={**transcribe, "state": "error", "error": "サーバを止めたので中断しました"})
         for take in self.takes():
+            if take["id"] in keep_takes:
+                continue
             if take["state"] in ("queued", "running"):
                 self.update_take(take["id"], state="cancelled", error="サーバを止めたので中断しました")
+            score = take.get("score")
+            if isinstance(score, dict) and score.get("state") in ("queued", "running"):
+                self.update_take(take["id"], score={**score, "state": "cancelled", "error": "サーバを止めたので中断しました"})
 
 
-def projects(root: Path) -> list[Project]:
+def projects(root: Path, *, metadata_store: StudioMetadataStore | None = None) -> list[Project]:
     """新しい順"""
+    root_path = Path(root).resolve()
+    if metadata_store is not None and metadata_store.db.is_postgres:
+        out = []
+        for pid, _data in metadata_store.list_projects():
+            try:
+                out.append(Project(root_path / pid, metadata_store=metadata_store))
+            except FileNotFoundError:
+                continue
+        return out
     out = []
-    if Path(root).is_dir():
-        for d in Path(root).iterdir():
+    if root_path.is_dir():
+        for d in root_path.iterdir():
             if (d / "project.json").is_file():
-                out.append(Project(d))
+                out.append(Project(d, metadata_store=metadata_store))
     return sorted(out, key=lambda p: p.data.get("created", ""), reverse=True)

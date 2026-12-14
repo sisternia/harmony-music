@@ -222,16 +222,32 @@ def client_identity(request: Request | None, user: AuthUser | None) -> str:
 
 
 class SlidingWindowRateLimiter:
-    """Thread-safe in-process sliding-window rate limiter for Cover Studio endpoints."""
+    """Thread-safe sliding-window rate limiter with optional Redis multi-worker sharing."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, redis_url: str | None = None, namespace: str = "harmony:ratelimit") -> None:
         self._lock = threading.Lock()
         self._events: dict[tuple[str, str], deque[float]] = {}
+        self._namespace = namespace.rstrip(":")
+        self._redis_client: object | None = None
+        url = (redis_url or "").strip()
+        if url:
+            try:
+                import redis
+
+                client = redis.Redis.from_url(url, decode_responses=True, socket_connect_timeout=3, socket_timeout=3)
+                client.ping()
+                self._redis_client = client
+            except Exception:
+                self._redis_client = None
         self.limits: dict[str, tuple[int, float]] = {
             "gpu_jobs": (self._read_limit("RATE_LIMIT_GPU_PER_MIN", 20), 60.0),
             "uploads": (self._read_limit("RATE_LIMIT_UPLOAD_PER_MIN", 30), 60.0),
             "public_share": (self._read_limit("RATE_LIMIT_PUBLIC_PER_MIN", 60), 60.0),
         }
+
+    @property
+    def backend_name(self) -> str:
+        return "redis" if self._redis_client is not None else "memory"
 
     @staticmethod
     def _read_limit(key: str, default: int) -> int:
@@ -250,10 +266,45 @@ class SlidingWindowRateLimiter:
         with self._lock:
             self._events.clear()
 
+    def _check_redis(self, bucket: str, identity: str, max_calls: int, window_sec: float) -> bool:
+        client = self._redis_client
+        if client is None:
+            return False
+        now_sec = time.time()
+        cutoff = now_sec - window_sec
+        rkey = f"{self._namespace}:{bucket}:{identity}"
+        member = f"{now_sec:.6f}:{os.urandom(4).hex()}"
+        try:
+            pipe = client.pipeline()  # type: ignore[attr-defined]
+            pipe.zremrangebyscore(rkey, "-inf", cutoff)
+            pipe.zcard(rkey)
+            pipe.zrange(rkey, 0, 0, withscores=True)
+            _, count, oldest = pipe.execute()
+            if int(count) >= max_calls:
+                oldest_ts = float(oldest[0][1]) if oldest else now_sec
+                retry_after = max(1, int(window_sec - (now_sec - oldest_ts)) + 1)
+                raise HTTPException(
+                    status_code=429,
+                    detail=f"Bạn thao tác quá nhanh. Vui lòng thử lại sau {retry_after} giây.",
+                    headers={"Retry-After": str(retry_after)},
+                )
+            pipe2 = client.pipeline()  # type: ignore[attr-defined]
+            pipe2.zadd(rkey, {member: now_sec})
+            pipe2.expire(rkey, max(5, int(window_sec) + 5))
+            pipe2.execute()
+            return True
+        except HTTPException:
+            raise
+        except Exception:
+            return False
+
     def check(self, bucket: str, identity: str, *, now_ts: float | None = None) -> None:
         if not self.is_enabled():
             return
         max_calls, window_sec = self.limits.get(bucket, (60, 60.0))
+        if now_ts is None and self._redis_client is not None:
+            if self._check_redis(bucket, identity, max_calls, window_sec):
+                return
         ts = time.monotonic() if now_ts is None else now_ts
         cutoff = ts - window_sec
         key = (bucket, identity)

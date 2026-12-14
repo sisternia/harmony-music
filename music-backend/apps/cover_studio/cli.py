@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
 import webbrowser
 from pathlib import Path
@@ -68,11 +69,33 @@ def main(argv=None) -> None:
     )
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8100)
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=int(os.environ.get("UVICORN_WORKERS", "1") or "1"),
+        help="Số tiến trình Uvicorn API worker (nên dùng >1 khi kết hợp PostgreSQL + Redis + studio-worker riêng)",
+    )
     parser.add_argument("--open-browser", action="store_true", help="Mở giao diện web của backend trong trình duyệt")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stderr)
 
     import uvicorn
+
+    workers = max(1, int(args.workers))
+    if workers > 1:
+        os.environ["COVER_STUDIO_ROOT"] = str(args.root.resolve())
+        os.environ["COVER_STUDIO_DEVICE"] = str(args.device)
+        os.environ["COVER_STUDIO_PRETRAINED_DIR"] = str(args.pretrained_dir) if args.pretrained_dir else ""
+        os.environ["COVER_STUDIO_CHECKPOINTS_DIR"] = str(args.checkpoints_dir) if args.checkpoints_dir else ""
+        os.environ["COVER_STUDIO_HUB_REPOS"] = ",".join(repo for repo in args.hub_repo if repo)
+        uvicorn.run(
+            "cover_studio.app:create_app_from_env",
+            factory=True,
+            host=args.host,
+            port=args.port,
+            workers=workers,
+        )
+        return
 
     hub_repos = [repo for repo in args.hub_repo if repo]
     models = find_models(args.pretrained_dir, args.checkpoints_dir, hub_repos)

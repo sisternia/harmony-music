@@ -12,6 +12,10 @@ import threading
 import uuid
 from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .metadata_store import StudioMetadataStore
 
 from .engine import Engine
 from .lyrics_schema import (
@@ -38,20 +42,49 @@ SONGSCRIPTION_MODELS = LYRICS_MODELS
 
 
 class SongscriptionStore:
-    """Persist standalone & project-linked Songscription sessions at `<projects_root>/.songscriptions/<sid>/`."""
+    """Persist standalone & project-linked Songscription sessions in shared DB + disk mirror."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, *, metadata_store: StudioMetadataStore | None = None) -> None:
         self.root = Path(root).resolve()
         self.dir = self.root / ".songscriptions"
         self.dir.mkdir(parents=True, exist_ok=True)
         self.cache = LyricsCache(self.root)
+        self._meta = metadata_store
         self._lock = threading.RLock()
 
     def _item_dir(self, sid: str) -> Path:
+        if not sid or Path(sid).name != sid:
+            raise KeyError(sid)
         d = self.dir / sid
-        if not sid or Path(sid).name != sid or not (d / "item.json").is_file():
+        if not (d / "item.json").is_file():
+            if self._meta is not None:
+                db_entry = self._meta.get_songscription(sid)
+                if db_entry is not None:
+                    item_data, tr_data = db_entry
+                    d.mkdir(parents=True, exist_ok=True)
+                    write_json(d / "item.json", item_data)
+                    if tr_data is not None:
+                        write_json(d / "transcript.json", tr_data)
+                    return d
             raise KeyError(sid)
         return d
+
+    @staticmethod
+    def _review_stats_from_transcript(tr: dict | None) -> dict:
+        if not isinstance(tr, dict):
+            return {"review_needs_count": 0, "review_done_count": 0}
+        segs = tr.get("segments") or []
+        needs = 0
+        done = 0
+        for seg in segs:
+            rs = seg.get("review_status")
+            if rs in ("verified", "edited", "skipped"):
+                done += 1
+            elif rs == "needs_review" or bool(seg.get("low_confidence")):
+                needs += 1
+            else:
+                done += 1
+        return {"review_needs_count": needs, "review_done_count": done}
 
     def _review_stats(self, d: Path) -> dict:
         """Derive real review counts from saved transcript.json without fabricating values."""
@@ -59,19 +92,7 @@ class SongscriptionStore:
         if not transcript_path.is_file():
             return {"review_needs_count": 0, "review_done_count": 0}
         try:
-            tr = read_json(transcript_path)
-            segs = tr.get("segments") or []
-            needs = 0
-            done = 0
-            for seg in segs:
-                rs = seg.get("review_status")
-                if rs in ("verified", "edited", "skipped"):
-                    done += 1
-                elif rs == "needs_review" or bool(seg.get("low_confidence")):
-                    needs += 1
-                else:
-                    done += 1
-            return {"review_needs_count": needs, "review_done_count": done}
+            return self._review_stats_from_transcript(read_json(transcript_path))
         except Exception:
             return {"review_needs_count": 0, "review_done_count": 0}
 
@@ -81,20 +102,33 @@ class SongscriptionStore:
             return data
         pid = data.get("project_id")
         if pid and Path(pid).name == pid:
-            p_json = self.root / pid / "project.json"
-            if p_json.is_file():
-                try:
-                    pdata = read_json(p_json)
-                    if pdata.get("youtube_id"):
-                        data["youtube_id"] = pdata.get("youtube_id")
-                        data["youtube_url"] = pdata.get("youtube_url")
-                except Exception:
-                    pass
+            pdata = self._meta.get_project(pid) if self._meta is not None else None
+            if pdata is None:
+                p_json = self.root / pid / "project.json"
+                if p_json.is_file():
+                    try:
+                        pdata = read_json(p_json)
+                    except Exception:
+                        pdata = None
+            if isinstance(pdata, dict) and pdata.get("youtube_id"):
+                data["youtube_id"] = pdata.get("youtube_id")
+                data["youtube_url"] = pdata.get("youtube_url")
         return data
 
     def list(self) -> list[dict]:
         with self._lock:
-            items: list[dict] = []
+            if self._meta is not None and self._meta.db.is_postgres:
+                items: list[dict] = []
+                for item_data, tr_data in self._meta.list_songscriptions():
+                    data = self._enrich_youtube_meta(dict(item_data))
+                    data.update(self._review_stats_from_transcript(tr_data))
+                    items.append(data)
+                return sorted(
+                    items,
+                    key=lambda x: x.get("updated") or x.get("completed") or x.get("created", ""),
+                    reverse=True,
+                )
+            items = []
             if self.dir.is_dir():
                 for d in self.dir.iterdir():
                     meta = d / "item.json"
@@ -125,6 +159,16 @@ class SongscriptionStore:
 
     def get(self, sid: str) -> dict:
         with self._lock:
+            if self._meta is not None and self._meta.db.is_postgres:
+                db_entry = self._meta.get_songscription(sid)
+                if db_entry is not None:
+                    item_data, tr_data = db_entry
+                    data = self._enrich_youtube_meta(dict(item_data))
+                    data.update(self._review_stats_from_transcript(tr_data))
+                    if tr_data is not None:
+                        tr = migrate_transcript(tr_data)
+                        data["transcript"] = self._sync_stream_audio_flags(tr, data.get("audio_sha1"))
+                    return data
             d = self._item_dir(sid)
             data = self._enrich_youtube_meta(read_json(d / "item.json"))
             data.update(self._review_stats(d))
@@ -249,6 +293,8 @@ class SongscriptionStore:
                 "segment_count": 0,
             }
             write_json(d / "item.json", record)
+            if self._meta is not None:
+                self._meta.upsert_songscription(sid, record, transcript=None, preserve_transcript=False)
             return record
 
     def input_lyrics_text(self, sid: str) -> str:
@@ -270,6 +316,14 @@ class SongscriptionStore:
             write_json(d / "item.json", data)
             if transcript is not None:
                 write_json(d / "transcript.json", transcript)
+            if self._meta is not None:
+                self._meta.upsert_songscription(
+                    sid,
+                    data,
+                    transcript=transcript,
+                    preserve_transcript=(transcript is None),
+                )
+            if transcript is not None:
                 data["transcript"] = transcript
             return data
 
@@ -373,13 +427,27 @@ class SongscriptionStore:
     def delete(self, sid: str) -> None:
         with self._lock:
             d = self._item_dir(sid)
+            if self._meta is not None:
+                self._meta.delete_songscription(sid)
             shutil.rmtree(d, ignore_errors=True)
 
-    def recover(self) -> None:
+    def recover(self, *, active_sids: set[str] | None = None) -> None:
+        keep = active_sids or set()
         with self._lock:
+            if self._meta is not None and self._meta.db.is_postgres:
+                for item_data, _tr in self._meta.list_songscriptions():
+                    sid = str(item_data.get("id") or "")
+                    if sid and sid not in keep and item_data.get("state") in ("queued", "running"):
+                        try:
+                            self.update(sid, state="cancelled", error="Máy chủ khởi động lại nên tác vụ đã dừng.")
+                        except Exception:
+                            continue
+                return
             if not self.dir.is_dir():
                 return
             for d in self.dir.iterdir():
+                if d.name in keep:
+                    continue
                 meta = d / "item.json"
                 if not meta.is_file():
                     continue
@@ -389,6 +457,8 @@ class SongscriptionStore:
                         data["state"] = "cancelled"
                         data["error"] = "Máy chủ khởi động lại nên tác vụ đã dừng."
                         write_json(meta, data)
+                        if self._meta is not None:
+                            self._meta.upsert_songscription(d.name, data, preserve_transcript=True)
                 except Exception:
                     continue
 
