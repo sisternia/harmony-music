@@ -331,8 +331,16 @@ export function SongscriptionReviewHeader({
               Xuất lời bài hát ▾
             </button>
             {exportMenuOpen && (
-              <div className="ss-dropdown-menu ss-export-menu" role="menu" aria-label="Định dạng xuất lời bài hát">
-                <div className="ss-export-policy-box" role="group" aria-label="Chính sách nội dung khi xuất">
+              <>
+                <div className="ss-sheet-backdrop" aria-hidden="true" onClick={onCloseExportMenu} />
+                <div className="ss-dropdown-menu ss-export-menu" role="menu" aria-label="Định dạng xuất lời bài hát">
+                  <div className="ss-sheet-head">
+                    <span>Xuất lời bài hát</span>
+                    <button type="button" className="ss-sheet-close" aria-label="Đóng" onClick={onCloseExportMenu}>
+                      ✕
+                    </button>
+                  </div>
+                  <div className="ss-export-policy-box" role="group" aria-label="Chính sách nội dung khi xuất">
                   <span className="ss-export-policy-title">Chính sách xuất TXT/LRC/SRT</span>
                   <div className="ss-export-policy-pills">
                     {(
@@ -422,6 +430,7 @@ export function SongscriptionReviewHeader({
                   <small>Giữ đủ stream, event_type, overlap, raw ASR &amp; provenance</small>
                 </button>
               </div>
+              </>
             )}
           </div>
 
@@ -438,8 +447,16 @@ export function SongscriptionReviewHeader({
               ⋯
             </button>
             {moreMenuOpen && (
-              <div className="ss-dropdown-menu" role="menu" aria-label="Tác vụ bổ sung">
-                <button type="button" role="menuitem" onClick={onCopyScript}>
+              <>
+                <div className="ss-sheet-backdrop" aria-hidden="true" onClick={onToggleMoreMenu} />
+                <div className="ss-dropdown-menu" role="menu" aria-label="Tác vụ bổ sung">
+                  <div className="ss-sheet-head">
+                    <span>Tác vụ khác</span>
+                    <button type="button" className="ss-sheet-close" aria-label="Đóng" onClick={onToggleMoreMenu}>
+                      ✕
+                    </button>
+                  </div>
+                  <button type="button" role="menuitem" onClick={onCopyScript}>
                   <strong>{copied ? "✓ Đã sao chép" : "Sao chép toàn bộ lời"}</strong>
                   <small>Chép nhanh vào bộ nhớ tạm</small>
                 </button>
@@ -473,6 +490,7 @@ export function SongscriptionReviewHeader({
                   <small>Tạo lại bản lời mới từ âm thanh gốc (sẽ hỏi xác nhận nếu đã sửa)</small>
                 </button>
               </div>
+              </>
             )}
           </div>
         </div>

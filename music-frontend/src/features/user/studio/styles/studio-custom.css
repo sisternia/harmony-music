@@ -412,10 +412,22 @@
     gap: 6px 8px;
   }
 
-  .td-export-wrap > .studio-menu-dropdown {
-    min-width: min(204px, calc(100vw - 24px));
-    right: 0;
-    left: auto;
+  .td-export-wrap > .studio-menu-dropdown,
+  .studio-menu-wrap > .studio-menu-dropdown {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    top: auto;
+    bottom: max(12px, env(safe-area-inset-bottom));
+    width: auto;
+    min-width: 0;
+    max-width: min(380px, calc(100vw - 24px));
+    max-height: min(68dvh, calc(100dvh - 72px));
+    margin: 0 auto;
+    overflow-y: auto;
+    z-index: 2300;
+    border-radius: var(--radius-xl);
+    box-shadow: var(--shadow-lg);
   }
 }
 

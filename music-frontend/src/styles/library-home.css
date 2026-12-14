@@ -2961,18 +2961,24 @@
   position: relative;
 }
 
+.cover-home .ss-sheet-backdrop,
+.cover-home .ss-sheet-head {
+  display: none;
+}
+
 .cover-home .ss-dropdown-menu {
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
   z-index: 40;
   width: 268px;
+  max-width: calc(100vw - 24px);
   display: flex;
   flex-direction: column;
   gap: 3px;
   padding: 6px;
   border: 1px solid var(--line-strong);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--panel);
   box-shadow: var(--shadow-md);
 }
@@ -3757,12 +3763,6 @@
   .cover-home .ss-row-end {
     width: 100%;
     justify-content: flex-end;
-  }
-
-  .cover-home .ss-dropdown-menu {
-    right: auto;
-    left: 0;
-    width: min(260px, calc(100vw - 36px));
   }
 }
 
@@ -5887,4 +5887,83 @@
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
+}
+
+/* Mobile Viewport-Safe Action Sheets for Songscription Dropdowns & Popovers
+   Placed last so desktop rules never override mobile positioning or width. */
+@media (max-width: 680px), (max-height: 500px) and (orientation: landscape) {
+  .cover-home .ss-sheet-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 2290;
+    background: var(--overlay);
+    backdrop-filter: blur(2px);
+  }
+
+  .cover-home .ss-dropdown-menu,
+  .cover-home .ss-dropdown-menu.ss-export-menu {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    top: auto;
+    bottom: max(12px, env(safe-area-inset-bottom));
+    width: auto;
+    min-width: 0;
+    max-width: min(440px, calc(100vw - 24px));
+    max-height: min(74dvh, calc(100dvh - 72px));
+    margin: 0 auto;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    z-index: 2300;
+    padding: 8px;
+    border-radius: var(--radius-xl);
+    box-shadow: var(--shadow-lg);
+  }
+
+  .cover-home .ss-sheet-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 6px 8px;
+    margin-bottom: 4px;
+    border-bottom: 1px solid var(--line);
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text);
+  }
+
+  .cover-home .ss-sheet-close {
+    display: inline-grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    flex: 0 0 28px;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--panel-2);
+    color: var(--text-2);
+    font-size: 13px;
+    line-height: 1;
+  }
+
+  .cover-home .ss-dropdown-menu button[role="menuitem"] {
+    padding: 10px;
+  }
+
+  .cover-home .ss-refine-popover {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    top: auto;
+    bottom: max(12px, env(safe-area-inset-bottom));
+    width: auto;
+    max-width: min(460px, calc(100vw - 24px));
+    max-height: min(74dvh, calc(100dvh - 72px));
+    margin: 0 auto;
+    z-index: 2300;
+    box-shadow: var(--shadow-lg);
+  }
 }
