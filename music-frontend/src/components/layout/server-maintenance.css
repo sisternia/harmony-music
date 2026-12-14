@@ -1,4 +1,55 @@
-/* Global Server Maintenance Gate & Admin Status Strip — strictly uses theme.css tokens */
+/* Global Server Maintenance Gate & Admin Status Strip
+   Editorial split showcase matching Harmony Auralis design system.
+   Strictly uses semantic tokens from src/styles/theme.css — zero literal colors. */
+
+@keyframes srvMaintEnter {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes srvMaintPulse {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.38);
+    opacity: 0.48;
+  }
+}
+
+@keyframes srvMaintEq {
+  0%, 100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes srvMaintStaffDrift {
+  0% {
+    stroke-dashoffset: 0;
+  }
+  100% {
+    stroke-dashoffset: -120;
+  }
+}
+
+@keyframes srvMaintSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
 
 .srv-maint-overlay {
   position: fixed;
@@ -7,45 +58,245 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px 16px;
+  padding: clamp(16px, 3vw, 32px);
   background: var(--bg);
   color: var(--text);
   overflow-y: auto;
-  font-family: "Be Vietnam Pro", -apple-system, BlinkMacSystemFont, sans-serif;
+  font-family: "Be Vietnam Pro", "Segoe UI", system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
 }
 
-.srv-maint-card {
+.srv-maint-overlay *,
+.srv-maint-overlay *::before,
+.srv-maint-overlay *::after {
+  box-sizing: border-box;
+}
+
+.srv-maint-ambient {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 0;
+}
+
+.srv-maint-glow {
+  position: absolute;
+  top: -18%;
+  left: 50%;
+  width: min(1080px, 120vw);
+  height: 520px;
+  transform: translateX(-50%);
+  background: radial-gradient(
+    ellipse at 50% 40%,
+    color-mix(in srgb, var(--rose-soft) 72%, transparent) 0%,
+    color-mix(in srgb, var(--lavender-soft) 44%, transparent) 46%,
+    transparent 74%
+  );
+  opacity: 0.9;
+}
+
+.srv-maint-staff {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(1440px, 110vw);
+  height: 280px;
+  transform: translate(-50%, -50%);
+  color: var(--line-strong);
+  opacity: 0.42;
+  stroke-dasharray: 8 6;
+  animation: srvMaintStaffDrift 26s linear infinite;
+}
+
+/* Main Split Editorial Showcase */
+.srv-maint-stage {
+  position: relative;
+  z-index: 1;
   width: 100%;
-  max-width: 520px;
-  padding: 36px 32px;
-  border-radius: 22px;
+  max-width: 940px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.96fr);
+  border-radius: 10px;
   border: 1px solid var(--line);
   background: var(--panel);
-  box-shadow: var(--shadow-md);
-  text-align: center;
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+  animation: srvMaintEnter 0.46s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Left Panel: Brand Motion Video Stage */
+.srv-maint-media {
   display: flex;
   flex-direction: column;
+  justify-content: space-between;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+  min-width: 0;
+}
+
+.srv-maint-media-bar {
+  display: flex;
   align-items: center;
-  gap: 16px;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 18px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
 }
 
-.srv-maint-logo {
-  width: 68px;
-  height: 68px;
-  object-fit: contain;
+.srv-maint-brand-tag {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--text-2);
 }
 
-.srv-maint-pill {
+.srv-maint-eq-label {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 5px 12px;
-  border-radius: 999px;
-  background: var(--danger-soft);
-  border: 1px solid var(--danger);
-  color: var(--danger);
-  font-size: 12px;
+  font-size: 10px;
   font-weight: 600;
+  letter-spacing: 0.1em;
+  color: var(--text-3);
+}
+
+.srv-maint-eq {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 11px;
+}
+
+.srv-maint-eq i {
+  display: block;
+  width: 2px;
+  height: 100%;
+  border-radius: 1px;
+  background: var(--accent);
+  transform-origin: bottom;
+  animation: srvMaintEq 1.25s ease-in-out infinite;
+}
+
+.srv-maint-eq i:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.srv-maint-eq i:nth-child(3) {
+  animation-delay: 0.42s;
+}
+
+.srv-maint-video-wrap {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--panel);
+  padding: 16px 10px;
+  min-height: 240px;
+}
+
+.srv-maint-video-frame {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  position: relative;
+  background: var(--panel);
+}
+
+.srv-maint-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  filter: contrast(1.04);
+}
+
+.srv-maint-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px;
+}
+
+.srv-maint-logo {
+  width: 104px;
+  height: 104px;
+  object-fit: contain;
+}
+
+.srv-maint-media-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 18px;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.srv-maint-media-caption {
+  font-size: 11.5px;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.srv-maint-sound-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 5px;
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.srv-maint-sound-btn:hover {
+  background: var(--panel-2);
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.srv-maint-sound-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Right Panel: Editorial Notice, Account Box & Controls */
+.srv-maint-content {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 16px;
+  padding: 26px 28px;
+  background: var(--panel);
+  min-width: 0;
+}
+
+.srv-maint-badge {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 7px;
+  padding: 4px 10px;
+  border-radius: 4px;
+  background: var(--danger-soft);
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
+  color: var(--danger);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
 }
 
 .srv-maint-dot {
@@ -53,48 +304,127 @@
   height: 7px;
   border-radius: 50%;
   background: var(--danger);
+  flex-shrink: 0;
+  animation: srvMaintPulse 2s ease-in-out infinite;
 }
 
-.srv-maint-card h1 {
+.srv-maint-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.srv-maint-copy h1 {
   margin: 0;
   font-family: "Playfair Display", Georgia, serif;
-  font-size: 1.65rem;
-  line-height: 1.25;
+  font-size: clamp(1.42rem, 2.2vw, 1.82rem);
+  font-weight: 700;
+  line-height: 1.22;
+  letter-spacing: -0.01em;
   color: var(--text);
+}
+
+.srv-maint-copy h1 em {
+  font-style: italic;
+  color: var(--accent);
 }
 
 .srv-maint-msg {
   margin: 0;
-  font-size: 0.95rem;
+  font-size: 0.9rem;
   line-height: 1.6;
   color: var(--text-2);
   white-space: pre-line;
 }
 
 .srv-maint-eta {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 7px 14px;
-  border-radius: 10px;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 6px;
   background: var(--panel-2);
   border: 1px solid var(--line);
-  font-size: 0.84rem;
+  font-size: 0.82rem;
+}
+
+.srv-maint-eta-label {
   color: var(--text-2);
 }
 
 .srv-maint-eta strong {
   color: var(--text);
+  font-weight: 600;
 }
 
+/* Signed-in Regular User Notice Strip */
+.srv-maint-account {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 6px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+}
+
+.srv-maint-account-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.srv-maint-avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.srv-maint-account-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.srv-maint-account-email {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.srv-maint-account-role {
+  font-size: 0.74rem;
+  color: var(--text-3);
+}
+
+.srv-maint-account-note {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.52;
+  color: var(--text-2);
+}
+
+/* Crisp Architectural Action Buttons */
 .srv-maint-actions {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
-  margin-top: 6px;
-  width: 100%;
 }
 
 .srv-maint-btn {
@@ -102,19 +432,27 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 40px;
-  padding: 0 18px;
-  border-radius: 10px;
+  height: 38px;
+  padding: 0 14px;
+  border-radius: 6px;
   border: 1px solid var(--line-strong);
-  background: var(--panel-2);
+  background: var(--panel);
   color: var(--text);
-  font-size: 0.88rem;
+  font-family: inherit;
+  font-size: 0.83rem;
   font-weight: 600;
   cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.16s ease;
 }
 
 .srv-maint-btn:hover:not(:disabled) {
-  background: var(--hover-bg);
+  background: var(--panel-2);
+  transform: translateY(-1px);
+}
+
+.srv-maint-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .srv-maint-btn.primary {
@@ -125,41 +463,45 @@
 
 .srv-maint-btn.primary:hover:not(:disabled) {
   background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+.srv-maint-btn.danger {
+  border-color: color-mix(in srgb, var(--danger) 42%, transparent);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.srv-maint-btn.danger:hover:not(:disabled) {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: var(--on-accent);
 }
 
 .srv-maint-btn:disabled {
-  opacity: 0.6;
+  opacity: 0.65;
   cursor: default;
+  transform: none;
+}
+
+.srv-maint-spin {
+  animation: srvMaintSpin 0.85s linear infinite;
 }
 
 .srv-maint-foot {
-  margin-top: 6px;
-  padding-top: 14px;
-  width: 100%;
+  padding-top: 12px;
   border-top: 1px solid var(--line);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  font-size: 0.8rem;
+  font-size: 0.76rem;
+  line-height: 1.45;
   color: var(--text-3);
 }
 
-.srv-maint-link {
-  border: 0;
-  background: transparent;
+.srv-maint-check-note {
   color: var(--accent);
-  font-size: 0.82rem;
-  font-weight: 600;
-  cursor: pointer;
-  padding: 2px 6px;
+  font-weight: 500;
 }
 
-.srv-maint-link:hover {
-  text-decoration: underline;
-}
-
-/* Compact non-intrusive floating pill shown ONLY to Admins while server is closed */
+/* Compact Floating Indicator Shown ONLY to Admins While Server Is Closed */
 .srv-admin-pill {
   position: fixed;
   left: 16px;
@@ -168,13 +510,13 @@
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 14px;
-  border-radius: 999px;
+  padding: 8px 12px;
+  border-radius: 8px;
   border: 1px solid var(--danger);
   background: var(--panel);
   color: var(--text);
   box-shadow: var(--shadow-md);
-  font-family: "Be Vietnam Pro", -apple-system, BlinkMacSystemFont, sans-serif;
+  font-family: "Be Vietnam Pro", "Segoe UI", system-ui, -apple-system, sans-serif;
   font-size: 12.5px;
   font-weight: 500;
 }
@@ -187,11 +529,13 @@
   border: 1px solid var(--danger);
   background: var(--danger-soft);
   color: var(--danger);
-  border-radius: 999px;
-  padding: 3px 10px;
+  border-radius: 5px;
+  padding: 4px 10px;
+  font-family: inherit;
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease;
 }
 
 .srv-admin-pill-btn:hover {
@@ -199,3 +543,50 @@
   color: var(--on-accent);
 }
 
+@media (max-width: 860px) {
+  .srv-maint-stage {
+    max-width: 560px;
+    grid-template-columns: 1fr;
+  }
+
+  .srv-maint-media {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .srv-maint-video-wrap {
+    padding: 8px 6px;
+    min-height: 0;
+  }
+
+  .srv-maint-content {
+    padding: 20px 20px 22px;
+    gap: 14px;
+  }
+}
+
+@media (max-width: 480px) {
+  .srv-maint-media-bar,
+  .srv-maint-media-foot {
+    padding: 9px 14px;
+  }
+
+  .srv-maint-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .srv-maint-btn {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .srv-maint-stage,
+  .srv-maint-dot,
+  .srv-maint-eq i,
+  .srv-maint-staff,
+  .srv-maint-spin {
+    animation: none;
+  }
+}
