@@ -1052,6 +1052,88 @@ export type LiveTranscriptionData = {
   active: boolean;
 };
 
+export type SystemAlertRecord = {
+  id: number;
+  severity: "info" | "warning" | "critical";
+  category: string;
+  title: string;
+  message: string;
+  service: string;
+  job_id: string | null;
+  job_kind: string | null;
+  compute_backend: string | null;
+  request_id: string | null;
+  duration_sec: number | null;
+  expected_max_sec: number | null;
+  metadata: Record<string, unknown>;
+  acknowledged: boolean;
+  acknowledged_by: string | null;
+  acknowledged_at: string | null;
+  created_at: string;
+};
+
+export type AdminMonitoringSnapshot = {
+  service: string;
+  started_at: string;
+  uptime_sec: number;
+  integrations: {
+    log_format: string;
+    log_level: string;
+    sentry_enabled: boolean;
+    sentry_error: string | null;
+    logtail_enabled: boolean;
+    webhook_enabled: boolean;
+    slow_http_ms: number;
+    gpu_anomaly_ratio: number;
+    gpu_sla_thresholds_sec: Record<string, number>;
+  };
+  http: {
+    total_requests: number;
+    status_2xx: number;
+    status_4xx: number;
+    status_5xx: number;
+    slow_requests: number;
+    error_rate_pct: number;
+    latency_ms: {
+      avg: number;
+      p50: number;
+      p95: number;
+      p99: number;
+      max: number;
+    };
+    slowest_routes: {
+      route: string;
+      count: number;
+      errors: number;
+      avg_ms: number;
+      max_ms: number;
+    }[];
+  };
+  jobs: {
+    active_running: number;
+    active_queued: number;
+    completed_since_boot: number;
+    failed_since_boot: number;
+    cancelled_since_boot: number;
+    gpu_anomalies_since_boot: number;
+    consecutive_failures: number;
+  };
+  stalled_jobs: {
+    job_id: string;
+    job_kind: string;
+    compute_backend: string | null;
+    elapsed_sec: number;
+    sla_sec: number;
+    worker_id: string | null;
+  }[];
+  alerts: SystemAlertRecord[];
+  alerts_summary: {
+    unacknowledged_total: number;
+    unacknowledged_critical: number;
+    unacknowledged_warning: number;
+  };
+};
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -1403,6 +1485,17 @@ export const api = {
       `/api/admin/orders/${encodeURIComponent(orderCode)}/refund`,
       json("POST", body),
     ),
+  adminMonitoring: (limit = 40) =>
+    request<AdminMonitoringSnapshot>(`/api/admin/monitoring?limit=${limit}`),
+  adminAckAlert: (alertId: number) =>
+    request<SystemAlertRecord>(`/api/admin/monitoring/alerts/${alertId}/ack`, { method: "POST" }),
+  adminAckAllAlerts: () =>
+    request<{ acknowledged_count: number; acknowledged_by: string; acknowledged_at: string }>(
+      "/api/admin/monitoring/alerts/ack-all",
+      { method: "POST" },
+    ),
+  adminSendTestAlert: () =>
+    request<SystemAlertRecord>("/api/admin/monitoring/test-alert", { method: "POST" }),
   savePracticeSession: (body: {
     project_id?: string;
     take_id?: string;

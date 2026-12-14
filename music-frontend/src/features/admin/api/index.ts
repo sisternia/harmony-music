@@ -7,6 +7,7 @@ import {
 } from "@/features/auth/api";
 import {
   api,
+  type AdminMonitoringSnapshot,
   type AdminPracticeSessionRecord,
   type AdminPublicShareRecord,
   type AdminUsageAnalytics,
@@ -16,6 +17,7 @@ import {
   type RefundRequestRecord,
   type ServerStatus,
   type StudioJob,
+  type SystemAlertRecord,
   type UsageJobLog,
 } from "@/features/user/studio/api";
 
@@ -50,6 +52,7 @@ export type MergedAdminUser = {
 };
 
 export type {
+  AdminMonitoringSnapshot,
   AdminPracticeSessionRecord,
   AdminPublicShareRecord,
   AdminUsageAnalytics,
@@ -59,6 +62,7 @@ export type {
   RefundRequestRecord,
   ServerStatus,
   StudioJob,
+  SystemAlertRecord,
   UsageJobLog,
 };
 
@@ -179,6 +183,10 @@ export const adminApi = {
     cancel_queued_jobs?: boolean;
   }) => api.adminSetServerStatus(payload),
   unloadEngine: () => api.unload(),
+  getMonitoring: (limit = 40) => api.adminMonitoring(limit),
+  ackAlert: (alertId: number) => api.adminAckAlert(alertId),
+  ackAllAlerts: () => api.adminAckAllAlerts(),
+  sendTestAlert: () => api.adminSendTestAlert(),
 };
 
 export function mergeAccountsAndWallets(

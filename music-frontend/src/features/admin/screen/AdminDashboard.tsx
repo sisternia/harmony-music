@@ -23,6 +23,7 @@ import { api } from "@/features/user/studio/api";
 import { emitServerStatusChanged } from "@/components/layout/ServerMaintenanceGate";
 import { formatVnd } from "@/features/user/studio/utils/credits";
 import { ProfilePage } from "@/features/user/profile";
+import { AdminMonitoringPanel } from "../components/AdminMonitoringPanel";
 import { AdminServerControlCard } from "../components/AdminServerControlCard";
 import {
   adminApi,
@@ -217,6 +218,17 @@ export function AdminDashboard({
   });
   const [serverToggleBusy, setServerToggleBusy] = useState(false);
 
+  const monitoringQuery = useQuery({
+    queryKey: ["admin-monitoring", authUser?.user_id],
+    queryFn: () => adminApi.getMonitoring(40),
+    enabled: isAdmin,
+    refetchInterval: section === "jobs" ? 10_000 : 30_000,
+    retry: false,
+  });
+  const [ackAlertBusyId, setAckAlertBusyId] = useState<number | null>(null);
+  const [ackAllBusy, setAckAllBusy] = useState(false);
+  const [testAlertBusy, setTestAlertBusy] = useState(false);
+
   const mergedUsers = useMemo(
     () => mergeAccountsAndWallets(accountsQuery.data ?? [], analyticsQuery.data?.wallets ?? []),
     [accountsQuery.data, analyticsQuery.data?.wallets],
@@ -290,6 +302,7 @@ export function AdminDashboard({
         projectsQuery.refetch(),
         configQuery.refetch(),
         serverStatusQuery.refetch(),
+        monitoringQuery.refetch(),
       ]);
       showToast("Đã cập nhật dữ liệu quản trị mới nhất.");
     } finally {
@@ -307,6 +320,45 @@ export function AdminDashboard({
       showToast(err instanceof Error ? err.message : "Không thể giải phóng bộ nhớ GPU.", "error");
     } finally {
       setUnloadBusy(false);
+    }
+  };
+
+  const handleAckAlert = async (alertId: number) => {
+    setAckAlertBusyId(alertId);
+    try {
+      await adminApi.ackAlert(alertId);
+      await monitoringQuery.refetch();
+      showToast(`Đã xác nhận xử lý cảnh báo #${alertId}.`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Không thể xác nhận cảnh báo.", "error");
+    } finally {
+      setAckAlertBusyId(null);
+    }
+  };
+
+  const handleAckAllAlerts = async () => {
+    setAckAllBusy(true);
+    try {
+      const res = await adminApi.ackAllAlerts();
+      await monitoringQuery.refetch();
+      showToast(`Đã xác nhận ${res.acknowledged_count} cảnh báo.`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Không thể xác nhận tất cả cảnh báo.", "error");
+    } finally {
+      setAckAllBusy(false);
+    }
+  };
+
+  const handleSendTestAlert = async () => {
+    setTestAlertBusy(true);
+    try {
+      await adminApi.sendTestAlert();
+      await monitoringQuery.refetch();
+      showToast("Đã gửi cảnh báo thử nghiệm tới nhật ký & webhook (nếu đã cấu hình).");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Không thể gửi cảnh báo thử nghiệm.", "error");
+    } finally {
+      setTestAlertBusy(false);
     }
   };
 
@@ -621,6 +673,17 @@ export function AdminDashboard({
               <span className={`admin-server-dot ${serverStatusQuery.data?.is_closed ? "closed" : "open"}`} />
               <span>{serverStatusQuery.data?.is_closed ? "Server đang đóng" : "Server đang mở"}</span>
             </button>
+            {(monitoringQuery.data?.alerts_summary.unacknowledged_total ?? 0) > 0 && (
+              <button
+                type="button"
+                className="admin-engine-pill admin-server-pill-btn is-closed"
+                title="Có cảnh báo vận hành chưa xử lý — nhấn để xem mục Tác vụ & Giám sát"
+                onClick={() => navigate("/admin/jobs")}
+              >
+                <span className="admin-server-dot closed" />
+                <span>{monitoringQuery.data?.alerts_summary.unacknowledged_total} cảnh báo</span>
+              </button>
+            )}
             <div className="admin-engine-pill" title="Trạng thái hạ tầng xử lý AI hiện tại">
               <span className={`admin-engine-dot ${configQuery.data?.busy || activeJobs.length > 0 ? "busy" : ""}`} />
               <span>
@@ -1275,6 +1338,17 @@ export function AdminDashboard({
         {/* SECTION 3: JOBS & GPU LOGS */}
         {section === "jobs" && (
           <>
+            <AdminMonitoringPanel
+              data={monitoringQuery.data}
+              loading={monitoringQuery.isPending}
+              busyAlertId={ackAlertBusyId}
+              ackAllBusy={ackAllBusy}
+              testBusy={testAlertBusy}
+              onAckAlert={handleAckAlert}
+              onAckAll={handleAckAllAlerts}
+              onSendTestAlert={handleSendTestAlert}
+            />
+
             <section className="admin-card">
               <div className="admin-card-head">
                 <div>
