@@ -19,4 +19,6 @@ boto3>=1.34
 yt-dlp[default]>=2024.8.0
 pykakasi>=2.3
 modal>=0.64
+psycopg2-binary>=2.9
+redis>=5.0
 

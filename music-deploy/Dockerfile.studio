@@ -36,5 +36,5 @@ EXPOSE 8100
 HEALTHCHECK --interval=20s --timeout=5s --start-period=20s --retries=3 \
   CMD curl -fsS http://127.0.0.1:8100/healthz || exit 1
 
-CMD ["sh", "-c", "exec python -m cover_studio --host 0.0.0.0 --port 8100 --root ${COVER_STUDIO_ROOT:-/data/projects} --device cpu --pretrained-dir '' --checkpoints-dir ''"]
+CMD ["sh", "-c", "exec python -m cover_studio --host 0.0.0.0 --port 8100 --root ${COVER_STUDIO_ROOT:-/data/projects} --workers ${UVICORN_WORKERS:-1} --device cpu --pretrained-dir '' --checkpoints-dir ''"]
 

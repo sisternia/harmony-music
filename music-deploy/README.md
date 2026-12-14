@@ -94,3 +94,28 @@ IMAGE_TAG=sha-abc1234 ./music-deploy/deploy.sh
 # Build trực tiếp từ mã nguồn trên máy
 ./music-deploy/deploy.sh --local-build
 ```
+
+---
+
+## 3. Chế độ Hợp nhất PostgreSQL 16 + Redis 7 + Multi-Worker (`P2-02`)
+
+Mặc định `docker-compose.yml` chạy gọn nhẹ bằng SQLite cục bộ để không gián đoạn dữ liệu đang chạy. Khi muốn chuyển sang kiến trúc đa worker dùng chung **PostgreSQL 16** (chung cho cả Django Accounts & FastAPI Cover Studio) + **Redis 7** (hàng đợi job ưu tiên bền vững chịu restart & rate limiter phân tán) + container **`studio-worker`** tách riêng:
+
+```bash
+# 1. Cấu hình DB_NAME, DB_USER, DB_PASSWORD trong music-deploy/.env
+# 2. Khởi chạy stack mở rộng (kèm PostgreSQL 16, Redis 7, 2 API worker & studio-worker riêng)
+./music-deploy/deploy.sh --scale --autodeploy
+
+# 3. Nhân bản thêm worker xử lý AI song song bất cứ lúc nào
+docker compose -f music-deploy/docker-compose.yml -f music-deploy/docker-compose.scale.yml \
+  --env-file music-deploy/.env up -d --scale studio-worker=2
+```
+
+Để chuyển toàn bộ dữ liệu từ SQLite (`.usage.db` + JSON dự án) sang PostgreSQL mà không mất dữ liệu (chạy lặp lại an toàn):
+
+```bash
+python music-backend/scripts/migrate_sqlite_to_postgres.py \
+  --usage-db /data/projects/.usage.db \
+  --projects-root /data/projects \
+  --database-url postgresql://harmony:PASSWORD@postgres:5432/harmony_auralis
+```

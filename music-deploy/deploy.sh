@@ -3,9 +3,11 @@
 # Works identically on WSL 2 + Cloudflare Tunnel and on a Linux VPS.
 #
 # Usage:
-#   ./music-deploy/deploy.sh                 # Pull pre-built GHCR images & roll out
-#   ./music-deploy/deploy.sh --autodeploy    # Pull GHCR images & start Watchtower auto-updater
-#   ./music-deploy/deploy.sh --local-build   # Build locally from source instead of pulling GHCR
+#   ./music-deploy/deploy.sh                        # Pull pre-built GHCR images & roll out
+#   ./music-deploy/deploy.sh --autodeploy           # Pull GHCR images & start Watchtower auto-updater
+#   ./music-deploy/deploy.sh --scale                # Enable unified PostgreSQL + Redis + dedicated studio-worker
+#   ./music-deploy/deploy.sh --scale --autodeploy   # Full production scale stack + Watchtower CD
+#   ./music-deploy/deploy.sh --local-build          # Build locally from source instead of pulling GHCR
 
 set -euo pipefail
 
@@ -13,6 +15,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENV_FILE="${ENV_FILE:-$ROOT_DIR/music-deploy/.env}"
 BASE_COMPOSE="$ROOT_DIR/music-deploy/docker-compose.yml"
 PROD_COMPOSE="$ROOT_DIR/music-deploy/docker-compose.prod.yml"
+SCALE_COMPOSE="$ROOT_DIR/music-deploy/docker-compose.scale.yml"
 
 if [ ! -f "$ENV_FILE" ]; then
   echo "[deploy] Missing $ENV_FILE. Copy music-deploy/.env.deploy.example first." >&2
@@ -21,10 +24,12 @@ fi
 
 MODE="ghcr"
 ENABLE_AUTODEPLOY=0
+ENABLE_SCALE=0
 for arg in "$@"; do
   case "$arg" in
     --local-build) MODE="local" ;;
     --autodeploy) ENABLE_AUTODEPLOY=1 ;;
+    --scale) ENABLE_SCALE=1 ;;
     *)
       echo "[deploy] Unknown option: $arg" >&2
       exit 1
@@ -46,8 +51,16 @@ STUDIO_PORT="${STUDIO_PORT:-8100}"
 FRONTEND_PORT="${FRONTEND_PORT:-8081}"
 
 COMPOSE_ARGS=(-f "$BASE_COMPOSE")
+if [ "$ENABLE_SCALE" -eq 1 ]; then
+  COMPOSE_ARGS+=(-f "$SCALE_COMPOSE")
+fi
 if [ "$MODE" = "ghcr" ]; then
   COMPOSE_ARGS+=(-f "$PROD_COMPOSE")
+  if [ "$ENABLE_SCALE" -eq 1 ]; then
+    GHCR_OWNER_VAL="$(read_env_var GHCR_OWNER)"
+    IMAGE_TAG_VAL="$(read_env_var IMAGE_TAG)"
+    export STUDIO_IMAGE="ghcr.io/${GHCR_OWNER_VAL:-sisternia}/harmony-auralis-studio:${IMAGE_TAG_VAL:-latest}"
+  fi
 fi
 COMPOSE_ARGS+=(--env-file "$ENV_FILE")
 

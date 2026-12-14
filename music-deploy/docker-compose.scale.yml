@@ -1,0 +1,121 @@
+# Harmony Auralis — Unified PostgreSQL + Redis + Multi-Worker Scale Stack (P2-02)
+#
+# Combines with base `docker-compose.yml` (and optionally `docker-compose.prod.yml`):
+#   docker compose -f music-deploy/docker-compose.yml -f music-deploy/docker-compose.scale.yml \
+#     --env-file music-deploy/.env up -d
+#
+# Or via helper script:
+#   ./music-deploy/deploy.sh --scale
+#   ./music-deploy/deploy.sh --scale --autodeploy
+#
+# Scale background workers horizontally at any time:
+#   docker compose -f music-deploy/docker-compose.yml -f music-deploy/docker-compose.scale.yml \
+#     --env-file music-deploy/.env up -d --scale studio-worker=2
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:-harmony_auralis}
+      POSTGRES_USER: ${DB_USER:-harmony}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-harmony_change_me_2026}
+      TZ: "Asia/Ho_Chi_Minh"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-harmony} -d ${DB_NAME:-harmony_auralis}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  accounts:
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://${DB_USER:-harmony}:${DB_PASSWORD:-harmony_change_me_2026}@postgres:5432/${DB_NAME:-harmony_auralis}}
+      DB_NAME: ${DB_NAME:-harmony_auralis}
+      DB_USER: ${DB_USER:-harmony}
+      DB_PASSWORD: ${DB_PASSWORD:-harmony_change_me_2026}
+      DB_HOST: postgres
+      DB_PORT: 5432
+
+  studio:
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      accounts:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://${DB_USER:-harmony}:${DB_PASSWORD:-harmony_change_me_2026}@postgres:5432/${DB_NAME:-harmony_auralis}}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      COVER_STUDIO_EMBEDDED_WORKER: "False"
+      UVICORN_WORKERS: ${STUDIO_API_WORKERS:-2}
+
+  studio-worker:
+    image: ${STUDIO_IMAGE:-harmony-auralis-studio:latest}
+    restart: unless-stopped
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command:
+      [
+        "sh",
+        "-c",
+        "exec python -m cover_studio.worker --root ${COVER_STUDIO_ROOT:-/data/projects} --device cpu --concurrency ${STUDIO_WORKER_CONCURRENCY:-2}",
+      ]
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-production}
+      DEBUG: ${DEBUG:-False}
+      SECRET_KEY: ${SECRET_KEY:?Set a strong SECRET_KEY (>= 24 chars) in music-deploy/.env}
+      COVER_STUDIO_ROOT: /data/projects
+      DATABASE_URL: ${DATABASE_URL:-postgresql://${DB_USER:-harmony}:${DB_PASSWORD:-harmony_change_me_2026}@postgres:5432/${DB_NAME:-harmony_auralis}}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      COVER_STUDIO_REQUIRE_REDIS: "True"
+      COMMERCIAL_SAFE_MODE: ${COMMERCIAL_SAFE_MODE:-False}
+      ALLOW_YOUTUBE_IMPORT: ${ALLOW_YOUTUBE_IMPORT:-True}
+      USE_MODAL_GPU: ${USE_MODAL_GPU:-False}
+      MODAL_TOKEN_ID: ${MODAL_TOKEN_ID:-}
+      MODAL_TOKEN_SECRET: ${MODAL_TOKEN_SECRET:-}
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
+      S3_BUCKET: ${S3_BUCKET:-}
+      S3_REGION: ${S3_REGION:-auto}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+      S3_PRESIGN_TTL: ${S3_PRESIGN_TTL:-3600}
+      APP_BASE_URL: ${APP_BASE_URL:-http://localhost:8081}
+      EMAIL_BACKEND: ${EMAIL_BACKEND:-django.core.mail.backends.console.EmailBackend}
+      EMAIL_HOST: ${EMAIL_HOST:-}
+      EMAIL_PORT: ${EMAIL_PORT:-587}
+      EMAIL_HOST_USER: ${EMAIL_HOST_USER:-}
+      EMAIL_HOST_PASSWORD: ${EMAIL_HOST_PASSWORD:-}
+      EMAIL_USE_TLS: ${EMAIL_USE_TLS:-True}
+      DEFAULT_FROM_EMAIL: ${DEFAULT_FROM_EMAIL:-no-reply@harmonyauralis.vn}
+    volumes:
+      - studio_data:/data/projects
+
+volumes:
+  postgres_data:
+  redis_data:
+
