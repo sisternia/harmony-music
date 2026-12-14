@@ -119,3 +119,16 @@ python music-backend/scripts/migrate_sqlite_to_postgres.py \
   --projects-root /data/projects \
   --database-url postgresql://harmony:PASSWORD@postgres:5432/harmony_auralis
 ```
+
+---
+
+## 4. Logging chuẩn hóa, Monitoring & Cảnh báo GPU (`P2-03`)
+
+- **Structured JSON Logs & Request Tracing:** Cả `accounts` (Django) và `studio` / `studio-worker` (FastAPI) đều xuất log NDJSON 1 dòng (`LOG_FORMAT=json`) kèm `request_id`, `job_id`, `worker_id`, `user_id` và tự động ẩn các khóa bí mật (`password`, `token`, `authorization`, `api_key`, `checksum`). Mọi phản hồi HTTP đều trả header `X-Request-ID` và `X-Response-Time-Ms`.
+- **Error Tracking & Log Shipping (tùy chọn qua `.env`):**
+  - `SENTRY_DSN`: bật báo cáo lỗi runtime & trace tự động lên Sentry (`sentry-sdk[fastapi]` & `sentry-sdk[django]`).
+  - `LOGTAIL_SOURCE_TOKEN`: đẩy log JSON bất đồng bộ lên BetterStack / Logtail.
+  - `ALERT_WEBHOOK_URL`: gửi cảnh báo tức thì qua Discord, Slack hoặc webhook JSON (có chống spam `ALERT_COOLDOWN_SEC=300`).
+- **Phát hiện bất thường GPU & Prometheus Metrics:**
+  - Tự động phát hiện tác vụ GPU vượt ngưỡng SLA (`GPU_ALERT_TRANSCRIBE_SEC`, `GPU_ALERT_GENERATE_SEC`, `GPU_ALERT_SONGSCRIPTION_SEC` nhân theo độ dài bài hát), tăng đột biến so với trung bình lịch sử (`GPU_ANOMALY_RATIO=2.5`), tác vụ treo đang chạy, và chuỗi lỗi GPU đột biến (`gpu_error_spike`).
+  - Xem & xác nhận cảnh báo trực tiếp tại trang Admin (`/admin/jobs`) hoặc lấy số liệu Prometheus tại `GET /metrics` (dùng `Authorization: Bearer <METRICS_TOKEN>` hoặc JWT Admin).
