@@ -1,16 +1,16 @@
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter, type Href } from "expo-router";
 import { StrictMode, useEffect, useState } from "react";
-import "../../../styles/fonts.css";
-import "../../../styles/theme.css";
+import "../../../../styles/fonts.css";
+import "../../../../styles/theme.css";
 import { API_VERSION, api, configureApiBase } from "../api";
-import { loadAuthSession, subscribeAuthSession, type AuthUserSession } from "../../auth/api";
-import { useT } from "../../../i18n";
-import { NewSongDialog } from "../../../components/studio/NewSong";
+import { loadAuthSession, subscribeAuthSession, type AuthUserSession } from "../../../auth/api";
+import { useT } from "../../../../i18n";
+import { NewSongDialog } from "../../../../components/studio/NewSong";
 import { Library } from "./Library";
 import { Studio } from "./Studio";
-import Navbar from "../../../components/layout/Navbar";
-import "../../../styles/global.css";
+import Navbar from "../../../../components/layout/Navbar";
+import "../../../../styles/global.css";
 
 function App({ path }: { path: string }) {
   const router = useRouter();

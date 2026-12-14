@@ -223,11 +223,6 @@ export function computeAvgConfidence(segments: SongscriptionSegment[]): number |
   return sum / vals.length;
 }
 
-export function formatClock(sec: number): string {
-  const safe = Math.max(0, Math.floor(sec));
-  return `${Math.floor(safe / 60)}:${String(safe % 60).padStart(2, "0")}`;
-}
-
 export function formatPreciseClock(sec: number): string {
   const safe = Math.max(0, sec);
   const mins = Math.floor(safe / 60);

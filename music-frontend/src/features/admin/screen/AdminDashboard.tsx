@@ -4,13 +4,24 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import {
+  formatDateTime,
+  formatDuration,
+  formatHandLabel,
+  formatUsd,
+  getJobStatusMeta,
+  labelBackend as labelBackendBase,
+  labelJobKind,
+  labelPlan,
+} from "@/components/common";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
+import {
   loadAuthSession,
   subscribeAuthSession,
   type AuthUserSession,
 } from "@/features/auth/api";
-import { api } from "@/features/studio/api";
+import { api } from "@/features/user/studio/api";
 import { emitServerStatusChanged } from "@/components/layout/ServerMaintenanceGate";
-import { formatVnd } from "@/features/studio/utils/credits";
+import { formatVnd } from "@/features/user/studio/utils/credits";
 import { ProfilePage } from "@/features/user/profile";
 import { AdminServerControlCard } from "../components/AdminServerControlCard";
 import {
@@ -61,93 +72,16 @@ const SECTION_META: Record<AdminSection, { title: string; subtitle: string }> = 
   },
 };
 
-const JOB_KIND_LABELS: Record<string, string> = {
-  transcribe: "Tách nốt âm thanh",
-  generate: "Phối piano AI",
-  score: "Xuất bản nhạc",
-  style: "Học phong cách",
-  lyrics: "Trích xuất lời",
-  songscription: "Songscription",
-  retranscribe: "Tách lại đoạn lỗi",
-};
-
-const BACKEND_LABELS: Record<string, string> = {
-  "modal-l4": "Modal GPU L4",
-  "local-cuda": "GPU cục bộ (CUDA)",
-  "local-cpu": "CPU cục bộ",
-};
-
-const PLAN_LABELS: Record<WalletPlan, string> = {
-  free: "Miễn phí",
-  pro: "Pro",
-  academy: "Học viện",
-};
-
 const CREDIT_PRESETS = [-50, 50, 200, 500];
+
+const labelBackend = (backend: string | null | undefined) =>
+  labelBackendBase(backend, { technical: true });
 
 function resolveAdminSection(path: string): AdminSection {
   if (path === "/admin/users") return "users";
   if (path === "/admin/jobs") return "jobs";
   if (path === "/admin/content") return "content";
   return "overview";
-}
-
-function labelJobKind(kind: string): string {
-  return JOB_KIND_LABELS[kind] ?? kind;
-}
-
-function labelBackend(backend: string | null | undefined): string {
-  if (!backend) return "Chưa xác định";
-  return BACKEND_LABELS[backend] ?? backend;
-}
-
-function labelStatus(status: string): { text: string; tone: "ok" | "warn" | "danger" | "accent" | "lavender" } {
-  switch (status) {
-    case "done":
-      return { text: "Hoàn tất", tone: "ok" };
-    case "running":
-      return { text: "Đang chạy", tone: "accent" };
-    case "queued":
-      return { text: "Đang chờ", tone: "lavender" };
-    case "error":
-      return { text: "Lỗi", tone: "danger" };
-    case "cancelled":
-      return { text: "Đã hủy", tone: "warn" };
-    default:
-      return { text: status, tone: "lavender" };
-  }
-}
-
-function formatUsd(val: number): string {
-  if (!Number.isFinite(val)) return "$0.0000";
-  return `$${val.toFixed(4)}`;
-}
-
-function formatDuration(sec: number): string {
-  if (!Number.isFinite(sec) || sec <= 0) return "0 giây";
-  if (sec < 60) return `${sec.toFixed(1)} giây`;
-  const mins = Math.floor(sec / 60);
-  const rem = Math.round(sec % 60);
-  return rem > 0 ? `${mins} phút ${rem} giây` : `${mins} phút`;
-}
-
-function formatDateTime(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleDateString("vi-VN", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-function formatHandLabel(hand: string): string {
-  if (hand === "R") return "Tay phải";
-  if (hand === "L") return "Tay trái";
-  return "Hai tay";
 }
 
 export function AdminDashboard({
@@ -447,7 +381,7 @@ export function AdminDashboard({
         qc.invalidateQueries({ queryKey: ["admin-usage"] }),
         qc.invalidateQueries({ queryKey: ["usage-me"] }),
       ]);
-      showToast(`Đã cập nhật gói ${PLAN_LABELS[walletPlan]} và ví credit cho ${walletTarget.email}.`);
+      showToast(`Đã cập nhật gói ${labelPlan(walletPlan)} và ví credit cho ${walletTarget.email}.`);
       setWalletTarget(null);
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Không cập nhật được ví credit.", "error");
@@ -734,7 +668,6 @@ export function AdminDashboard({
               status={serverStatusQuery.data ?? configQuery.data?.server_status}
               loading={serverStatusQuery.isPending}
               busy={serverToggleBusy}
-              formatDateTime={formatDateTime}
               onSubmit={handleSetServerStatus}
             />
 
@@ -1293,7 +1226,7 @@ export function AdminDashboard({
                                 u.plan === "academy" ? "accent" : u.plan === "pro" ? "lavender" : ""
                               }`}
                             >
-                              {PLAN_LABELS[u.plan] ?? u.plan}
+                              {labelPlan(u.plan)}
                             </span>
                           </td>
                           <td className="admin-num">
@@ -1356,7 +1289,7 @@ export function AdminDashboard({
               {activeJobs.length > 0 ? (
                 <div className="admin-queue-list">
                   {activeJobs.map(job => {
-                    const st = labelStatus(job.state);
+                    const st = getJobStatusMeta(job.state);
                     const pct = job.progress != null ? Math.round(Math.max(0, Math.min(1, job.progress)) * 100) : null;
                     return (
                       <div key={job.id} className="admin-queue-row">
@@ -1445,7 +1378,7 @@ export function AdminDashboard({
                     </thead>
                     <tbody>
                       {filteredLogs.map(log => {
-                        const st = labelStatus(log.status);
+                        const st = getJobStatusMeta(log.status);
                         return (
                           <tr key={log.job_id}>
                             <td className="admin-num">{formatDateTime(log.created_at)}</td>
@@ -1756,113 +1689,73 @@ export function AdminDashboard({
       )}
 
       {/* DESTRUCTIVE CONFIRMATION MODAL */}
-      {confirmAction && typeof document !== "undefined" && createPortal(
-        <div
-          className="admin-modal-backdrop"
-          onMouseDown={e => {
-            if (e.target === e.currentTarget && !confirmBusy) setConfirmAction(null);
-          }}
-        >
-          <section className="admin-modal" role="dialog" aria-modal="true" aria-label="Xác nhận thao tác">
-            <header className="admin-modal-head">
-              <div>
-                <h3>
-                  {confirmAction.kind === "delete-project"
-                    ? "Xóa dự án này?"
-                    : confirmAction.kind === "toggle-lock"
-                      ? confirmAction.locked
-                        ? "Khóa tài khoản người dùng?"
-                        : "Mở khóa tài khoản người dùng?"
-                      : "Thu hồi liên kết chia sẻ?"}
-                </h3>
-                <p>
-                  {confirmAction.kind === "toggle-lock"
-                    ? confirmAction.locked
-                      ? "Tài khoản bị khóa sẽ không thể đăng nhập hoặc sử dụng Studio cho đến khi được mở lại."
-                      : "Người dùng sẽ có thể đăng nhập và tiếp tục sử dụng hệ thống ngay lập tức."
-                    : "Thao tác này không thể hoàn tác."}
-                </p>
-              </div>
-              <button
-                type="button"
-                className="admin-modal-close"
-                disabled={confirmBusy}
-                onClick={() => setConfirmAction(null)}
-                aria-label="Đóng"
-              >
-                ×
-              </button>
-            </header>
-
-            <div className="admin-modal-body">
-              {confirmAction.kind === "delete-project" ? (
-                <p className="admin-cell-sub">
-                  Toàn bộ tệp âm thanh, MIDI, bản phối và bản nhạc của dự án{" "}
-                  <strong>{confirmAction.project.title}</strong> sẽ bị xóa khỏi hệ thống.
-                </p>
-              ) : confirmAction.kind === "toggle-lock" ? (
-                <>
-                  <p className="admin-cell-sub">
-                    {confirmAction.locked ? "Bạn sắp khóa tài khoản " : "Bạn sắp mở khóa tài khoản "}
-                    <strong>{confirmAction.user.email}</strong> (ID {confirmAction.user.user_id}).
-                  </p>
-                  {confirmAction.locked && (
-                    <div className="admin-field">
-                      <label htmlFor="admin-lock-reason">Lý do khóa (tùy chọn)</label>
-                      <input
-                        id="admin-lock-reason"
-                        className="admin-input"
-                        type="text"
-                        maxLength={240}
-                        value={lockReason}
-                        onChange={e => setLockReason(e.target.value)}
-                        placeholder="Ví dụ: Vi phạm điều khoản hoặc tạm ngừng theo yêu cầu"
-                      />
-                    </div>
-                  )}
-                </>
-              ) : (
-                <p className="admin-cell-sub">
-                  Liên kết công khai của bản nhạc <strong>{confirmAction.share.title}</strong> (mã{" "}
-                  <code>{confirmAction.share.token}</code>) sẽ ngừng hoạt động ngay lập tức.
-                </p>
-              )}
-            </div>
-
-            <footer className="admin-modal-foot">
-              <button
-                type="button"
-                className="admin-btn admin-btn-ghost"
-                disabled={confirmBusy}
-                onClick={() => setConfirmAction(null)}
-              >
-                Hủy
-              </button>
-              <button
-                type="button"
-                className={`admin-btn ${
-                  confirmAction.kind === "toggle-lock" && !confirmAction.locked
-                    ? "admin-btn-ok"
-                    : "admin-btn-danger"
-                }`}
-                disabled={confirmBusy}
-                onClick={() => void handleConfirmDestructive()}
-              >
-                {confirmBusy
-                  ? "Đang xử lý..."
-                  : confirmAction.kind === "delete-project"
-                    ? "Xác nhận xóa"
-                    : confirmAction.kind === "toggle-lock"
-                      ? confirmAction.locked
-                        ? "Xác nhận khóa"
-                        : "Xác nhận mở khóa"
-                      : "Xác nhận thu hồi"}
-              </button>
-            </footer>
-          </section>
-        </div>,
-        document.body,
-      )}
+      <ConfirmModal
+        open={Boolean(confirmAction)}
+        title={
+          confirmAction?.kind === "delete-project"
+            ? "Xóa dự án này?"
+            : confirmAction?.kind === "toggle-lock"
+              ? confirmAction.locked
+                ? "Khóa tài khoản người dùng?"
+                : "Mở khóa tài khoản người dùng?"
+              : "Thu hồi liên kết chia sẻ?"
+        }
+        subtitle={
+          confirmAction?.kind === "toggle-lock"
+            ? confirmAction.locked
+              ? "Tài khoản bị khóa sẽ không thể đăng nhập hoặc sử dụng Studio cho đến khi được mở lại."
+              : "Người dùng sẽ có thể đăng nhập và tiếp tục sử dụng hệ thống ngay lập tức."
+            : "Thao tác này không thể hoàn tác."
+        }
+        tone={confirmAction?.kind === "toggle-lock" && !confirmAction.locked ? "ok" : "danger"}
+        confirmLabel={
+          confirmAction?.kind === "delete-project"
+            ? "Xác nhận xóa"
+            : confirmAction?.kind === "toggle-lock"
+              ? confirmAction.locked
+                ? "Xác nhận khóa"
+                : "Xác nhận mở khóa"
+              : "Xác nhận thu hồi"
+        }
+        busy={confirmBusy}
+        busyLabel="Đang xử lý..."
+        showCloseButton
+        onClose={() => setConfirmAction(null)}
+        onConfirm={handleConfirmDestructive}
+        message={
+          confirmAction?.kind === "delete-project" ? (
+            <>
+              Toàn bộ tệp âm thanh, MIDI, bản phối và bản nhạc của dự án{" "}
+              <strong>{confirmAction.project.title}</strong> sẽ bị xóa khỏi hệ thống.
+            </>
+          ) : confirmAction?.kind === "toggle-lock" ? (
+            <>
+              {confirmAction.locked ? "Bạn sắp khóa tài khoản " : "Bạn sắp mở khóa tài khoản "}
+              <strong>{confirmAction.user.email}</strong> (ID {confirmAction.user.user_id}).
+            </>
+          ) : confirmAction?.kind === "revoke-share" ? (
+            <>
+              Liên kết công khai của bản nhạc <strong>{confirmAction.share.title}</strong> (mã{" "}
+              <code>{confirmAction.share.token}</code>) sẽ ngừng hoạt động ngay lập tức.
+            </>
+          ) : null
+        }
+      >
+        {confirmAction?.kind === "toggle-lock" && confirmAction.locked && (
+          <div className="admin-field">
+            <label htmlFor="admin-lock-reason">Lý do khóa (tùy chọn)</label>
+            <input
+              id="admin-lock-reason"
+              className="admin-input"
+              type="text"
+              maxLength={240}
+              value={lockReason}
+              onChange={e => setLockReason(e.target.value)}
+              placeholder="Ví dụ: Vi phạm điều khoản hoặc tạm ngừng theo yêu cầu"
+            />
+          </div>
+        )}
+      </ConfirmModal>
 
       {/* ADMIN REFUND REVIEW / DIRECT REFUND MODAL */}
       {refundModalInfo && typeof document !== "undefined" && createPortal(

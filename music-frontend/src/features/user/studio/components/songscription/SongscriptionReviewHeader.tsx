@@ -1,9 +1,9 @@
 import type { RefObject } from "react";
+import { formatClock } from "@/components/common";
 import type { RetranscribeLineResult, SongscriptionItem, SongscriptionSegment } from "../../api";
 import {
   computeReviewStats,
   exportTranscriptFiles,
-  formatClock,
   type ExportPolicy,
 } from "../../utils/lyricsUtils";
 

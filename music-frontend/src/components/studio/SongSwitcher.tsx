@@ -1,7 +1,7 @@
 // 上の帯の曲名。押すと曲の一覧が開き、そこから別の曲へ移ったり新しい曲を足したりできる
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { api } from "../../features/studio/api";
+import { api } from "../../features/user/studio/api";
 import { useT } from "../../i18n";
 import { Icon } from "../ui/StudioIcon";
 import { songArt, songStatus } from "./NewSong";

@@ -1,6 +1,7 @@
 import { useRouter, type Href } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { loadAuthSession, subscribeAuthSession, type AuthUserSession } from "../../auth/api";
+import { LandingPianoCoachPreview } from "@/components/piano/LandingPianoCoachPreview";
 import { Icon } from "../../../components/ui/StudioIcon";
 import "../styles/landing.css";
 
@@ -113,36 +114,6 @@ const LEVEL_DEMOS: Record<
     ],
   },
 };
-
-const WHITE_KEYS = [
-  { label: "C4", midi: 60 },
-  { label: "D4", midi: 62 },
-  { label: "E4", midi: 64 },
-  { label: "F4", midi: 65 },
-  { label: "G4", midi: 67 },
-  { label: "A4", midi: 69 },
-  { label: "B4", midi: 71 },
-  { label: "C5", midi: 72 },
-  { label: "D5", midi: 74 },
-  { label: "E5", midi: 76 },
-  { label: "F5", midi: 77 },
-  { label: "G5", midi: 79 },
-  { label: "A5", midi: 81 },
-  { label: "B5", midi: 83 },
-];
-
-const BLACK_KEYS = [
-  { label: "C♯4", midi: 61, leftPct: 4.8 },
-  { label: "D♯4", midi: 63, leftPct: 12.1 },
-  { label: "F♯4", midi: 66, leftPct: 26.3 },
-  { label: "G♯4", midi: 68, leftPct: 33.5 },
-  { label: "A♯4", midi: 70, leftPct: 40.7 },
-  { label: "C♯5", midi: 73, leftPct: 54.9 },
-  { label: "D♯5", midi: 75, leftPct: 62.1 },
-  { label: "F♯5", midi: 78, leftPct: 76.3 },
-  { label: "G♯5", midi: 80, leftPct: 83.5 },
-  { label: "A♯5", midi: 82, leftPct: 90.7 },
-];
 
 const SONGSCRIPTION_LINES = [
   { id: 1, time: "0:12.4 – 0:16.8", text: "Ánh chiều nghiêng qua phím đàn ngân vang giữa phố xưa", lang: "VI", conf: "98%" },
@@ -261,7 +232,6 @@ const FAQ_ITEMS = [
 export function LandingPage() {
   const router = useRouter();
   const rootRef = useRef<HTMLDivElement>(null);
-  const audioCtxRef = useRef<AudioContext | null>(null);
 
   const [authUser, setAuthUser] = useState<AuthUserSession | null>(() => loadAuthSession());
   const [scrollProgress, setScrollProgress] = useState(0);
@@ -270,8 +240,6 @@ export function LandingPage() {
   const [showcaseTab, setShowcaseTab] = useState<ShowcaseTab>("arrange");
   const [demoLevel, setDemoLevel] = useState<DemoLevel>("beginner");
   const [editorAutoFix, setEditorAutoFix] = useState(true);
-  const [activeMidi, setActiveMidi] = useState<number | null>(null);
-  const [lastPlayedLabel, setLastPlayedLabel] = useState("Nhấn phím đàn bên trên để nghe thử âm Piano");
   const [activeLyricId, setActiveLyricId] = useState(1);
   const [yearlyBilling, setYearlyBilling] = useState(true);
   const [openFaq, setOpenFaq] = useState<number | null>(0);
@@ -371,53 +339,6 @@ export function LandingPage() {
       if (typeof window !== "undefined") {
         window.history.replaceState(null, "", `/#${id}`);
       }
-    }
-  }, []);
-
-  const playDemoKey = useCallback((midi: number, label: string) => {
-    setActiveMidi(midi);
-    setLastPlayedLabel(`Đang phát: ${label} · MIDI ${midi}`);
-    window.setTimeout(() => {
-      setActiveMidi((cur) => (cur === midi ? null : cur));
-    }, 260);
-
-    try {
-      const AudioCtor =
-        window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtor) return;
-      if (!audioCtxRef.current) audioCtxRef.current = new AudioCtor();
-      const ctx = audioCtxRef.current;
-      if (ctx.state === "suspended") void ctx.resume();
-
-      const now = ctx.currentTime;
-      const freq = 440 * Math.pow(2, (midi - 69) / 12);
-
-      const gain = ctx.createGain();
-      gain.gain.setValueAtTime(0.001, now);
-      gain.gain.exponentialRampToValueAtTime(0.18, now + 0.014);
-      gain.gain.exponentialRampToValueAtTime(0.0008, now + 1.05);
-      gain.connect(ctx.destination);
-
-      const osc1 = ctx.createOscillator();
-      osc1.type = "triangle";
-      osc1.frequency.setValueAtTime(freq, now);
-      osc1.connect(gain);
-
-      const osc2 = ctx.createOscillator();
-      const harmonicGain = ctx.createGain();
-      harmonicGain.gain.setValueAtTime(0.06, now);
-      harmonicGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.5);
-      osc2.type = "sine";
-      osc2.frequency.setValueAtTime(freq * 2, now);
-      osc2.connect(harmonicGain);
-      harmonicGain.connect(ctx.destination);
-
-      osc1.start(now);
-      osc2.start(now);
-      osc1.stop(now + 1.1);
-      osc2.stop(now + 0.55);
-    } catch {
-      // Audio playback is optional enhancement
     }
   }, []);
 
@@ -778,60 +699,8 @@ export function LandingPage() {
               )}
 
               {showcaseTab === "piano" && (
-                <div className="lp-stage-panel lp-piano-stage">
-                  <div className="lp-piano-stage-top">
-                    <div>
-                      <h4>Đàn Piano 88 phím &amp; AI Piano Coach</h4>
-                      <span>Hỗ trợ chế độ chờ nốt (Wait Mode), luyện tay trái/phải và chấm điểm thời gian thực</span>
-                    </div>
-                    <div className="lp-coach-tags">
-                      <span className="lp-coach-tag hi">96% Chính xác</span>
-                      <span className="lp-coach-tag">Chuỗi 24 nốt</span>
-                      <span className="lp-coach-tag">Tốc độ 0.85x</span>
-                    </div>
-                  </div>
-
-                  <div className="lp-waterfall-preview" aria-hidden="true">
-                    <div className="lp-fall-bar lh" style={{ left: "7.5%", top: "10px", height: "38px" }} />
-                    <div className="lp-fall-bar lh" style={{ left: "21.8%", top: "30px", height: "34px", animationDelay: "0.7s" }} />
-                    <div className="lp-fall-bar" style={{ left: "50.3%", top: "6px", height: "34px", animationDelay: "0.35s" }} />
-                    <div className="lp-fall-bar" style={{ left: "64.6%", top: "36px", height: "32px", animationDelay: "1.1s" }} />
-                    <div className="lp-fall-bar" style={{ left: "78.8%", top: "16px", height: "40px", animationDelay: "1.5s" }} />
-                  </div>
-
-                  <div className="lp-mini-keyboard" role="group" aria-label="Bàn phím Piano tương tác thử âm">
-                    {WHITE_KEYS.map((k) => (
-                      <button
-                        key={k.midi}
-                        type="button"
-                        className={`lp-white-key ${activeMidi === k.midi ? "active" : ""}`}
-                        onMouseDown={() => playDemoKey(k.midi, k.label)}
-                        onClick={() => playDemoKey(k.midi, k.label)}
-                      >
-                        {k.label}
-                      </button>
-                    ))}
-                    {BLACK_KEYS.map((k) => (
-                      <button
-                        key={k.midi}
-                        type="button"
-                        className={`lp-black-key ${activeMidi === k.midi ? "active" : ""}`}
-                        style={{ left: `${k.leftPct}%` }}
-                        aria-label={`Phím ${k.label}`}
-                        onMouseDown={(e) => {
-                          e.stopPropagation();
-                          playDemoKey(k.midi, k.label);
-                        }}
-                      />
-                    ))}
-                  </div>
-
-                  <div className="lp-piano-hint">
-                    <span>{lastPlayedLabel}</span>
-                    <button type="button" className="lp-btn lp-btn-dark-outline" onClick={() => go("/piano")}>
-                      Mở toàn bộ 88 phím →
-                    </button>
-                  </div>
+                <div className="lp-stage-panel">
+                  <LandingPianoCoachPreview onOpenFullPiano={() => go("/piano")} />
                 </div>
               )}
 

@@ -1,11 +1,13 @@
 import { useState } from "react";
+import { formatDateTime as defaultFormatDateTime } from "@/components/common";
+import { StatusBadge } from "@/components/ui/StatusBadge";
 import type { ServerStatus } from "../api";
 
 interface AdminServerControlCardProps {
   status: ServerStatus | undefined;
   loading: boolean;
   busy: boolean;
-  formatDateTime: (iso: string | null | undefined) => string;
+  formatDateTime?: (iso: string | null | undefined) => string;
   onSubmit: (payload: {
     is_closed: boolean;
     message: string;
@@ -21,7 +23,7 @@ export function AdminServerControlCard({
   status,
   loading,
   busy,
-  formatDateTime,
+  formatDateTime = defaultFormatDateTime,
   onSubmit,
 }: AdminServerControlCardProps) {
   const isClosed = Boolean(status?.is_closed);
@@ -81,13 +83,13 @@ export function AdminServerControlCard({
         <div className="admin-server-title-group">
           <div className="admin-server-title-row">
             <h2>Trạng thái máy chủ (Đóng / Mở Server)</h2>
-            <span className={`admin-badge ${isClosed ? "danger" : "ok"}`}>
+            <StatusBadge tone={isClosed ? "danger" : "ok"} dot>
               {loading && !status
                 ? "Đang kiểm tra..."
                 : isClosed
-                  ? "● Đang tạm đóng (Bảo trì)"
-                  : "● Đang mở hoạt động"}
-            </span>
+                  ? "Đang tạm đóng (Bảo trì)"
+                  : "Đang mở hoạt động"}
+            </StatusBadge>
           </div>
           <p className="admin-server-desc">
             {isClosed

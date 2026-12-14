@@ -1,6 +1,6 @@
 // Bộ từ điển giao diện chuẩn Tiếng Việt cho Harmony Auralis (P1-04)
 import { useSyncExternalStore } from "react";
-import type { NumberKey } from "../features/studio/utils/params";
+import type { NumberKey } from "../features/user/studio/utils/params";
 
 export type Lang = "vi";
 

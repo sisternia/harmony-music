@@ -11,7 +11,8 @@ import '../styles/piano.css';
 import PianoStaff from '../components/PianoStaff';
 import PianoImport from '../components/PianoImport';
 import PianoSongPlayer from '../components/PianoSongPlayer';
-import RisingWaterfall, { type RisingWaterfallHandle } from '../components/RisingWaterfall';
+import RisingWaterfall, { type RisingWaterfallHandle } from '@/components/piano/RisingWaterfall';
+import { PianoKeyButton, PIANO_QWERTY_MAP } from '@/components/piano/PianoKeyButton';
 import { configurePianoApi, type PianoSong } from '../utils/transcription';
 import {
   consumePendingPianoLaunch,
@@ -35,68 +36,6 @@ allNotes.push("A0", "A#0", "B0");
   });
 });
 allNotes.push('C8');
-
-const noteToLabel = (note: string) => {
-  if (note.includes('#')) {
-    const A = note[0];
-    const octave = note[2];
-    const aSharp = A + '♯';
-    const B = A === 'G' ? 'A' : String.fromCharCode(A.charCodeAt(0) + 1);
-    const bFlat = B + '♭';
-    return (
-      <>
-        <span>{aSharp}<sub>{octave}</sub></span>
-        <br />
-        <span>{bFlat}<sub>{octave}</sub></span>
-      </>
-    );
-  } else {
-    const letter = note[0];
-    const octave = note[1];
-    return <>{letter}<sub>{octave}</sub></>;
-  }
-};
-
-const KEYBOARD_MAP: Record<string, string> = {
-  'KeyA': 'C4', 'KeyW': 'C#4', 'KeyS': 'D4', 'KeyE': 'D#4', 'KeyD': 'E4',
-  'KeyF': 'F4', 'KeyT': 'F#4', 'KeyG': 'G4', 'KeyY': 'G#4', 'KeyH': 'A4',
-  'KeyU': 'A#4', 'KeyJ': 'B4', 'KeyK': 'C5', 'KeyO': 'C#5', 'KeyL': 'D5',
-  'KeyP': 'D#5', 'Semicolon': 'E5', 'Quote': 'F5',
-};
-
-const PianoKey = React.memo(function PianoKey({ note, pressed, hand, targetHand, velocity, onPlay, onStop }: {
-  note: string;
-  pressed: boolean;
-  hand?: 'L' | 'R';
-  targetHand?: 'L' | 'R';
-  velocity: number;
-  onPlay: (note: string) => void;
-  onStop: (note: string) => void;
-}) {
-  const velocityLevel = Math.max(0, Math.min(1, velocity));
-  return (
-    <button
-      data-note={note}
-      data-hand={pressed && hand ? hand : undefined}
-      data-target={!pressed && targetHand ? targetHand : undefined}
-      className={pressed ? 'pressed' : ''}
-      style={{ '--velocity-stop': `${velocityLevel * 100}%` } as React.CSSProperties}
-      onPointerDown={event => {
-        if (event.pointerType === 'touch') return;
-        event.preventDefault();
-        if (event.button === 0) onPlay(note);
-      }}
-      onPointerEnter={event => { if (event.pointerType !== 'touch' && event.buttons === 1) onPlay(note); }}
-      onPointerLeave={event => { if (event.pointerType !== 'touch' && event.buttons === 1) onStop(note); }}
-      onPointerUp={event => { if (event.pointerType !== 'touch' && event.button === 0) onStop(note); }}
-      onPointerCancel={event => { if (event.pointerType !== 'touch') onStop(note); }}
-      aria-label={`Nốt ${note}`}
-      tabIndex={-1}
-    >
-      <span>{noteToLabel(note)}</span>
-    </button>
-  );
-});
 
 export default function PianoKeyboard({ apiUrl, nativeHost = false, initialSong = null, startInEdition = false, workspace = false, onNewTranscription, onProjectUpdate, onEditionChange }: {
   apiUrl?: string;
@@ -352,14 +291,14 @@ export default function PianoKeyboard({ apiUrl, nativeHost = false, initialSong 
       if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
       const target = event.target;
       if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select, button'))) return;
-      const note = KEYBOARD_MAP[event.code];
+      const note = PIANO_QWERTY_MAP[event.code];
       if (note) {
         event.preventDefault();
         playNote(note);
       }
     };
     const handleKeyUp = (event: KeyboardEvent) => {
-      const note = KEYBOARD_MAP[event.code];
+      const note = PIANO_QWERTY_MAP[event.code];
       if (note) stopNote(note);
     };
     const releasePressedNotes = () => {
@@ -507,7 +446,7 @@ export default function PianoKeyboard({ apiUrl, nativeHost = false, initialSong 
           >
             <div className="top-keys">
               {keysData.map(k => (
-                <PianoKey
+                <PianoKeyButton
                   key={k.note}
                   note={k.note}
                   pressed={pressedKeys.has(k.note) || playbackKeys.has(k.note)}
@@ -516,12 +455,13 @@ export default function PianoKeyboard({ apiUrl, nativeHost = false, initialSong 
                   velocity={playbackVelocities[k.note] ?? noteVelocities[k.note] ?? 0}
                   onPlay={playNote}
                   onStop={stopNote}
+                  tabIndex={-1}
                 />
               ))}
             </div>
             <div className="bottom-keys">
               {keysData.filter(k => !k.isBlack).map(k => (
-                <PianoKey
+                <PianoKeyButton
                   key={k.note}
                   note={k.note}
                   pressed={pressedKeys.has(k.note) || playbackKeys.has(k.note)}
@@ -530,6 +470,7 @@ export default function PianoKeyboard({ apiUrl, nativeHost = false, initialSong 
                   velocity={playbackVelocities[k.note] ?? noteVelocities[k.note] ?? 0}
                   onPlay={playNote}
                   onStop={stopNote}
+                  tabIndex={-1}
                 />
               ))}
             </div>

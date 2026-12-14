@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
 import { loadAuthSession, subscribeAuthSession, type AuthUserSession } from "@/features/auth/api";
-import { api, type ProjectSummary } from "@/features/studio/api";
+import { api, type ProjectSummary } from "@/features/user/studio/api";
 import { playNavbarFeedback } from "./navbar-feedback";
 
 type WorkspaceNavbarProps = {

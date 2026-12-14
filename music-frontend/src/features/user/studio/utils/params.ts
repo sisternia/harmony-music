@@ -1,6 +1,6 @@
 // 生成の設定の並びと範囲 (意味は piano_cover/generate.py の引数の説明と同じ。文言は i18n.ts)
 import type { Params } from "../api";
-import type { useT } from "../../../i18n";
+import type { useT } from "../../../../i18n";
 
 type Dict = ReturnType<typeof useT>;
 

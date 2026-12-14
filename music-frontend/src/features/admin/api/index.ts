@@ -17,7 +17,7 @@ import {
   type ServerStatus,
   type StudioJob,
   type UsageJobLog,
-} from "@/features/studio/api";
+} from "@/features/user/studio/api";
 
 export type RoleCode = "ADMIN" | "USER";
 export type WalletPlan = "free" | "pro" | "academy";

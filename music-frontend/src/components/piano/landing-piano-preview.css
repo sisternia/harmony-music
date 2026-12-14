@@ -1,0 +1,373 @@
+/* Embedded Real Piano & AI Coach Preview for Landing Page
+   Reuses exact .piano-page keyboard geometry, MidiWaterfall, and RisingWaterfall.
+   Strictly uses semantic design tokens from src/styles/theme.css — zero literal colors. */
+
+.piano-page.piano-landing-preview {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+  background: var(--panel);
+  color: var(--text);
+  font-family: "Be Vietnam Pro", "Segoe UI", system-ui, -apple-system, sans-serif;
+  user-select: none;
+}
+
+/* Header Row */
+.piano-landing-preview .lpp-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 16px;
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.piano-landing-preview .lpp-title-col {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.piano-landing-preview .lpp-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.piano-landing-preview .lpp-head h4 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.piano-landing-preview .lpp-range-pill {
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: var(--lavender-soft);
+  color: var(--accent-2);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.piano-landing-preview .lpp-head p {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+
+.piano-landing-preview .lpp-mode-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 6px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+}
+
+.piano-landing-preview .lpp-mode-group button {
+  height: 30px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.piano-landing-preview .lpp-mode-group button:hover {
+  color: var(--text);
+}
+
+.piano-landing-preview .lpp-mode-group button.on {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+/* Transport + Coach Telemetry Bar */
+.piano-landing-preview .lpp-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.piano-landing-preview .lpp-transport {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.piano-landing-preview .lpp-play-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 13px;
+  border-radius: 6px;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-family: inherit;
+  font-size: 0.79rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.piano-landing-preview .lpp-play-btn:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+.piano-landing-preview .lpp-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  background: var(--panel-2);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.piano-landing-preview .lpp-tool-btn:hover {
+  background: var(--bg-2);
+}
+
+.piano-landing-preview .lpp-hand-group,
+.piano-landing-preview .lpp-speed-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+}
+
+.piano-landing-preview .lpp-hand-group button,
+.piano-landing-preview .lpp-speed-group button {
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.piano-landing-preview .lpp-hand-group button.on,
+.piano-landing-preview .lpp-speed-group button.on {
+  background: var(--panel);
+  color: var(--accent);
+  box-shadow: var(--shadow-sm);
+}
+
+.piano-landing-preview .lpp-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.piano-landing-preview .lpp-stat {
+  padding: 4px 9px;
+  border-radius: 4px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.piano-landing-preview .lpp-stat strong {
+  color: var(--text);
+}
+
+.piano-landing-preview .lpp-stat.hi {
+  background: var(--ok-soft);
+  border-color: color-mix(in srgb, var(--ok) 35%, transparent);
+  color: var(--ok);
+}
+
+.piano-landing-preview .lpp-stat.hi strong {
+  color: var(--ok);
+}
+
+/* Real MidiWaterfall + RisingWaterfall Stage */
+.piano-landing-preview .lpp-waterfall-stage {
+  position: relative;
+  width: 100%;
+  height: 196px;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  overflow: hidden;
+}
+
+.piano-landing-preview .piano-midi-waterfall {
+  width: 100%;
+  height: 100%;
+}
+
+.piano-landing-preview .piano-midi-hud {
+  top: 10px;
+  left: 12px;
+  gap: 8px;
+}
+
+.piano-landing-preview .piano-midi-chord-lane {
+  min-width: 56px;
+  padding: 5px 9px;
+  border-radius: 6px;
+}
+
+.piano-landing-preview .piano-midi-chord-lane strong {
+  font-size: 15px;
+  min-height: 20px;
+}
+
+.piano-landing-preview .piano-midi-hand-legend {
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+}
+
+.piano-landing-preview .piano-midi-hand-legend .waterfall-dir-btn {
+  min-height: 24px;
+  padding: 2px 8px;
+  border-radius: 5px;
+}
+
+.piano-landing-preview .lpp-complete-banner {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--ok-soft);
+  border: 1px solid var(--ok);
+  color: var(--ok);
+  font-size: 0.8rem;
+  box-shadow: var(--shadow-sm);
+}
+
+/* Real 2-Octave Keyboard Alignment (C3..C5: override A0 first-child width to standard C key width) */
+.piano-landing-preview .keyboard {
+  height: 154px;
+  padding-bottom: 0;
+  border: 1px solid var(--line-strong);
+  border-top: 0;
+  border-radius: 0 0 6px 6px;
+  overflow: hidden;
+}
+
+.piano-landing-preview .top-keys button:first-child {
+  flex: 74606;
+}
+
+.piano-landing-preview .top-keys button:last-child {
+  flex: 124096;
+}
+
+.piano-landing-preview .keyboard button {
+  padding: 0.5rem 0;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.piano-landing-preview .top-keys button {
+  font-size: 9px;
+  padding: 0.35rem 0;
+}
+
+/* Footer Hint + Open Full 88-Key CTA */
+.piano-landing-preview .lpp-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 12px;
+}
+
+.piano-landing-preview .lpp-foot-hint {
+  font-size: 0.8rem;
+  color: var(--text-2);
+}
+
+.piano-landing-preview .lpp-open-full-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  background: var(--panel-2);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.piano-landing-preview .lpp-open-full-btn:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+
+@media (max-width: 720px) {
+  .piano-landing-preview .lpp-waterfall-stage {
+    height: 164px;
+  }
+
+  .piano-landing-preview .keyboard {
+    height: 126px;
+  }
+
+  .piano-landing-preview .keyboard button {
+    font-size: 9.5px;
+  }
+
+  .piano-landing-preview .top-keys button {
+    font-size: 8px;
+  }
+}
+

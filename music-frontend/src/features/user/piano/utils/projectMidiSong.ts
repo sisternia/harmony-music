@@ -1,4 +1,4 @@
-import { api, type CoverView, type SourceView } from '../../../studio/api';
+import { api, type CoverView, type SourceView } from '../../studio/api';
 import type { PianoSong, SongNote } from './transcription';
 import { normalizeMidiNotes } from './normalizeMidiNotes';
 import { assignPianoHands } from './assignPianoHands';

@@ -1,5 +1,5 @@
 // API (cover_studio/app.py) types & authenticated client
-import { isAccessTokenExpired, loadAuthSession, refreshAuthSession } from "../../auth/api";
+import { isAccessTokenExpired, loadAuthSession, refreshAuthSession } from "../../../auth/api";
 
 export type Params = {
   channel: number;

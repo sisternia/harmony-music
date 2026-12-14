@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { type PianoSong } from '../utils/transcription';
 import { parseMidi } from '../utils/parseMidi';
 import { sourceProjectMidi, takeProjectMidi } from '../utils/projectMidiSong';
-import { api, type ProjectDetail, type ProjectSummary } from '../../../studio/api';
+import { api, type ProjectDetail, type ProjectSummary } from '../../studio/api';
 
 type Props = { open: boolean; embedded?: boolean; onClose: () => void; onImported: (song: PianoSong) => void };
 

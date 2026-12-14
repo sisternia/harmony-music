@@ -2,8 +2,8 @@
 // MuseScore などの楽譜ソフトは要らない。印刷は A4 で描き直して別の窓からブラウザの印刷 (PDF にもできる) を使う
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { api, urls, type HandSize } from "../../features/studio/api";
-import { loadVerovioToolkit as loadToolkit, type Toolkit } from "../../features/studio/utils/verovio";
+import { api, urls, type HandSize } from "../../features/user/studio/api";
+import { loadVerovioToolkit as loadToolkit, type Toolkit } from "../../features/user/studio/utils/verovio";
 import { useT } from "../../i18n";
 import { Icon } from "../ui/StudioIcon";
 import { colors } from "@/theme/colors";

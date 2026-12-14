@@ -1,9 +1,9 @@
 // Clean, minimalist Piano Cover generator panel (simple presets up front, advanced ML knobs tucked away)
 import { useState } from "react";
-import type { Config, ContinueFrom, Params, PlanEntitlements, Take } from "../../features/studio/api";
+import type { Config, ContinueFrom, Params, PlanEntitlements, Take } from "../../features/user/studio/api";
 import { useT } from "../../i18n";
-import { estimateJobCreditsLocal } from "../../features/studio/utils/credits";
-import { CHANNEL_CFG, GROUPS, LENGTHS, formatTime, formatValue, type SliderDef } from "../../features/studio/utils/params";
+import { estimateJobCreditsLocal } from "../../features/user/studio/utils/credits";
+import { CHANNEL_CFG, GROUPS, LENGTHS, formatTime, formatValue, type SliderDef } from "../../features/user/studio/utils/params";
 import { Icon } from "../ui/StudioIcon";
 import { StyleSection } from "./StyleSection";
 

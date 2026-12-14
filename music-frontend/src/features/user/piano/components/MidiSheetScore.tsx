@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { loadVerovioToolkit } from '../../../studio/utils/verovio';
+import { loadVerovioToolkit } from '../../studio/utils/verovio';
 import type { PianoSong } from '../utils/transcription';
 import { buildMeasureTimings, midiToMusicXml, type EngravedMeasureTiming } from '../utils/midiToMusicXml';
 

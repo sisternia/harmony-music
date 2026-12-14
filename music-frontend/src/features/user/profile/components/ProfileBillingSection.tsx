@@ -2,13 +2,19 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  formatDateOnly,
+  formatDateTime,
+  formatStorageQuota,
+  labelPlan,
+} from "@/components/common";
+import {
   api,
   type BillingCatalogItem,
   type PaymentOrder,
   type PlanEntitlements,
   type WalletTransaction,
-} from "@/features/studio/api";
-import { formatVnd } from "@/features/studio/utils/credits";
+} from "@/features/user/studio/api";
+import { formatVnd } from "@/features/user/studio/utils/credits";
 
 type Props = {
   currentPlan: string;
@@ -50,12 +56,6 @@ const REFUND_QUICK_REASONS = [
   "Chưa có nhu cầu sử dụng",
 ];
 
-const PLAN_LABELS: Record<string, string> = {
-  free: "Miễn phí",
-  pro: "Pro Studio",
-  academy: "Học viện",
-};
-
 const PLAN_FEATURES: Record<string, string[]> = {
   free: [
     "Tập đàn Piano 88 phím, chỉnh nốt & xuất bản nhạc tức thì",
@@ -76,35 +76,6 @@ const PLAN_FEATURES: Record<string, string[]> = {
     "Quyền sử dụng cho lớp học, trung tâm âm nhạc & hỗ trợ riêng",
   ],
 };
-
-function formatDateOnly(iso: string | null | undefined): string {
-  if (!iso) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleDateString("vi-VN", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-  });
-}
-
-function formatStorageQuota(mb: number | undefined): string {
-  if (!mb || mb <= 0) return "500 MB";
-  return mb >= 1024 ? `${(mb / 1024).toFixed(mb % 1024 === 0 ? 0 : 1)} GB` : `${mb} MB`;
-}
-
-function formatDateTime(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleDateString("vi-VN", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
 
 function toCleanVietQrUrl(url: string): string {
   if (!url) return "";
@@ -255,7 +226,7 @@ export function ProfileBillingSection({
       void qc.invalidateQueries({ queryKey: ["billing-transactions"] });
       const ord = liveOrderQuery.data;
       if (ord?.item_kind === "plan" && ord.plan_grant) {
-        onNotify(`Đã kích hoạt gói ${PLAN_LABELS[ord.plan_grant] ?? ord.plan_grant} và cộng +${ord.credits_grant.toLocaleString("vi-VN")} credit!`);
+        onNotify(`Đã kích hoạt gói ${labelPlan(ord.plan_grant, "marketing")} và cộng +${ord.credits_grant.toLocaleString("vi-VN")} credit!`);
       } else {
         onNotify("Thanh toán đã được xác nhận! Credit đã được cộng vào ví.");
       }
@@ -316,7 +287,7 @@ export function ProfileBillingSection({
           if (synced.status === "paid") {
             const planNote =
               synced.item_kind === "plan" && synced.plan_grant
-                ? ` Đã mở khóa gói ${PLAN_LABELS[synced.plan_grant] ?? synced.plan_grant}.`
+                ? ` Đã mở khóa gói ${labelPlan(synced.plan_grant, "marketing")}.`
                 : "";
             onNotify(`Thanh toán PayOS thành công! Đã cộng +${synced.credits_grant.toLocaleString("vi-VN")} credit.${planNote}`);
           } else if (payosReturnAction === "cancel" || synced.status === "cancelled") {
@@ -352,7 +323,7 @@ export function ProfileBillingSection({
         ]);
         const planNote =
           latest.item_kind === "plan" && latest.plan_grant
-            ? ` Đã mở khóa gói ${PLAN_LABELS[latest.plan_grant] ?? latest.plan_grant}.`
+            ? ` Đã mở khóa gói ${labelPlan(latest.plan_grant, "marketing")}.`
             : "";
         onNotify(`Thanh toán đã được xác nhận! Đã cộng +${latest.credits_grant.toLocaleString("vi-VN")} credit.${planNote}`);
       } else {
@@ -395,7 +366,7 @@ export function ProfileBillingSection({
       ]);
       const planNote =
         res.order.item_kind === "plan" && res.order.plan_grant
-          ? ` Đã kích hoạt gói ${PLAN_LABELS[res.order.plan_grant] ?? res.order.plan_grant}!`
+          ? ` Đã kích hoạt gói ${labelPlan(res.order.plan_grant, "marketing")}!`
           : "";
       onNotify(`Đã cộng +${res.order.credits_grant.toLocaleString("vi-VN")} credit vào ví của bạn!${planNote}`);
     } catch (err) {
@@ -484,7 +455,7 @@ export function ProfileBillingSection({
 
   const orders = ordersQuery.data?.orders ?? [];
   const pendingOrders = orders.filter((o) => o.status === "pending");
-  const activePlanName = entitlements?.label ?? PLAN_LABELS[currentPlan] ?? "Miễn phí";
+  const activePlanName = entitlements?.label ?? labelPlan(currentPlan, "marketing");
   const expiryLabel = formatDateOnly(entitlements?.plan_expires_at ?? planExpiresAt);
   const queueLabel = entitlements?.queue_label ?? (currentPlan === "academy" ? "Ưu tiên cao nhất" : currentPlan === "pro" ? "Ưu tiên cao" : "Tiêu chuẩn");
   const maxTakes = entitlements?.max_takes_per_batch ?? (currentPlan === "free" ? 2 : 3);
@@ -889,7 +860,7 @@ export function ProfileBillingSection({
                   <h3 id="pb-modal-title">{activeOrder.title}</h3>
                   <p>
                     {activeOrder.item_kind === "plan" && activeOrder.plan_grant
-                      ? `+${activeOrder.credits_grant.toLocaleString("vi-VN")} credit · Kích hoạt đầy đủ quyền lợi gói ${PLAN_LABELS[activeOrder.plan_grant] ?? activeOrder.plan_grant}`
+                      ? `+${activeOrder.credits_grant.toLocaleString("vi-VN")} credit · Kích hoạt đầy đủ quyền lợi gói ${labelPlan(activeOrder.plan_grant, "marketing")}`
                       : `+${activeOrder.credits_grant.toLocaleString("vi-VN")} credit không hết hạn · Giữ nguyên gói hiện tại`}
                   </p>
                 </div>
@@ -915,7 +886,7 @@ export function ProfileBillingSection({
                     {activeOrder.item_kind === "plan" && activeOrder.plan_grant ? (
                       <>
                         Đã kích hoạt gói{" "}
-                        <strong>{PLAN_LABELS[activeOrder.plan_grant] ?? activeOrder.plan_grant}</strong> và cộng{" "}
+                        <strong>{labelPlan(activeOrder.plan_grant, "marketing")}</strong> và cộng{" "}
                         <strong>+{activeOrder.credits_grant.toLocaleString("vi-VN")} credit</strong> vào ví của bạn (
                         {formatVnd(activeOrder.amount_vnd)}).
                       </>

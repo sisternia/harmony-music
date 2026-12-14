@@ -1,0 +1,62 @@
+.ui-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+
+.ui-status-badge.size-sm {
+  padding: 1px 7px;
+  font-size: 11px;
+}
+
+.ui-status-badge.tone-ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 22%, transparent);
+}
+
+.ui-status-badge.tone-warn {
+  background: var(--warning-soft);
+  color: var(--warning);
+  border-color: color-mix(in srgb, var(--warning) 24%, transparent);
+}
+
+.ui-status-badge.tone-danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 22%, transparent);
+}
+
+.ui-status-badge.tone-accent {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.ui-status-badge.tone-lavender {
+  background: var(--lavender-soft);
+  color: var(--accent-2);
+  border-color: color-mix(in srgb, var(--accent-2) 22%, transparent);
+}
+
+.ui-status-badge.tone-muted {
+  background: var(--panel-2);
+  color: var(--text-2);
+  border-color: var(--line);
+}
+
+.ui-status-badge-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+

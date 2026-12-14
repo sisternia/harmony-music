@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import '../../../styles/theme.css';
+import { validateStrongPassword } from '@/components/ui/PasswordStrength';
 import { AuthApiError, authApi, saveAuthSession, type AuthUserSession } from '../api';
 import { type ContactKind } from '../components/fields';
 import { LoginScreen } from './LoginScreen';
@@ -31,17 +32,6 @@ function validContact(value: string, kind: ContactKind) {
   return kind === 'email'
     ? /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim())
     : /^\+?[\d\s().-]{8,}$/.test(value.trim()) && value.replace(/\D/g, '').length >= 8;
-}
-
-function validateStrongPassword(pw: string): string | null {
-  if (pw.length < 8) return 'Mật khẩu cần ít nhất 8 ký tự.';
-  if (!/[A-Z]/.test(pw)) return 'Mật khẩu cần có ít nhất 1 chữ in hoa (A–Z).';
-  if (!/[a-z]/.test(pw)) return 'Mật khẩu cần có ít nhất 1 chữ thường (a–z).';
-  if (!/[0-9]/.test(pw)) return 'Mật khẩu cần có ít nhất 1 chữ số (0–9).';
-  if (!/[!@#$%^&*()_+=[\]{};:'"<,.>/?|\\]/.test(pw)) {
-    return 'Mật khẩu cần có ít nhất 1 ký tự đặc biệt (!@#$%^&*...).';
-  }
-  return null;
 }
 
 export default function AuthDialog({ open, onClose, logo, initialStep = 'login', onAuthenticated, onStepChange }: Props) {

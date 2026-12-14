@@ -1,9 +1,9 @@
 import type { RefObject } from "react";
+import { formatClock } from "@/components/common";
 import type { ReviewStatus, SongscriptionSegment } from "../../api";
 import { getWordPlaybackState } from "../../utils/lyricsPlayback";
 import {
   computeReviewStats,
-  formatClock,
   getEffectiveEventType,
   getEffectiveReviewStatus,
 } from "../../utils/lyricsUtils";

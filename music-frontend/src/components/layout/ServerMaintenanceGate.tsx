@@ -6,7 +6,7 @@ import {
   subscribeAuthSession,
   type AuthUserSession,
 } from "@/features/auth/api";
-import type { ServerStatus } from "@/features/studio/api";
+import type { ServerStatus } from "@/features/user/studio/api";
 import { getApiBase } from "@/components/dom/StudioRouteScreen";
 import "./server-maintenance.css";
 

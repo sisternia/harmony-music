@@ -1,6 +1,6 @@
 import type { FormEvent, Ref } from 'react';
 import { FloatingField } from '../components/fields';
-import { PasswordStrength } from '../components/PasswordStrength';
+import { PasswordStrength } from '@/components/ui/PasswordStrength';
 
 export function ResetScreen({ password, confirmation, busy, setPassword, setConfirmation, onSubmit, firstField }: {
   password: string; confirmation: string; busy?: boolean; setPassword: (value: string) => void; setConfirmation: (value: string) => void;

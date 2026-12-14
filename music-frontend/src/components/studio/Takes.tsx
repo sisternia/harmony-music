@@ -1,9 +1,9 @@
 // テイクの一覧 (新しい順) と、選んだテイクの詳細
 import { useEffect, useRef, useState } from "react";
-import type { Config, Params, Take } from "../../features/studio/api";
+import type { Config, Params, Take } from "../../features/user/studio/api";
 import { progressText, useT } from "../../i18n";
-import { ALL_SLIDERS, diffChips, formatTime, formatValue, performerText } from "../../features/studio/utils/params";
-import { estimateJobCreditsLocal } from "../../features/studio/utils/credits";
+import { ALL_SLIDERS, diffChips, formatTime, formatValue, performerText } from "../../features/user/studio/utils/params";
+import { estimateJobCreditsLocal } from "../../features/user/studio/utils/credits";
 import { takeLabel } from "./CreatePanel";
 import { Icon } from "../ui/StudioIcon";
 import { useStyleName } from "./StyleSection";

@@ -10,9 +10,9 @@ import {
   type MidiRepairOptions,
   type MidiRepairPreviewResponse,
   type ProjectDetail,
-} from "../../features/studio/api";
-import { formatTime } from "../../features/studio/utils/params";
-import type { Player } from "../../features/studio/utils/player";
+} from "../../features/user/studio/api";
+import { formatTime } from "../../features/user/studio/utils/params";
+import type { Player } from "../../features/user/studio/utils/player";
 import { usePlayerState } from "./PlayerBar";
 
 type ToolMode = "select" | "draw";

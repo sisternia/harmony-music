@@ -1,14 +1,10 @@
 import { useRef, useState } from 'react';
-import type { PracticeHistoryResponse, PracticeSessionRecord } from '../../../studio/api';
+import { formatClock, formatHandLabel } from '@/components/common';
+import type { PracticeHistoryResponse, PracticeSessionRecord } from '../../studio/api';
 import type { CoachSummary, LoopRange, WeakSpot } from '../hooks/usePianoCoach';
 import type { PlaybackAudio } from '../hooks/usePianoPlayback';
 import { exportPianoCoverVideo, type VideoAspect } from '../utils/exportPianoVideo';
 import type { PianoSong } from '../utils/transcription';
-
-function formatClock(sec: number): string {
-  const s = Math.max(0, Math.floor(sec));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-}
 
 function gradeBadge(score: number): { label: string; tone: 'ok' | 'warn' | 'danger' } {
   if (score >= 90) return { label: 'Xuất sắc · S', tone: 'ok' };
@@ -58,7 +54,7 @@ export function CoachReportModal({
             <span className={`coach-grade-pill tone-${badge.tone}`}>{badge.label}</span>
             <p className="coach-score-sub">
               {summary.mode === 'wait' ? 'Wait Mode (Chờ đúng nốt)' : 'Flow Challenge (Theo nhịp)'} ·{' '}
-              {summary.practiceHand === 'R' ? 'Tay phải' : summary.practiceHand === 'L' ? 'Tay trái' : 'Hai tay'} ·{' '}
+              {formatHandLabel(summary.practiceHand)} ·{' '}
               {Math.round(summary.speed * 100)}% tốc độ
             </p>
             <div className="coach-kpis">

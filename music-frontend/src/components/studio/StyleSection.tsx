@@ -1,7 +1,7 @@
 // 「演奏者」の欄の中の、お気に入りから学習した好み (演奏者の埋め込みを 1 本だけ学習したもの)
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { api, type ModelEntry, type Style } from "../../features/studio/api";
+import { api, type ModelEntry, type Style } from "../../features/user/studio/api";
 import { progressText, useT } from "../../i18n";
 import { Icon } from "../ui/StudioIcon";
 

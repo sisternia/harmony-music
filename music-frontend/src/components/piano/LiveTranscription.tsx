@@ -1,9 +1,9 @@
 // 採譜中に確定したノートを、曲全体のピアノロールに順に描く。ステムは 1 つずつ左から右へ採譜されていく。
 // 原曲の音源を再生していれば再生位置も出し、クリックでそこへ移る
 import { useEffect, useRef, useState } from "react";
-import { ApiError, api, type LiveProgress, type LiveStem } from "../../features/studio/api";
+import { ApiError, api, type LiveProgress, type LiveStem } from "../../features/user/studio/api";
 import { useT } from "../../i18n";
-import type { Player } from "../../features/studio/utils/player";
+import type { Player } from "../../features/user/studio/utils/player";
 import { CANVAS_FONT } from "./PianoRoll";
 
 // [start, end, pitch, final]

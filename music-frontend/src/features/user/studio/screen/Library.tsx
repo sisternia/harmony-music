@@ -2,17 +2,19 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type ProjectSummary } from "../api";
 import { estimateJobCreditsLocal, probeAudioFileDuration } from "../utils/credits";
-import { loadAuthSession, subscribeAuthSession, type AuthUserSession } from "../../auth/api";
-import { songStatus } from "../../../components/studio/NewSong";
-import { useT } from "../../../i18n";
-import PianoKeyboard from "../../user/piano/screen/PianoKeyboard";
-import { ProfilePage } from "../../user/profile";
-import { AdminDashboard } from "../../admin";
+import { loadAuthSession, subscribeAuthSession, type AuthUserSession } from "../../../auth/api";
+import { songStatus } from "../../../../components/studio/NewSong";
+import { useT } from "../../../../i18n";
+import PianoKeyboard from "../../piano/screen/PianoKeyboard";
+import { ProfilePage } from "../../profile";
+import { AdminDashboard } from "../../../admin";
 import { Songscription } from "./Songscription";
-import Navbar from "../../../components/layout/Navbar";
-import Icon from "../../../components/ui/Icon";
-import { colors } from "../../../theme/colors";
-import "../../../styles/library-home.css";
+import { formatDateTime } from "@/components/common";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
+import Navbar from "../../../../components/layout/Navbar";
+import Icon from "../../../../components/ui/Icon";
+import { colors } from "../../../../theme/colors";
+import "../../../../styles/library-home.css";
 import "../styles/songscription-youtube.css";
 
 const logo = "/images/harmony-auralis-logo.png";
@@ -40,19 +42,6 @@ function deriveProjectStatus(project: ProjectSummary): DerivedProjectStatus {
     return { key: "ready", label: "Đã có bản phối", tone: "done" };
   }
   return { key: "draft", label: project.has_source ? "Sẵn sàng phối" : "Chưa xử lý", tone: "warn" };
-}
-
-function formatProjectDate(iso?: string | null): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleDateString("vi-VN", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
 }
 
 export function Library({
@@ -531,7 +520,7 @@ export function Library({
                 <div className="ss-lib-list">
                   {visibleProjects.map(project => {
                     const status = deriveProjectStatus(project);
-                    const dateLabel = formatProjectDate(project.created);
+                    const dateLabel = formatDateTime(project.created);
                     const sourceLabel = project.audio ? "Âm thanh gốc" : "Tệp MIDI";
 
                     return (
@@ -615,51 +604,18 @@ export function Library({
           </div>
         )}
       </main>
-      {deleteTarget && (
-        <div
-          className="ss-confirm-backdrop"
-          role="presentation"
-          onMouseDown={e => {
-            if (e.target === e.currentTarget && !deleteBusy) setDeleteTarget(null);
-          }}
-        >
-          <div
-            className="ss-confirm-dialog"
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby="proj-confirm-title"
-            aria-describedby="proj-confirm-desc"
-          >
-            <div className="ss-confirm-head">
-              <span className="ss-confirm-badge is-danger" aria-hidden="true">
-                <Icon name="trash" color={colors.danger} size={18} />
-              </span>
-              <h3 id="proj-confirm-title">Xóa bản nhạc</h3>
-            </div>
-            <p id="proj-confirm-desc" className="ss-confirm-message">
-              {t.confirmDeleteSong(deleteTarget.title, deleteTarget.takes)}
-            </p>
-            <div className="ss-confirm-actions">
-              <button
-                type="button"
-                className="ss-secondary-btn"
-                disabled={deleteBusy}
-                onClick={() => setDeleteTarget(null)}
-              >
-                Hủy
-              </button>
-              <button
-                type="button"
-                className="ss-danger-btn"
-                disabled={deleteBusy}
-                onClick={() => void confirmDeleteProject()}
-              >
-                {deleteBusy ? "Đang xóa…" : "Xóa vĩnh viễn"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        title="Xóa bản nhạc"
+        tone="danger"
+        icon={<Icon name="trash" color={colors.danger} size={18} />}
+        message={deleteTarget ? t.confirmDeleteSong(deleteTarget.title, deleteTarget.takes) : null}
+        confirmLabel="Xóa vĩnh viễn"
+        busyLabel="Đang xóa…"
+        busy={deleteBusy}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={confirmDeleteProject}
+      />
     </div>
   );
 }

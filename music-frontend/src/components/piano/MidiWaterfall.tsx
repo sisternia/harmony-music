@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { colors } from '@/theme/colors';
-import { type PianoSong } from '../utils/transcription';
-import { visibleNoteRange } from '../hooks/usePianoPlayback';
+import { type PianoSong } from '@/features/user/piano/utils/transcription';
+import { visibleNoteRange } from '@/features/user/piano/hooks/usePianoPlayback';
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 const BLACK_PCS = new Set([1, 3, 6, 8, 10]);

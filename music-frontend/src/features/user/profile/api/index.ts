@@ -5,7 +5,7 @@ import {
   loadAuthSession,
   refreshAuthSession,
 } from "@/features/auth/api";
-import type { HandSize } from "@/features/studio/api";
+import type { HandSize } from "@/features/user/studio/api";
 
 export type AccountProfile = {
   user_id: number;

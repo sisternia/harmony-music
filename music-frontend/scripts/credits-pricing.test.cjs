@@ -6,7 +6,7 @@ const vm = require("node:vm");
 
 // Load pure TS helper by stripping type annotations safely for node:test without build step
 function loadCreditsModule() {
-  const srcPath = path.join(__dirname, "..", "src", "features", "studio", "utils", "credits.ts");
+  const srcPath = path.join(__dirname, "..", "src", "features", "user", "studio", "utils", "credits.ts");
   const raw = fs.readFileSync(srcPath, "utf8");
   // Transpile minimal TS syntax via TypeScript compiler already installed in devDependencies
   const ts = require("typescript");

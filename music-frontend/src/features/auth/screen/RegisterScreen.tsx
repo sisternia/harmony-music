@@ -1,6 +1,6 @@
 import type { FormEvent, Ref } from 'react';
 import { FloatingField, type ContactKind } from '../components/fields';
-import { PasswordStrength } from '../components/PasswordStrength';
+import { PasswordStrength } from '@/components/ui/PasswordStrength';
 
 export function RegisterScreen({ contact, password, confirmation, busy, setContact, setPassword, setConfirmation, onSubmit, firstField }: {
   username?: string; contact: string; contactKind?: ContactKind; password: string; confirmation: string; busy?: boolean;

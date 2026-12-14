@@ -1,8 +1,8 @@
 // 画面の下に固定する再生バー。シークバーには原曲の波形とカバーの音の多さを重ねて描く
 import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { useT } from "../../i18n";
-import { formatTime } from "../../features/studio/utils/params";
-import type { Player } from "../../features/studio/utils/player";
+import { formatTime } from "../../features/user/studio/utils/params";
+import type { Player } from "../../features/user/studio/utils/player";
 import { Icon } from "../ui/StudioIcon";
 
 type Props = { player: Player; title: string; subtitle: string };

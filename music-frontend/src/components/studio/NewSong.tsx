@@ -1,8 +1,8 @@
 // 新しい曲の追加 (音源だけなら tsumugi で採譜、MIDI も一緒なら採譜を飛ばす)。曲の一覧と、上の帯から開くダイアログで使う
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { API_VERSION, api, type Config, type ProjectSummary } from "../../features/studio/api";
-import { estimateJobCreditsLocal, probeAudioFileDuration } from "../../features/studio/utils/credits";
+import { API_VERSION, api, type Config, type ProjectSummary } from "../../features/user/studio/api";
+import { estimateJobCreditsLocal, probeAudioFileDuration } from "../../features/user/studio/utils/credits";
 import { useT } from "../../i18n";
 import { coverBackgrounds } from "../../theme/colors";
 import { Icon } from "../ui/StudioIcon";

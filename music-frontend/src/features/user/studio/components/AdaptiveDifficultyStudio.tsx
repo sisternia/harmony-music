@@ -11,12 +11,12 @@ import {
   type ProjectDetail,
   type Take,
 } from "../api";
-import { takeLabel } from "../../../components/studio/CreatePanel";
-import { usePlayerState } from "../../../components/piano/PlayerBar";
-import { useT } from "../../../i18n";
+import { takeLabel } from "../../../../components/studio/CreatePanel";
+import { usePlayerState } from "../../../../components/piano/PlayerBar";
+import { useT } from "../../../../i18n";
 import { formatTime } from "../utils/params";
 import type { Player } from "../utils/player";
-import { loadUserPreferences } from "../../user/profile/preferences";
+import { loadUserPreferences } from "../../profile/preferences";
 import "../styles/adaptive-difficulty.css";
 
 type TransposeMode = "keep" | "easy" | "manual";

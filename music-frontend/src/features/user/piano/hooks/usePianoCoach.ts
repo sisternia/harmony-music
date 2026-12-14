@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { formatClock as fmtClock } from '@/components/common';
 import { midiNoteName, type PianoSong, type SongNote } from '../utils/transcription';
 
 export type CoachMode = 'listen' | 'wait' | 'flow';
@@ -52,11 +53,6 @@ export function noteNameToPitch(name: string): number | null {
   const semi = NOTE_SEMITONES[m[1][0].toUpperCase() + (m[1][1] ?? '')];
   if (semi === undefined) return null;
   return (Number(m[2]) + 1) * 12 + semi;
-}
-
-function fmtClock(sec: number): string {
-  const s = Math.max(0, Math.floor(sec));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
 function buildWaitSlices(notes: SongNote[], hand: PracticeHand): WaitSlice[] {

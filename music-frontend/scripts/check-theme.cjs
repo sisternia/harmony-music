@@ -13,7 +13,7 @@ check(normalize(fs.readFileSync(themePath, 'utf8')) === renderTheme(),
 // Every DOM entry must import the theme as a JS dependency. Metro does not
 // include our local CSS @imports in the delivered stylesheets.
 for (const entry of [
-  'src/features/studio/screen/ExpoStudio.tsx',
+  'src/features/user/studio/screen/ExpoStudio.tsx',
   'src/features/auth/screen/AuthDialog.tsx',
   'src/features/user/piano/screen/PianoKeyboard.tsx',
 ]) {

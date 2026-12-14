@@ -7,7 +7,7 @@ import {
   getSongscriptionModels,
   normalizeSongscriptionModelId,
 } from "../utils/songscriptionModels";
-import { loadUserPreferences } from "../../user/profile/preferences";
+import { loadUserPreferences } from "../../profile/preferences";
 import "../styles/songscription-create.css";
 
 const MEDIA_ACCEPT = /\.(mp3|wav|flac|m4a|ogg|opus|aac|mp4|webm|mkv)$/i;

@@ -1,8 +1,9 @@
 import { createPortal } from "react-dom";
-import Icon from "../../../../components/ui/Icon";
-import { colors } from "../../../../theme/colors";
+import { formatClock } from "@/components/common";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
+import Icon from "../../../../../components/ui/Icon";
+import { colors } from "../../../../../theme/colors";
 import type { SongscriptionItem } from "../../api";
-import { formatClock } from "../../utils/lyricsUtils";
 import type { ConfirmDialogState } from "./types";
 
 interface SongscriptionConfirmModalProps {
@@ -21,53 +22,23 @@ export function SongscriptionConfirmModal({
   if (!dialog) return null;
 
   return (
-    <div
-      className="ss-confirm-backdrop"
-      role="presentation"
-      onMouseDown={e => {
-        if (e.target === e.currentTarget && !busy) onClose();
-      }}
-    >
-      <div
-        className="ss-confirm-dialog"
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby="ss-confirm-title"
-        aria-describedby="ss-confirm-desc"
-      >
-        <div className="ss-confirm-head">
-          <span className={`ss-confirm-badge ${dialog.tone === "danger" ? "is-danger" : ""}`} aria-hidden="true">
-            <Icon
-              name={dialog.tone === "danger" ? "trash" : "songscription"}
-              color={dialog.tone === "danger" ? colors.danger : colors.primary}
-              size={18}
-            />
-          </span>
-          <h3 id="ss-confirm-title">{dialog.title}</h3>
-        </div>
-        <p id="ss-confirm-desc" className="ss-confirm-message">
-          {dialog.message}
-        </p>
-        <div className="ss-confirm-actions">
-          <button
-            type="button"
-            className="ss-secondary-btn"
-            disabled={busy}
-            onClick={onClose}
-          >
-            Hủy
-          </button>
-          <button
-            type="button"
-            className={dialog.tone === "danger" ? "ss-danger-btn" : "ss-primary-btn"}
-            disabled={busy}
-            onClick={() => void onConfirm()}
-          >
-            {busy ? "Đang xử lý…" : dialog.confirmLabel}
-          </button>
-        </div>
-      </div>
-    </div>
+    <ConfirmModal
+      open={Boolean(dialog)}
+      title={dialog.title}
+      message={dialog.message}
+      tone={dialog.tone === "danger" ? "danger" : "default"}
+      icon={
+        <Icon
+          name={dialog.tone === "danger" ? "trash" : "songscription"}
+          color={dialog.tone === "danger" ? colors.danger : colors.primary}
+          size={18}
+        />
+      }
+      confirmLabel={dialog.confirmLabel}
+      busy={busy}
+      onClose={onClose}
+      onConfirm={onConfirm}
+    />
   );
 }
 

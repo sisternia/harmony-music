@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { DifficultyLevel, HandSize } from "@/features/studio/api";
+import type { DifficultyLevel, HandSize } from "@/features/user/studio/api";
 
 export type CoachDefaultMode = "wait" | "flow";
 export type CoachDefaultSpeed = 0.75 | 0.85 | 1;

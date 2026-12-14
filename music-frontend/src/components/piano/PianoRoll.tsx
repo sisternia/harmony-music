@@ -1,9 +1,9 @@
 // カバーの音 (と、薄く原曲の MIDI) をピアノロールで見せる。再生位置に合わせて流れる。
 // クリックでその位置へ、ドラッグでループ区間、ホイールで横に動かす (Ctrl / ⌘ + ホイールで拡大縮小)。
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CoverView, SourceView } from "../../features/studio/api";
-import { formatTime } from "../../features/studio/utils/params";
-import type { Player } from "../../features/studio/utils/player";
+import type { CoverView, SourceView } from "../../features/user/studio/api";
+import { formatTime } from "../../features/user/studio/utils/params";
+import type { Player } from "../../features/user/studio/utils/player";
 
 type Props = {
   player: Player;

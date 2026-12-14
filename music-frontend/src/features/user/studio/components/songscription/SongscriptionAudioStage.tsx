@@ -1,11 +1,12 @@
 import type { CSSProperties, RefObject } from "react";
-import Icon from "../../../../components/ui/Icon";
-import VolumeControl from "../../../../components/ui/VolumeControl";
-import { colors } from "../../../../theme/colors";
+import { formatClock } from "@/components/common";
+import Icon from "../../../../../components/ui/Icon";
+import VolumeControl from "../../../../../components/ui/VolumeControl";
+import { colors } from "../../../../../theme/colors";
 import type { SongscriptionItem, SongscriptionSegment } from "../../api";
 import { YouTubeStagePlayer, type YouTubeStagePlayerHandle } from "../YouTubeStagePlayer";
 import { getWordPlaybackState } from "../../utils/lyricsPlayback";
-import { formatClock, getEffectiveEventType } from "../../utils/lyricsUtils";
+import { getEffectiveEventType } from "../../utils/lyricsUtils";
 import { getStemAudioHint, type AudioSourceMode, type IsolatedStreamInfo } from "./types";
 
 interface SongscriptionStudioToolbarProps {

@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
-import Icon from "../../../components/ui/Icon";
-import { colors } from "../../../theme/colors";
+import { formatDateTime } from "@/components/common";
+import Icon from "../../../../components/ui/Icon";
+import { colors } from "../../../../theme/colors";
 import type { ProjectSummary, SongscriptionItem } from "../api";
 
 export type LibraryStatusFilter = "all" | "running" | "needs_review" | "reviewed" | "failed";
@@ -28,19 +29,6 @@ function deriveSessionStatus(item: SongscriptionItem): DerivedStatus {
   }
   return { key: "reviewed", label: "Đã hoàn thành", tone: "done" };
 }
-function formatSessionDate(iso?: string | null): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleDateString("vi-VN", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
 export type SongscriptionLibraryViewProps = {
   items: SongscriptionItem[];
   projects: ProjectSummary[];
@@ -244,7 +232,7 @@ export function SongscriptionLibraryView({
               const pct = totalLines > 0 ? Math.round((doneCount / totalLines) * 100) : 0;
               const linkedProjectTitle =
                 item.project_id ? projectMap.get(item.project_id) || item.project_id : null;
-              const dateLabel = formatSessionDate(item.updated || item.completed || item.created);
+              const dateLabel = formatDateTime(item.updated || item.completed || item.created);
               const isBusy = busyActionId === item.id;
 
               return (

@@ -3,13 +3,26 @@ import { useGlobalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 
 import {
+  formatDateOnly,
+  formatDateTime,
+  formatDuration as formatDurationBase,
+  formatHandLabel,
+  getJobStatusMeta,
+  getPlanMeta,
+  labelBackend,
+  labelJobKind,
+} from "@/components/common";
+import { EyeIcon } from "@/components/ui/EyeIcon";
+import { PasswordStrength, validateStrongPassword } from "@/components/ui/PasswordStrength";
+import { ToggleSwitch } from "@/components/ui/ToggleSwitch";
+import {
   clearAuthSession,
   loadAuthSession,
   saveAuthSession,
   subscribeAuthSession,
   type AuthUserSession,
 } from "@/features/auth/api";
-import { api, type DifficultyLevel, type HandSize, type ProjectSummary } from "@/features/studio/api";
+import { api, type DifficultyLevel, type HandSize, type ProjectSummary } from "@/features/user/studio/api";
 import { profileApi } from "../api";
 import { ProfileBillingSection } from "../components/ProfileBillingSection";
 import {
@@ -29,27 +42,7 @@ type MidiProbeState = {
   devices: string[];
 };
 
-const JOB_KIND_LABELS: Record<string, string> = {
-  transcribe: "Tách nốt âm thanh",
-  generate: "Phối piano AI",
-  score: "Xuất bản nhạc",
-  style: "Học phong cách",
-  lyrics: "Trích xuất lời",
-  songscription: "Songscription",
-  retranscribe: "Tách lại đoạn lỗi",
-};
-
-const BACKEND_LABELS: Record<string, string> = {
-  "modal-l4": "Xử lý đám mây",
-  "local-cuda": "Xử lý trực tiếp",
-  "local-cpu": "Xử lý tiêu chuẩn",
-};
-
-const PLAN_CONFIG: Record<string, { label: string; monthly: number }> = {
-  free: { label: "Gói Miễn phí", monthly: 50 },
-  pro: { label: "Gói Pro", monthly: 500 },
-  academy: { label: "Gói Học viện", monthly: 3000 },
-};
+const formatDuration = (sec: number) => formatDurationBase(sec, { compact: true });
 
 const HAND_OPTIONS: { id: HandSize; label: string }[] = [
   { id: "small", label: "Nhỏ (7–8)" },
@@ -82,77 +75,6 @@ const LYRICS_LANG_OPTIONS: { id: LyricsDefaultLang; label: string }[] = [
   { id: "ja", label: "日本語 (Tiếng Nhật)" },
   { id: "ko", label: "한국어 (Tiếng Hàn)" },
 ];
-
-function labelJobKind(kind: string): string {
-  return JOB_KIND_LABELS[kind] ?? kind;
-}
-
-function labelBackend(backend: string | null | undefined): string {
-  if (!backend) return "Hệ thống";
-  return BACKEND_LABELS[backend] ?? backend;
-}
-
-function statusTone(status: string): "ok" | "warn" | "danger" | "accent" {
-  if (status === "done") return "ok";
-  if (status === "error") return "danger";
-  if (status === "cancelled") return "warn";
-  return "accent";
-}
-
-function statusText(status: string): string {
-  switch (status) {
-    case "done":
-      return "Hoàn tất";
-    case "running":
-      return "Đang chạy";
-    case "queued":
-      return "Đang chờ";
-    case "error":
-      return "Lỗi";
-    case "cancelled":
-      return "Đã hủy";
-    default:
-      return status;
-  }
-}
-
-function formatDuration(sec: number): string {
-  if (!Number.isFinite(sec) || sec <= 0) return "0 giây";
-  if (sec < 60) return `${sec.toFixed(1)} giây`;
-  const mins = Math.floor(sec / 60);
-  const rem = Math.round(sec % 60);
-  return rem > 0 ? `${mins}p ${rem}s` : `${mins} phút`;
-}
-
-function formatDateTime(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleDateString("vi-VN", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-function formatShortDate(iso: string | null | undefined): string {
-  if (!iso) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleDateString("vi-VN", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-  });
-}
-
-function formatHandLabel(hand: string): string {
-  if (hand === "R") return "Tay phải";
-  if (hand === "L") return "Tay trái";
-  return "Hai tay";
-}
 
 function playTestPianoTone(): void {
   if (typeof window === "undefined") return;
@@ -189,44 +111,6 @@ function playTestPianoTone(): void {
   } catch {
     // ignore autoplay restriction
   }
-}
-
-function EyeIcon({ visible }: { visible: boolean }) {
-  return visible ? (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
-      <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
-      <path d="M1 1l22 22" />
-    </svg>
-  ) : (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-      <circle cx="12" cy="12" r="3" />
-    </svg>
-  );
-}
-
-function ToggleSwitch({
-  checked,
-  label,
-  onToggle,
-}: {
-  checked: boolean;
-  label: string;
-  onToggle: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      className={`profile-switch ${checked ? "on" : ""}`}
-      onClick={onToggle}
-    >
-      <span className="profile-switch-knob" />
-    </button>
-  );
 }
 
 function readInitialProfileParams(): {
@@ -418,22 +302,6 @@ export function ProfilePage({
     }
   }, []);
 
-  const pwChecks = useMemo(
-    () => ({
-      length: newPassword.length >= 8,
-      upper: /[A-Z]/.test(newPassword),
-      lower: /[a-z]/.test(newPassword),
-      digit: /[0-9]/.test(newPassword),
-      special: /[!@#$%^&*()_+=[\]{};:'"<,.>/?|\\]/.test(newPassword),
-    }),
-    [newPassword],
-  );
-
-  const pwScore = useMemo(
-    () => Object.values(pwChecks).filter(Boolean).length,
-    [pwChecks],
-  );
-
   const projectStats = useMemo(() => {
     let totalTakes = 0;
     let totalFavs = 0;
@@ -483,8 +351,9 @@ export function ProfilePage({
       setPwError("Vui lòng nhập đầy đủ các ô mật khẩu.");
       return;
     }
-    if (pwScore < 5) {
-      setPwError("Mật khẩu mới chưa đáp ứng đủ yêu cầu bảo mật.");
+    const pwProblem = validateStrongPassword(newPassword);
+    if (pwProblem) {
+      setPwError(pwProblem);
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -618,7 +487,7 @@ export function ProfilePage({
   const wallet = usageQuery.data?.wallet;
   const stats = usageQuery.data?.stats;
   const planKey = (wallet?.plan || "free").toLowerCase();
-  const planMeta = PLAN_CONFIG[planKey] ?? { label: planKey.toUpperCase(), monthly: 100 };
+  const planMeta = getPlanMeta(planKey);
   const balance = wallet?.credits_balance ?? 0;
   const used = wallet?.credits_used ?? 0;
   const quotaBase = Math.max(planMeta.monthly, balance + used, 1);
@@ -656,7 +525,7 @@ export function ProfilePage({
       ];
   const storagePct = storage ? Math.min(100, Math.round((storage.total_mb / Math.max(1, storage.quota_mb)) * 100)) : 0;
   const myShares = sharesQuery.data?.shares ?? [];
-  const joinedText = formatShortDate(meQuery.data?.create_time);
+  const joinedText = formatDateOnly(meQuery.data?.create_time);
 
   return (
     <div className="profile-page">
@@ -701,7 +570,7 @@ export function ProfilePage({
                 </div>
                 <small>
                   {planMeta.label}
-                  {wallet?.plan_expires_at ? ` · đến ${formatShortDate(wallet.plan_expires_at)}` : ""} ·{" "}
+                  {wallet?.plan_expires_at ? ` · đến ${formatDateOnly(wallet.plan_expires_at)}` : ""} ·{" "}
                   {projectStats.count} dự án ·{" "}
                   <button
                     type="button"
@@ -965,7 +834,8 @@ export function ProfilePage({
                 {filteredFeed.length > 0 ? (
                   <div className="profile-hairline-list">
                     {filteredFeed.slice(0, 8).map(log => {
-                      const tone = statusTone(log.status);
+                      const statusMeta = getJobStatusMeta(log.status);
+                      const tone = statusMeta.tone === "lavender" ? "accent" : statusMeta.tone;
                       return (
                         <div key={log.job_id} className="profile-hairline-row">
                           <div className="profile-feed-main">
@@ -984,7 +854,7 @@ export function ProfilePage({
                                 ? `+${log.credits_refunded} hoàn`
                                 : log.credits_charged > 0
                                   ? `-${log.credits_charged} cr`
-                                  : statusText(log.status)}
+                                  : statusMeta.text}
                             </em>
                           </div>
                         </div>
@@ -1026,7 +896,7 @@ export function ProfilePage({
                           <span>
                             {proj.takes} bản phối
                             {proj.favorites > 0 ? ` · ${proj.favorites} yêu thích` : ""}
-                            {proj.created ? ` · ${formatShortDate(proj.created)}` : ""}
+                            {proj.created ? ` · ${formatDateOnly(proj.created)}` : ""}
                           </span>
                         </div>
                         <span className="profile-chevron" aria-hidden="true">›</span>
@@ -1164,22 +1034,7 @@ export function ProfilePage({
                           <EyeIcon visible={showNew} />
                         </button>
                       </div>
-                      <div className="profile-pw-meter" aria-label="Độ mạnh mật khẩu">
-                        <div className="profile-pw-track">
-                          {[1, 2, 3, 4, 5].map(step => {
-                            const active = pwScore >= step;
-                            const level = !active ? "" : pwScore <= 2 ? "weak" : pwScore <= 4 ? "medium" : "strong";
-                            return <span key={step} className={level} />;
-                          })}
-                        </div>
-                        <p className="profile-pw-criteria">
-                          <span className={pwChecks.length ? "ok" : ""}>8+ ký tự</span> ·{" "}
-                          <span className={pwChecks.upper ? "ok" : ""}>chữ hoa</span> ·{" "}
-                          <span className={pwChecks.lower ? "ok" : ""}>chữ thường</span> ·{" "}
-                          <span className={pwChecks.digit ? "ok" : ""}>số</span> ·{" "}
-                          <span className={pwChecks.special ? "ok" : ""}>ký tự đặc biệt</span>
-                        </p>
-                      </div>
+                      <PasswordStrength password={newPassword} variant="compact" showCriteria />
                     </div>
 
                     <div className="profile-field">

@@ -1,6 +1,6 @@
 'use dom';
 
-import ExpoStudio from "../../features/studio/screen/ExpoStudio";
+import ExpoStudio from "../../features/user/studio/screen/ExpoStudio";
 
 export default function StudioDOM({
   apiBase,
