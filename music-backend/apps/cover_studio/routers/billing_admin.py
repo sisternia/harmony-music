@@ -408,5 +408,36 @@ def build_billing_admin_router(ctx: AppContext) -> APIRouter:
             force_if_insufficient_credits=body.force_if_insufficient_credits,
         )
 
+    # ------------------------------------------------------------ Admin Observability & Alerts (P2-03)
+    @router.get("/api/admin/monitoring")
+    def admin_get_monitoring(request: Request, limit: int = 40):
+        require_admin_user(request)
+        return ctx.monitor.snapshot(
+            active_jobs=ctx.runner.active_jobs(),
+            alert_limit=max(1, min(200, int(limit))),
+        )
+
+    @router.post("/api/admin/monitoring/alerts/{alert_id}/ack")
+    def admin_ack_alert(alert_id: int, request: Request):
+        admin = require_admin_user(request)
+        return ctx.usage.acknowledge_system_alert(
+            alert_id,
+            by_email=admin.email or f"admin#{admin.user_id}",
+        )
+
+    @router.post("/api/admin/monitoring/alerts/ack-all")
+    def admin_ack_all_alerts(request: Request):
+        admin = require_admin_user(request)
+        return ctx.usage.acknowledge_all_alerts(
+            by_email=admin.email or f"admin#{admin.user_id}",
+        )
+
+    @router.post("/api/admin/monitoring/test-alert")
+    def admin_send_test_alert(request: Request):
+        admin = require_admin_user(request)
+        return ctx.monitor.send_test_alert(
+            triggered_by=admin.email or f"admin#{admin.user_id}",
+        )
+
     return router
 

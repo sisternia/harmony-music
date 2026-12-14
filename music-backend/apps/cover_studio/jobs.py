@@ -23,6 +23,7 @@ from .job_store import (
     RedisJobBroker,
     default_worker_id,
 )
+from .observability import bind_trace_context, capture_exception
 from .project import now
 
 log = logging.getLogger(__name__)
@@ -618,29 +619,47 @@ class Runner:
             )
             hb_thread.start()
 
-        if self._on_start is not None:
-            try:
-                self._on_start(job)
-            except Exception:
-                log.exception("Không thể ghi nhận bắt đầu tác vụ")
+        with bind_trace_context(job_id=job.id, worker_id=worker_id, user_id=job.owner_id):
+            if self._on_start is not None:
+                try:
+                    self._on_start(job)
+                except Exception:
+                    log.exception("Không thể ghi nhận bắt đầu tác vụ")
 
-        try:
-            self._handle(job)
-        except Cancelled:
-            self._end(job, "cancelled")
-        except Exception as e:  # noqa: BLE001
-            job.add_log(traceback.format_exc().rstrip())
-            log.error("%s", traceback.format_exc().rstrip())
-            job.error = f"{type(e).__name__}: {e}"
-            self._end(job, "error")
-        else:
-            job.progress = 1.0
-            self._end(job, "done")
-        finally:
-            stop_heartbeat.set()
-            if hb_thread is not None:
-                hb_thread.join(timeout=2)
-            job._on_sync = None
+            try:
+                self._handle(job)
+            except Cancelled:
+                self._end(job, "cancelled")
+            except Exception as e:  # noqa: BLE001
+                job.add_log(traceback.format_exc().rstrip())
+                log.exception(
+                    "Job %s (%s) failed: %s",
+                    job.id,
+                    job.kind,
+                    e,
+                    extra={"event": "job.exception", "job_kind": job.kind, "compute_backend": job.compute_backend},
+                )
+                capture_exception(
+                    e,
+                    context={
+                        "job_id": job.id,
+                        "job_kind": job.kind,
+                        "project_id": job.project,
+                        "compute_backend": job.compute_backend,
+                        "owner_id": job.owner_id,
+                        "worker_id": worker_id,
+                    },
+                )
+                job.error = f"{type(e).__name__}: {e}"
+                self._end(job, "error")
+            else:
+                job.progress = 1.0
+                self._end(job, "done")
+            finally:
+                stop_heartbeat.set()
+                if hb_thread is not None:
+                    hb_thread.join(timeout=2)
+                job._on_sync = None
 
     def _work(self, worker_id: str) -> None:
         if self._redis is not None and self._job_store is not None:

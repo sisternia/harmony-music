@@ -81,6 +81,7 @@ INSTALLED_APPS = [
 # =========================
 
 MIDDLEWARE = [
+    "config.observability.RequestTracingMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "corsheaders.middleware.CorsMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -257,6 +258,8 @@ CORS_ALLOWED_ORIGINS = [
     if origin.strip()
 ]
 
+CORS_EXPOSE_HEADERS = ["X-Request-ID", "X-Response-Time-Ms"]
+
 _csrf_trusted_raw = config("CSRF_TRUSTED_ORIGINS", default="")
 CSRF_TRUSTED_ORIGINS = [
     origin.strip().rstrip("/")
@@ -282,3 +285,47 @@ VERIFY_CODE_EXPIRE_MINUTES = config(
     default=10,
     cast=int,
 )
+
+# =========================
+# OBSERVABILITY & STRUCTURED LOGGING (P2-03)
+# =========================
+_log_format = config("LOG_FORMAT", default="").strip().lower()
+if _log_format not in {"json", "text"}:
+    _log_format = "text" if DEBUG else "json"
+_log_level = config("LOG_LEVEL", default="INFO").strip().upper()
+if _log_level not in {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}:
+    _log_level = "INFO"
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {
+        "json": {
+            "()": "config.observability.AccountsJsonFormatter",
+        },
+        "text": {
+            "format": "%(asctime)s [%(levelname)s] accounts %(name)s: %(message)s",
+        },
+    },
+    "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+            "formatter": _log_format,
+        },
+    },
+    "root": {
+        "handlers": ["console"],
+        "level": _log_level,
+    },
+    "loggers": {
+        "django.request": {
+            "handlers": ["console"],
+            "level": "WARNING",
+            "propagate": False,
+        },
+    },
+}
+
+from config.observability import init_accounts_sentry as _init_accounts_sentry  # noqa: E402
+
+_init_accounts_sentry()

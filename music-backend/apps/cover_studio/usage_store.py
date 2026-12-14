@@ -692,6 +692,29 @@ class UsageStore:
                     locked_at TEXT NOT NULL,
                     locked_by TEXT NOT NULL DEFAULT ''
                 );
+
+                CREATE TABLE IF NOT EXISTS system_alerts (
+                    id {pk_id},
+                    severity TEXT NOT NULL DEFAULT 'warning',
+                    category TEXT NOT NULL DEFAULT 'runtime',
+                    title TEXT NOT NULL,
+                    message TEXT NOT NULL DEFAULT '',
+                    service TEXT NOT NULL DEFAULT 'cover-studio',
+                    job_id TEXT,
+                    job_kind TEXT,
+                    compute_backend TEXT,
+                    request_id TEXT,
+                    duration_sec {real},
+                    expected_max_sec {real},
+                    metadata_json TEXT NOT NULL DEFAULT '{{}}',
+                    acknowledged INTEGER NOT NULL DEFAULT 0,
+                    acknowledged_by TEXT,
+                    acknowledged_at TEXT,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_alerts_created ON system_alerts(created_at DESC, id DESC);
+                CREATE INDEX IF NOT EXISTS idx_alerts_ack ON system_alerts(acknowledged, severity, created_at DESC);
                 """
             )
             # Safe schema upgrade for existing databases created before P1-02 / PayOS v2 / Plan Expiry
@@ -2781,5 +2804,204 @@ class UsageStore:
                     "locked_at": None,
                     "locked_by": actor,
                 }
+
+    # ------------------------------------------------------------ System Alerts & GPU Baselines (P2-03)
+
+    @staticmethod
+    def _serialize_alert_row(row: dict[str, Any]) -> dict[str, Any]:
+        meta: dict[str, Any] = {}
+        raw_meta = row.get("metadata_json")
+        if raw_meta:
+            try:
+                parsed = json.loads(str(raw_meta))
+                if isinstance(parsed, dict):
+                    meta = parsed
+            except Exception:
+                meta = {}
+        return {
+            "id": int(row["id"]),
+            "severity": str(row.get("severity") or "warning"),
+            "category": str(row.get("category") or "runtime"),
+            "title": str(row.get("title") or ""),
+            "message": str(row.get("message") or ""),
+            "service": str(row.get("service") or "cover-studio"),
+            "job_id": row.get("job_id"),
+            "job_kind": row.get("job_kind"),
+            "compute_backend": row.get("compute_backend"),
+            "request_id": row.get("request_id"),
+            "duration_sec": float(row["duration_sec"]) if row.get("duration_sec") is not None else None,
+            "expected_max_sec": (
+                float(row["expected_max_sec"]) if row.get("expected_max_sec") is not None else None
+            ),
+            "metadata": meta,
+            "acknowledged": bool(row.get("acknowledged")),
+            "acknowledged_by": row.get("acknowledged_by"),
+            "acknowledged_at": row.get("acknowledged_at"),
+            "created_at": row.get("created_at"),
+        }
+
+    def get_job_audio_duration(self, job_id: str) -> float | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT audio_duration_sec FROM gpu_usage_logs WHERE job_id = ?",
+                (str(job_id),),
+            ).fetchone()
+            if row is None or row["audio_duration_sec"] is None:
+                return None
+            val = float(row["audio_duration_sec"])
+            return val if val > 0 else None
+
+    def get_job_duration_baseline(
+        self,
+        job_kind: str,
+        compute_backend: str | None = None,
+        *,
+        window: int = 30,
+        exclude_job_id: str | None = None,
+    ) -> dict[str, Any]:
+        lim = max(5, min(200, int(window)))
+        clauses = ["job_kind = ?", "status = 'done'", "duration_sec > 0"]
+        params: list[Any] = [str(job_kind)]
+        if compute_backend:
+            clauses.append("compute_backend = ?")
+            params.append(str(compute_backend))
+        if exclude_job_id:
+            clauses.append("job_id != ?")
+            params.append(str(exclude_job_id))
+        params.append(lim)
+        sql = (
+            "SELECT duration_sec FROM gpu_usage_logs WHERE "
+            + " AND ".join(clauses)
+            + " ORDER BY created_at DESC, id DESC LIMIT ?"
+        )
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+        vals = [float(r["duration_sec"]) for r in rows if r["duration_sec"] is not None]
+        if not vals:
+            return {"samples": 0, "avg_sec": None, "max_sec": None}
+        return {
+            "samples": len(vals),
+            "avg_sec": round(sum(vals) / len(vals), 3),
+            "max_sec": round(max(vals), 3),
+        }
+
+    def record_system_alert(
+        self,
+        *,
+        severity: str,
+        category: str,
+        title: str,
+        message: str,
+        service: str = "cover-studio",
+        job_id: str | None = None,
+        job_kind: str | None = None,
+        compute_backend: str | None = None,
+        request_id: str | None = None,
+        duration_sec: float | None = None,
+        expected_max_sec: float | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        sev = severity if severity in ("info", "warning", "critical") else "warning"
+        now = _utc_now()
+        meta_str = json.dumps(metadata or {}, ensure_ascii=False)[:4000]
+        with self._lock, self._connect() as conn:
+            alert_id = conn.insert_returning_id(
+                """
+                INSERT INTO system_alerts (
+                    severity, category, title, message, service,
+                    job_id, job_kind, compute_backend, request_id,
+                    duration_sec, expected_max_sec, metadata_json,
+                    acknowledged, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                """,
+                (
+                    sev,
+                    str(category or "runtime")[:64],
+                    str(title or "")[:240],
+                    str(message or "")[:1500],
+                    str(service or "cover-studio")[:64],
+                    str(job_id)[:64] if job_id else None,
+                    str(job_kind)[:64] if job_kind else None,
+                    str(compute_backend)[:64] if compute_backend else None,
+                    str(request_id)[:64] if request_id else None,
+                    float(duration_sec) if duration_sec is not None else None,
+                    float(expected_max_sec) if expected_max_sec is not None else None,
+                    meta_str,
+                    now,
+                ),
+            )
+            # Keep alert history bounded by pruning old acknowledged rows beyond 500
+            conn.execute(
+                """
+                DELETE FROM system_alerts
+                WHERE acknowledged = 1
+                  AND id NOT IN (SELECT id FROM system_alerts ORDER BY id DESC LIMIT 500)
+                """
+            )
+            row = conn.execute("SELECT * FROM system_alerts WHERE id = ?", (alert_id,)).fetchone()
+            return self._serialize_alert_row(dict(row))
+
+    def list_system_alerts(
+        self,
+        *,
+        limit: int = 50,
+        unacknowledged_only: bool = False,
+        category: str | None = None,
+    ) -> dict[str, Any]:
+        lim = max(1, min(200, int(limit)))
+        clauses: list[str] = []
+        params: list[Any] = []
+        if unacknowledged_only:
+            clauses.append("acknowledged = 0")
+        if category:
+            clauses.append("category = ?")
+            params.append(str(category))
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM system_alerts {where} ORDER BY acknowledged ASC, created_at DESC, id DESC LIMIT ?",
+                (*params, lim),
+            ).fetchall()
+            counts = conn.execute(
+                """
+                SELECT
+                    COUNT(*) AS total,
+                    SUM(CASE WHEN severity = 'critical' THEN 1 ELSE 0 END) AS crit,
+                    SUM(CASE WHEN severity = 'warning' THEN 1 ELSE 0 END) AS warn
+                FROM system_alerts
+                WHERE acknowledged = 0
+                """
+            ).fetchone()
+        return {
+            "alerts": [self._serialize_alert_row(dict(r)) for r in rows],
+            "unacknowledged_total": int((counts["total"] if counts else 0) or 0),
+            "unacknowledged_critical": int((counts["crit"] if counts else 0) or 0),
+            "unacknowledged_warning": int((counts["warn"] if counts else 0) or 0),
+        }
+
+    def acknowledge_system_alert(self, alert_id: int, *, by_email: str) -> dict[str, Any]:
+        now = _utc_now()
+        actor = str(by_email or "").strip()[:160]
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT * FROM system_alerts WHERE id = ?", (int(alert_id),)).fetchone()
+            if row is None:
+                raise HTTPException(404, f"Không tìm thấy cảnh báo #{alert_id}.")
+            conn.execute(
+                "UPDATE system_alerts SET acknowledged = 1, acknowledged_by = ?, acknowledged_at = ? WHERE id = ?",
+                (actor, now, int(alert_id)),
+            )
+            updated = conn.execute("SELECT * FROM system_alerts WHERE id = ?", (int(alert_id),)).fetchone()
+            return self._serialize_alert_row(dict(updated))
+
+    def acknowledge_all_alerts(self, *, by_email: str) -> dict[str, Any]:
+        now = _utc_now()
+        actor = str(by_email or "").strip()[:160]
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE system_alerts SET acknowledged = 1, acknowledged_by = ?, acknowledged_at = ? WHERE acknowledged = 0",
+                (actor, now),
+            )
+            return {"acknowledged_count": int(cur.rowcount or 0), "acknowledged_by": actor, "acknowledged_at": now}
+
 
 

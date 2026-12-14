@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import uuid
@@ -31,6 +32,7 @@ from ..job_store import (
 )
 from ..jobs import Job, Runner
 from ..metadata_store import StudioMetadataStore
+from ..observability import ObservabilityMonitor
 from ..project import Project, now, projects
 from ..songscription import SongscriptionStore, run_songscription_job
 from ..storage import MediaStorage
@@ -81,6 +83,7 @@ class AppContext:
 
         self.db = Database(sqlite_path=self.root / ".usage.db", database_url=database_url)
         self.usage = UsageStore(self.root, db=self.db)
+        self.monitor = ObservabilityMonitor(usage_store=self.usage, service="cover-studio")
         self.metadata = StudioMetadataStore(self.db)
         self.job_store = DurableJobStore(self.db)
 
@@ -306,6 +309,22 @@ class AppContext:
 
     def _on_job_start(self, job: Job) -> None:
         self.usage.mark_started(job.id, compute_backend=job.compute_backend)
+        logging.getLogger("cover_studio.jobs").info(
+            "job.started kind=%s backend=%s",
+            job.kind,
+            job.compute_backend or "unknown",
+            extra={
+                "event": "job.started",
+                "job_id": job.id,
+                "job_kind": job.kind,
+                "project_id": job.project,
+                "compute_backend": job.compute_backend,
+                "owner_id": job.owner_id,
+                "worker_id": job.worker_id,
+                "priority": job.priority,
+                "attempts": job.attempts,
+            },
+        )
 
     def _on_job_end(self, job: Job) -> None:
         self.usage.mark_finished(
@@ -315,6 +334,41 @@ class AppContext:
             compute_backend=job.compute_backend,
             error=job.error,
         )
+        job_log = logging.getLogger("cover_studio.jobs")
+        lvl = logging.ERROR if job.state == "error" else logging.INFO
+        job_log.log(
+            lvl,
+            "job.%s kind=%s backend=%s duration=%.2fs",
+            job.state,
+            job.kind,
+            job.compute_backend or "unknown",
+            float(job.duration_sec or 0.0),
+            extra={
+                "event": f"job.{job.state}",
+                "job_id": job.id,
+                "job_kind": job.kind,
+                "project_id": job.project,
+                "compute_backend": job.compute_backend,
+                "owner_id": job.owner_id,
+                "worker_id": job.worker_id,
+                "duration_sec": job.duration_sec,
+                "error": job.error,
+            },
+        )
+        try:
+            audio_dur = self.usage.get_job_audio_duration(job.id)
+            self.monitor.record_job_result(
+                job_id=job.id,
+                job_kind=job.kind,
+                status=job.state,
+                duration_sec=job.duration_sec,
+                compute_backend=job.compute_backend,
+                owner_id=job.owner_id,
+                audio_duration_sec=audio_dur,
+                error=job.error,
+            )
+        except Exception:
+            job_log.exception("Failed to evaluate observability monitor for job %s", job.id)
         if job.kind == "songscription":
             try:
                 item = self.songscriptions.get(job.takes[0])

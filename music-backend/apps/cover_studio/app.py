@@ -14,6 +14,8 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 import os
 from pathlib import Path
+import time
+import uuid
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -21,6 +23,13 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 
 from .auth_guard import get_cors_config, resolve_request_user, validate_security_config
 from .engine import Engine
+from .observability import (
+    bind_trace_context,
+    configure_structured_logging,
+    init_sentry,
+    sanitize_request_id,
+    set_current_user_id,
+)
 from .routers import (
     AppContext,
     attachment as _attachment,
@@ -79,6 +88,8 @@ def create_app(
     worker_concurrency: int | None = None,
     keep_queued_on_shutdown: bool | None = None,
 ) -> FastAPI:
+    configure_structured_logging(service="cover-studio")
+    init_sentry(service="cover-studio")
     validate_security_config()
     ctx = AppContext(
         root,
@@ -144,6 +155,75 @@ def create_app(
                             )
         return await call_next(request)
 
+    @app.middleware("http")
+    async def request_tracing_middleware(request: Request, call_next):
+        """Attach X-Request-ID trace context, emit structured HTTP logs, and capture unhandled 500s."""
+        req_id = sanitize_request_id(request.headers.get("x-request-id")) or f"req-{uuid.uuid4().hex[:12]}"
+        request.state.request_id = req_id
+        started = time.monotonic()
+        client_ip = (
+            (request.headers.get("cf-connecting-ip") or "").strip()
+            or (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+            or (request.client.host if request.client else "")
+        )
+        user_id: int | None = None
+        try:
+            user_obj = resolve_request_user(request, required=False, allow_query_token=True)
+            if user_obj is not None:
+                user_id = user_obj.user_id
+        except HTTPException:
+            user_id = None
+
+        with bind_trace_context(request_id=req_id, user_id=user_id):
+            set_current_user_id(user_id)
+            try:
+                response = await call_next(request)
+            except Exception as exc:  # noqa: BLE001
+                elapsed_ms = (time.monotonic() - started) * 1000.0
+                ctx.monitor.record_unhandled_exception(
+                    exc,
+                    method=request.method,
+                    path=request.url.path,
+                    request_id=req_id,
+                    user_id=user_id,
+                )
+                ctx.monitor.record_http_request(
+                    method=request.method,
+                    path=request.url.path,
+                    status_code=500,
+                    duration_ms=elapsed_ms,
+                    request_id=req_id,
+                    user_id=user_id,
+                    client_ip=client_ip,
+                )
+                return JSONResponse(
+                    {
+                        "detail": "Lỗi hệ thống nội bộ. Vui lòng thử lại sau.",
+                        "code": "INTERNAL_SERVER_ERROR",
+                        "request_id": req_id,
+                    },
+                    status_code=500,
+                    headers={
+                        "X-Request-ID": req_id,
+                        "X-Response-Time-Ms": f"{elapsed_ms:.1f}",
+                        "Cache-Control": "no-store",
+                    },
+                )
+
+            elapsed_ms = (time.monotonic() - started) * 1000.0
+            response.headers["X-Request-ID"] = req_id
+            response.headers["X-Response-Time-Ms"] = f"{elapsed_ms:.1f}"
+            ctx.monitor.record_http_request(
+                method=request.method,
+                path=request.url.path,
+                status_code=response.status_code,
+                duration_ms=elapsed_ms,
+                request_id=req_id,
+                user_id=user_id,
+                client_ip=client_ip,
+            )
+            return response
+
     cors_origins, cors_origin_regex = get_cors_config()
     app.add_middleware(
         CORSMiddleware,
@@ -151,6 +231,7 @@ def create_app(
         allow_origin_regex=cors_origin_regex,
         allow_methods=["*"],
         allow_headers=["*"],
+        expose_headers=["X-Request-ID", "X-Response-Time-Ms"],
     )
     app.state.context = ctx
     app.state.db = ctx.db
@@ -159,6 +240,7 @@ def create_app(
     app.state.runner = ctx.runner
     app.state.engine = ctx.engine
     app.state.usage = ctx.usage
+    app.state.monitor = ctx.monitor
     app.state.storage = ctx.media
     app.state.rate_limiter = ctx.rate_limiter
 

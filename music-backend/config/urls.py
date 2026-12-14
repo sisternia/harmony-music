@@ -9,6 +9,7 @@ from drf_yasg import openapi
 from drf_yasg.views import get_schema_view
 
 from apps.roles_permissions.permissions import IsAdminRole
+from config.observability import accounts_observability_status
 
 
 schema_view = get_schema_view(
@@ -48,6 +49,7 @@ def healthz(request):
             "status": "ok" if db_ok else "degraded",
             "service": "accounts",
             "database": "ok" if db_ok else "error",
+            "observability": accounts_observability_status(),
         },
         status=200 if db_ok else 503,
     )

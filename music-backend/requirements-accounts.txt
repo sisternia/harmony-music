@@ -8,3 +8,4 @@ drf-yasg>=1.21
 python-decouple>=3.8
 dnspython>=2.6
 psycopg2-binary>=2.9
+sentry-sdk[django]>=2.19

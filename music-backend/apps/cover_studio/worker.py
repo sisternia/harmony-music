@@ -23,6 +23,7 @@ from piano_ar.hub import HF_REPOS
 
 from .auth_guard import validate_security_config
 from .engine import REPO_ROOT, Engine, TsumugiSetup, find_models, find_score_models
+from .observability import configure_structured_logging, init_sentry
 from .routers.context import AppContext
 
 log = logging.getLogger("cover_studio.worker")
@@ -56,11 +57,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--reap-interval", type=float, default=30.0, help="Seconds between orphaned-lease recovery sweeps")
     args = parser.parse_args(argv)
 
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-        stream=sys.stderr,
-    )
+    configure_structured_logging(service="cover-studio-worker")
+    init_sentry(service="cover-studio-worker")
 
     validate_security_config()
     hub_repos = [repo for repo in args.hub_repo if repo]
@@ -102,6 +100,7 @@ def main(argv: list[str] | None = None) -> int:
                 stats = ctx.runner.recover_and_requeue()
                 if stats["requeued"] or stats["failed"] or stats["cancelled"]:
                     log.info("Orphan lease recovery sweep: %s", stats)
+                ctx.monitor.check_active_jobs_for_stalls(ctx.runner.active_jobs())
             except Exception:
                 log.exception("Error during orphan lease recovery sweep")
     finally:

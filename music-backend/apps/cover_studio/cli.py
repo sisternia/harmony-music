@@ -21,6 +21,7 @@ from piano_ar.hub import HF_REPOS
 
 from .app import create_app
 from .engine import REPO_ROOT, Engine, TsumugiSetup, find_models, find_score_models
+from .observability import configure_structured_logging, init_sentry
 
 
 def _optional_dir(value: str) -> Path | None:
@@ -77,7 +78,8 @@ def main(argv=None) -> None:
     )
     parser.add_argument("--open-browser", action="store_true", help="Mở giao diện web của backend trong trình duyệt")
     args = parser.parse_args(argv)
-    logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stderr)
+    configure_structured_logging(service="cover-studio")
+    init_sentry(service="cover-studio")
 
     import uvicorn
 

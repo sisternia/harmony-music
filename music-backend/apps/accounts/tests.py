@@ -637,9 +637,35 @@ class AccountAuthTests(APITestCase):
 
     def test_healthz_endpoint(self):
         for url in ("/healthz", "/healthz/"):
-            res = self.client.get(url)
+            res = self.client.get(url, HTTP_X_REQUEST_ID="django-trace-42")
             self.assertEqual(res.status_code, status.HTTP_200_OK)
+            self.assertEqual(res.headers.get("X-Request-ID"), "django-trace-42")
+            self.assertIn("X-Response-Time-Ms", res.headers)
             data = res.json()
             self.assertEqual(data["status"], "ok")
             self.assertEqual(data["service"], "accounts")
             self.assertEqual(data["database"], "ok")
+            self.assertIn("observability", data)
+
+    def test_accounts_json_formatter_redacts_secrets(self):
+        import json
+        import logging
+        from config.observability import AccountsJsonFormatter
+
+        fmt = AccountsJsonFormatter()
+        logger = logging.getLogger("accounts.test")
+        rec = logger.makeRecord(
+            logger.name,
+            logging.INFO,
+            __file__,
+            1,
+            "Auth event",
+            (),
+            None,
+            extra={"password": "Secret@123", "verify_code": "123456", "safe": "ok"},
+        )
+        parsed = json.loads(fmt.format(rec))
+        self.assertEqual(parsed["service"], "accounts")
+        self.assertEqual(parsed["password"], "[REDACTED]")
+        self.assertEqual(parsed["verify_code"], "[REDACTED]")
+        self.assertEqual(parsed["safe"], "ok")

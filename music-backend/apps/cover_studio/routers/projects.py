@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import hmac
+import os
 import shutil
 import tempfile
 from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import PlainTextResponse
 
 from ..auth_guard import (
     AuthUser,
@@ -19,6 +22,7 @@ from ..auth_guard import (
     is_commercial_safe_mode,
     is_non_commercial_model,
     is_youtube_import_allowed,
+    require_admin_user,
     resolve_request_user,
 )
 from ..project import Project, projects, safe_name
@@ -63,8 +67,26 @@ def build_projects_router(ctx: AppContext) -> APIRouter:
             "worker_concurrency": ctx.runner.concurrency,
             "rate_limit_backend": ctx.rate_limiter.backend_name,
             "commercial_safe_mode": is_commercial_safe_mode(),
+            "observability": ctx.monitor.integrations_status(),
             "server_status": server_status,
         }
+
+    @router.get("/metrics", include_in_schema=False)
+    def prometheus_metrics(request: Request):
+        """Prometheus-compatible metrics endpoint guarded by METRICS_TOKEN or Admin JWT."""
+        expected_token = os.environ.get("METRICS_TOKEN", "").strip()
+        authorized = False
+        if expected_token:
+            auth_hdr = (request.headers.get("authorization") or "").strip()
+            bearer = auth_hdr[7:].strip() if auth_hdr.lower().startswith("bearer ") else ""
+            query_tok = (request.query_params.get("token") or "").strip()
+            candidate = bearer or query_tok
+            if candidate and hmac.compare_digest(candidate, expected_token):
+                authorized = True
+        if not authorized:
+            require_admin_user(request)
+        payload = ctx.monitor.render_prometheus(active_jobs=ctx.runner.active_jobs())
+        return PlainTextResponse(payload, media_type="text/plain; version=0.0.4; charset=utf-8")
 
     @router.get("/api/system/status")
     def system_status():
