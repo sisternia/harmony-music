@@ -1,6 +1,6 @@
 import { useRouter, type Href } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { loadAuthSession, subscribeAuthSession, type AuthUserSession } from "../../auth/api";
+import { clearAuthSession, loadAuthSession, subscribeAuthSession, type AuthUserSession } from "../../auth/api";
 import { LandingPianoCoachPreview } from "@/components/piano/LandingPianoCoachPreview";
 import { Icon } from "../../../components/ui/StudioIcon";
 import "../styles/landing.css";
@@ -256,6 +256,15 @@ export function LandingPage() {
     return subscribeAuthSession(() => setAuthUser(loadAuthSession()));
   }, []);
 
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMobileNavOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mobileNavOpen]);
+
   // Track scroll progress bar + subtle header elevation
   useEffect(() => {
     const el = rootRef.current;
@@ -319,6 +328,12 @@ export function LandingPage() {
       go("/studio");
     }
   }, [go, isAdmin]);
+
+  const handleLandingLogout = useCallback(() => {
+    clearAuthSession();
+    setAuthUser(null);
+    setMobileNavOpen(false);
+  }, []);
 
   const startPlanCheckout = useCallback(
     (sku: string) => {
@@ -429,7 +444,7 @@ export function LandingPage() {
               <>
                 <button
                   type="button"
-                  className="lp-account-link"
+                  className="lp-account-link lp-nav-desktop-only"
                   onClick={() => go(accountHref)}
                   title={`${authUser?.email ?? ""} · Mở hồ sơ tài khoản`}
                 >
@@ -438,16 +453,29 @@ export function LandingPage() {
                   </span>
                   <span>{userHandle}</span>
                 </button>
-                <button type="button" className="lp-btn lp-btn-primary" onClick={openWorkspace}>
-                  {isAdmin ? "Vào trang Quản trị" : "Mở Studio"}
+                <button type="button" className="lp-btn lp-btn-primary lp-nav-cta" onClick={openWorkspace}>
+                  {isAdmin ? "Quản trị" : "Mở Studio"}
+                </button>
+                <button
+                  type="button"
+                  className="lp-btn lp-btn-danger lp-nav-desktop-only"
+                  onClick={handleLandingLogout}
+                  title="Đăng xuất khỏi tài khoản hiện tại"
+                >
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                    <polyline points="16 17 21 12 16 7" />
+                    <line x1="21" y1="12" x2="9" y2="12" />
+                  </svg>
+                  <span>Đăng xuất</span>
                 </button>
               </>
             ) : (
               <>
-                <button type="button" className="lp-btn lp-btn-ghost" onClick={() => go("/auth?mode=login")}>
+                <button type="button" className="lp-btn lp-btn-ghost lp-nav-desktop-only" onClick={() => go("/auth?mode=login")}>
                   Đăng nhập
                 </button>
-                <button type="button" className="lp-btn lp-btn-primary" onClick={() => go("/studio")}>
+                <button type="button" className="lp-btn lp-btn-primary lp-nav-cta" onClick={() => go("/studio")}>
                   Mở Studio miễn phí
                 </button>
               </>
@@ -456,34 +484,130 @@ export function LandingPage() {
               type="button"
               className={`lp-mobile-menu-btn ${mobileNavOpen ? "is-open" : ""}`}
               onClick={() => setMobileNavOpen((v) => !v)}
-              aria-label={mobileNavOpen ? "Đóng mục lục trang" : "Mở mục lục trang"}
+              aria-label={mobileNavOpen ? "Đóng menu điều hướng" : "Mở menu điều hướng"}
               aria-expanded={mobileNavOpen}
+              aria-controls="lp-mobile-dropdown"
             >
-              {mobileNavOpen ? (
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-                  <path d="M6 6l12 12M18 6 6 18" />
-                </svg>
-              ) : (
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-                  <path d="M4 7h16M4 12h16M4 17h16" />
-                </svg>
-              )}
+              <span className="lp-hamburger" aria-hidden="true">
+                <i />
+                <i />
+                <i />
+              </span>
             </button>
           </div>
         </div>
-        {mobileNavOpen && (
-          <nav className="lp-mobile-nav-panel" aria-label="Điều hướng di động">
-            <a href="#tinh-nang" onClick={(e) => { e.preventDefault(); scrollToSection("tinh-nang"); }}>Tính năng</a>
-            <a href="#quy-trinh" onClick={(e) => { e.preventDefault(); scrollToSection("quy-trinh"); }}>Quy trình</a>
-            <a href="#so-sanh" onClick={(e) => { e.preventDefault(); scrollToSection("so-sanh"); }}>So sánh</a>
-            <a href="#bang-gia" onClick={(e) => { e.preventDefault(); scrollToSection("bang-gia"); }}>Bảng giá</a>
-            <a href="#faq" onClick={(e) => { e.preventDefault(); scrollToSection("faq"); }}>Hỏi đáp</a>
-          </nav>
-        )}
+
+        {/* Pure CSS Animated Hamburger Dropdown */}
+        <div
+          id="lp-mobile-dropdown"
+          className={`lp-mobile-dropdown ${mobileNavOpen ? "is-open" : ""}`}
+          aria-hidden={!mobileNavOpen}
+        >
+          <div className="lp-mobile-dropdown-inner">
+            <nav className="lp-mobile-dropdown-links" aria-label="Điều hướng di động">
+              <a href="#tinh-nang" tabIndex={mobileNavOpen ? 0 : -1} onClick={(e) => { e.preventDefault(); scrollToSection("tinh-nang"); }}>
+                <span>Tính năng</span>
+                <span className="lp-dd-arrow" aria-hidden="true">›</span>
+              </a>
+              <a href="#quy-trinh" tabIndex={mobileNavOpen ? 0 : -1} onClick={(e) => { e.preventDefault(); scrollToSection("quy-trinh"); }}>
+                <span>Quy trình</span>
+                <span className="lp-dd-arrow" aria-hidden="true">›</span>
+              </a>
+              <a href="#so-sanh" tabIndex={mobileNavOpen ? 0 : -1} onClick={(e) => { e.preventDefault(); scrollToSection("so-sanh"); }}>
+                <span>So sánh</span>
+                <span className="lp-dd-arrow" aria-hidden="true">›</span>
+              </a>
+              <a href="#bang-gia" tabIndex={mobileNavOpen ? 0 : -1} onClick={(e) => { e.preventDefault(); scrollToSection("bang-gia"); }}>
+                <span>Bảng giá</span>
+                <span className="lp-dd-arrow" aria-hidden="true">›</span>
+              </a>
+              <a href="#faq" tabIndex={mobileNavOpen ? 0 : -1} onClick={(e) => { e.preventDefault(); scrollToSection("faq"); }}>
+                <span>Hỏi đáp</span>
+                <span className="lp-dd-arrow" aria-hidden="true">›</span>
+              </a>
+            </nav>
+
+            <div className="lp-mobile-dropdown-actions">
+              {isLoggedIn ? (
+                <>
+                  <button
+                    type="button"
+                    className="lp-btn"
+                    tabIndex={mobileNavOpen ? 0 : -1}
+                    onClick={() => {
+                      setMobileNavOpen(false);
+                      go(accountHref);
+                    }}
+                  >
+                    <span className="lp-account-avatar" aria-hidden="true">{userInitial}</span>
+                    <span>{userHandle || "Hồ sơ"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="lp-btn lp-btn-primary"
+                    tabIndex={mobileNavOpen ? 0 : -1}
+                    onClick={() => {
+                      setMobileNavOpen(false);
+                      openWorkspace();
+                    }}
+                  >
+                    {isAdmin ? "Vào trang Quản trị" : "Mở Studio"}
+                  </button>
+                  <button
+                    type="button"
+                    className="lp-btn lp-btn-danger lp-dd-logout-full"
+                    tabIndex={mobileNavOpen ? 0 : -1}
+                    onClick={handleLandingLogout}
+                  >
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                      <polyline points="16 17 21 12 16 7" />
+                      <line x1="21" y1="12" x2="9" y2="12" />
+                    </svg>
+                    <span>Đăng xuất</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="lp-btn"
+                    tabIndex={mobileNavOpen ? 0 : -1}
+                    onClick={() => {
+                      setMobileNavOpen(false);
+                      go("/auth?mode=login");
+                    }}
+                  >
+                    Đăng nhập
+                  </button>
+                  <button
+                    type="button"
+                    className="lp-btn lp-btn-primary"
+                    tabIndex={mobileNavOpen ? 0 : -1}
+                    onClick={() => {
+                      setMobileNavOpen(false);
+                      go("/studio");
+                    }}
+                  >
+                    Mở Studio miễn phí
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+
         <div className="lp-scroll-progress" aria-hidden="true">
           <span style={{ transform: `scaleX(${scrollProgress})` }} />
         </div>
       </header>
+      {mobileNavOpen && (
+        <div
+          className="lp-mobile-backdrop"
+          aria-hidden="true"
+          onClick={() => setMobileNavOpen(false)}
+        />
+      )}
 
       {/* Hero Section */}
       <section className="lp-hero">

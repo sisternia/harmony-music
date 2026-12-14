@@ -550,39 +550,54 @@ export function ProfilePage({
             </div>
           </div>
 
-          {!isAdminMode && (
-            <div className="profile-credit-inline">
-              <svg className="profile-mini-ring" viewBox="0 0 48 48" aria-hidden="true">
-                <circle className="profile-mini-track" cx="24" cy="24" r={ringR} />
-                <circle
-                  className="profile-mini-fill"
-                  cx="24"
-                  cy="24"
-                  r={ringR}
-                  strokeDasharray={ringC}
-                  strokeDashoffset={ringOffset}
-                />
-              </svg>
-              <div className="profile-credit-copy">
-                <div className="profile-credit-top">
-                  <strong>{wallet ? balance.toLocaleString("vi-VN") : "—"}</strong>
-                  <span>credit còn lại</span>
+          <div className="profile-header-right">
+            {!isAdminMode && (
+              <div className="profile-credit-inline">
+                <svg className="profile-mini-ring" viewBox="0 0 48 48" aria-hidden="true">
+                  <circle className="profile-mini-track" cx="24" cy="24" r={ringR} />
+                  <circle
+                    className="profile-mini-fill"
+                    cx="24"
+                    cy="24"
+                    r={ringR}
+                    strokeDasharray={ringC}
+                    strokeDashoffset={ringOffset}
+                  />
+                </svg>
+                <div className="profile-credit-copy">
+                  <div className="profile-credit-top">
+                    <strong>{wallet ? balance.toLocaleString("vi-VN") : "—"}</strong>
+                    <span>credit còn lại</span>
+                  </div>
+                  <small>
+                    {planMeta.label}
+                    {wallet?.plan_expires_at ? ` · đến ${formatDateOnly(wallet.plan_expires_at)}` : ""} ·{" "}
+                    {projectStats.count} dự án ·{" "}
+                    <button
+                      type="button"
+                      className="profile-text-btn"
+                      onClick={() => selectTab("billing")}
+                    >
+                      + Nạp credit
+                    </button>
+                  </small>
                 </div>
-                <small>
-                  {planMeta.label}
-                  {wallet?.plan_expires_at ? ` · đến ${formatDateOnly(wallet.plan_expires_at)}` : ""} ·{" "}
-                  {projectStats.count} dự án ·{" "}
-                  <button
-                    type="button"
-                    className="profile-text-btn"
-                    onClick={() => selectTab("billing")}
-                  >
-                    + Nạp credit
-                  </button>
-                </small>
               </div>
-            </div>
-          )}
+            )}
+            <button
+              type="button"
+              className="profile-logout-btn"
+              onClick={handleLogout}
+              title="Đăng xuất khỏi tài khoản hiện tại"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                <polyline points="16 17 21 12 16 7" />
+                <line x1="21" y1="12" x2="9" y2="12" />
+              </svg>
+              <span>Đăng xuất</span>
+            </button>
+          </div>
         </header>
 
         {/* FLAT UNDERLINE TABS + SUBTLE INLINE STATUS */}
@@ -1117,13 +1132,19 @@ export function ProfilePage({
                   </div>
                 </div>
 
-                <div className="profile-surface-foot">
+                <div className="profile-surface-foot spread">
+                  <span className="profile-footnote-inline">Kết thúc phiên đăng nhập trên trình duyệt này.</span>
                   <button
                     type="button"
-                    className="profile-text-btn danger"
+                    className="profile-logout-btn"
                     onClick={handleLogout}
                   >
-                    Đăng xuất thiết bị này
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                      <polyline points="16 17 21 12 16 7" />
+                      <line x1="21" y1="12" x2="9" y2="12" />
+                    </svg>
+                    <span>Đăng xuất thiết bị này</span>
                   </button>
                 </div>
               </article>

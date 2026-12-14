@@ -383,11 +383,16 @@
   .piano-landing-preview .lpp-mode-group {
     width: 100%;
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
   .piano-landing-preview .lpp-mode-group button {
+    padding: 0 6px;
+    font-size: 0.72rem;
     text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .piano-landing-preview .lpp-open-full-btn {

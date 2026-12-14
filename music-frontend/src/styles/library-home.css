@@ -272,6 +272,44 @@
   transition: opacity .15s ease;
 }
 
+.cover-home .studio-logout-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 38px;
+  margin-top: 8px;
+  padding: 0 12px;
+  border: 1px solid color-mix(in srgb, var(--danger) 38%, var(--line));
+  border-radius: var(--radius-md);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  transition: background-color .16s ease, border-color .16s ease, color .16s ease;
+}
+
+.cover-home .studio-logout-btn svg {
+  flex-shrink: 0;
+}
+
+.cover-home .studio-logout-btn:hover {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: var(--on-accent);
+}
+
+.cover-home.sidebar-collapsed .studio-logout-btn {
+  padding: 0;
+}
+
+.cover-home.sidebar-collapsed .studio-logout-btn span {
+  display: none;
+}
+
 .cover-home .studio-main {
   position: relative;
   flex: 1;
@@ -803,17 +841,63 @@
   flex: 0 0 36px;
   place-items: center;
   padding: 0;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--panel-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--panel);
   color: var(--text);
   touch-action: manipulation;
-  transition: background .15s ease, border-color .15s ease;
+  transition: background .15s ease, border-color .15s ease, color .15s ease;
 }
 
 .cover-home .studio-mobile-menu-btn:hover {
   background: var(--hover-bg);
-  border-color: var(--line-strong);
+}
+
+.cover-home .studio-mobile-menu-btn.is-open {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* Pure CSS 3-bar Hamburger -> X Animation */
+.cover-home .studio-hamburger {
+  display: inline-flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+  width: 18px;
+  height: 18px;
+}
+
+.cover-home .studio-hamburger i {
+  display: block;
+  width: 16px;
+  height: 1.8px;
+  border-radius: 2px;
+  background: currentColor;
+  transform-origin: center;
+  transition: transform .24s cubic-bezier(0.22, 1, 0.36, 1), opacity .18s ease;
+}
+
+.cover-home .studio-mobile-menu-btn.is-open .studio-hamburger i:nth-child(1) {
+  transform: translateY(5.8px) rotate(45deg);
+}
+
+.cover-home .studio-mobile-menu-btn.is-open .studio-hamburger i:nth-child(2) {
+  opacity: 0;
+  transform: scaleX(0);
+}
+
+.cover-home .studio-mobile-menu-btn.is-open .studio-hamburger i:nth-child(3) {
+  transform: translateY(-5.8px) rotate(-45deg);
+}
+
+.cover-home .studio-mobile-bar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
 .cover-home .studio-mobile-bar-center {
@@ -863,7 +947,7 @@
   height: 34px;
   padding: 0 8px 0 4px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--panel-2);
   color: var(--text);
   font-size: 12px;
@@ -884,7 +968,7 @@
   place-items: center;
   width: 24px;
   height: 24px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--accent);
   color: var(--on-accent);
   font-size: 11.5px;
@@ -900,21 +984,23 @@
 @media (max-width: 860px), (max-height: 500px) and (orientation: landscape) {
   .auralis-workspace.cover-home,
   .app.project-app {
+    --mobile-bar-h: calc(50px + env(safe-area-inset-top));
     flex-direction: column;
   }
 
   .cover-home .studio-mobile-bar {
+    position: relative;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
     flex: 0 0 auto;
     width: 100%;
-    min-height: calc(48px + env(safe-area-inset-top));
-    padding: env(safe-area-inset-top) max(10px, env(safe-area-inset-right)) 0 max(10px, env(safe-area-inset-left));
+    min-height: var(--mobile-bar-h);
+    padding: env(safe-area-inset-top) max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
     border-bottom: 1px solid var(--line);
     background: var(--panel);
-    z-index: 90;
+    z-index: 2210;
   }
 
   .cover-home .studio-main,
@@ -928,74 +1014,74 @@
 
   .cover-home .studio-mobile-backdrop {
     position: fixed;
-    inset: 0;
+    top: var(--mobile-bar-h);
+    left: 0;
+    right: 0;
+    bottom: 0;
     z-index: 2190;
     display: block;
     background: var(--overlay);
     backdrop-filter: blur(2px);
   }
 
+  /* Pure CSS Animated Top-Down Hamburger Dropdown Panel */
   .cover-home .studio-sidebar,
   .cover-home.sidebar-collapsed .studio-sidebar {
     position: fixed;
-    top: 0;
+    top: var(--mobile-bar-h);
     left: 0;
-    bottom: 0;
+    right: 0;
+    bottom: auto;
     z-index: 2200;
     flex: none;
-    width: min(276px, 84vw);
-    padding: max(14px, env(safe-area-inset-top)) 12px max(14px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+    width: 100%;
+    max-height: calc(100dvh - var(--mobile-bar-h));
+    padding: 8px max(12px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+    border-right: 0;
+    border-bottom: 1px solid var(--line-strong);
+    border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+    background: var(--panel);
     overflow-y: auto;
-    transform: translateX(-106%);
+    -webkit-overflow-scrolling: touch;
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(-10px);
+    pointer-events: none;
     box-shadow: var(--shadow-lg);
-    transition: transform .22s cubic-bezier(0.22, 1, 0.36, 1);
+    transition:
+      opacity .2s ease,
+      transform .24s cubic-bezier(0.22, 1, 0.36, 1),
+      visibility .24s;
   }
 
   .cover-home .studio-sidebar.mobile-open,
   .cover-home.sidebar-collapsed .studio-sidebar.mobile-open {
-    transform: translateX(0);
-  }
-
-  .cover-home .studio-collapse-btn {
-    display: none;
-  }
-
-  .cover-home .studio-drawer-close {
-    display: grid;
-    flex: 0 0 34px;
-    width: 34px;
-    height: 34px;
-    margin-left: auto;
-    place-items: center;
-    padding: 0;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    background: var(--panel);
-    color: var(--text);
-    font-size: 16px;
-    line-height: 1;
+    opacity: 1;
+    visibility: visible;
+    transform: translateY(0);
+    pointer-events: auto;
   }
 
   .cover-home .studio-brand,
-  .cover-home.sidebar-collapsed .studio-brand {
-    gap: 8px;
-    padding: 0 4px 14px;
-    min-height: 54px;
+  .cover-home.sidebar-collapsed .studio-brand,
+  .cover-home .studio-collapse-btn,
+  .cover-home .studio-drawer-close {
+    display: none;
   }
 
-  .cover-home .studio-brand img,
-  .cover-home.sidebar-collapsed .studio-brand img {
-    opacity: 1;
-    width: 146px;
-    height: 44px;
-    max-width: 158px;
-    pointer-events: auto;
+  .cover-home .studio-navigation {
+    gap: 2px;
+  }
+
+  .cover-home .studio-navigation button {
+    min-height: 42px;
+    border-radius: var(--radius-md);
   }
 
   .cover-home .studio-navigation button>span,
   .cover-home.sidebar-collapsed .studio-navigation button>span {
     opacity: 1;
-    max-width: 185px;
+    max-width: none;
     pointer-events: auto;
   }
 
@@ -1013,21 +1099,35 @@
   .cover-home .studio-recent,
   .cover-home.sidebar-collapsed .studio-recent {
     opacity: 1;
-    max-height: 40dvh;
-    padding: 14px 4px;
+    max-height: 28dvh;
+    padding: 10px 4px;
     overflow-y: auto;
     pointer-events: auto;
+  }
+
+  .cover-home .studio-sidebar-bottom {
+    padding-top: 8px;
+    border-top: 1px solid var(--line);
   }
 
   .cover-home .studio-profile>span:not(.studio-avatar),
   .cover-home.sidebar-collapsed .studio-profile>span:not(.studio-avatar) {
     opacity: 1;
-    max-width: 175px;
+    max-width: none;
     pointer-events: auto;
   }
 
-  .cover-home .studio-new {
-    padding: 16px 14px max(16px, env(safe-area-inset-bottom));
+  .cover-home.sidebar-collapsed .studio-logout-btn {
+    padding: 0 12px;
+  }
+
+  .cover-home.sidebar-collapsed .studio-logout-btn span {
+    display: inline;
+  }
+
+  .cover-home .studio-logout-btn {
+    min-height: 42px;
+    font-size: 13.5px;
   }
 
   .cover-home .studio-topline>span:last-child,
@@ -1043,10 +1143,6 @@
     display: none;
   }
 
-  .cover-home .studio-projects {
-    padding: 18px 14px max(24px, env(safe-area-inset-bottom));
-  }
-
   .cover-home .studio-projects-actions input,
   .cover-home .upload-title,
   .cover-home .youtube-field input {
@@ -1059,14 +1155,14 @@
 
   .cover-home .transcription-entry {
     padding: 14px;
-    border-radius: 16px;
+    border-radius: var(--radius-lg);
   }
 }
 
 @media (max-height: 500px) and (orientation: landscape) {
-  .cover-home .studio-mobile-bar {
-    min-height: calc(40px + env(safe-area-inset-top));
-    padding-top: env(safe-area-inset-top);
+  .auralis-workspace.cover-home,
+  .app.project-app {
+    --mobile-bar-h: calc(42px + env(safe-area-inset-top));
   }
 
   .cover-home .studio-mobile-menu-btn {
@@ -1081,6 +1177,11 @@
 
   .cover-home .studio-mobile-account-btn {
     height: 30px;
+  }
+
+  .cover-home .studio-recent,
+  .cover-home.sidebar-collapsed .studio-recent {
+    max-height: 22dvh;
   }
 
   .cover-home .studio-new {

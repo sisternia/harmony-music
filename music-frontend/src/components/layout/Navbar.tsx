@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
-import { loadAuthSession, subscribeAuthSession, type AuthUserSession } from "@/features/auth/api";
+import { clearAuthSession, loadAuthSession, subscribeAuthSession, type AuthUserSession } from "@/features/auth/api";
 import { api, type ProjectSummary } from "@/features/user/studio/api";
 import { playNavbarFeedback } from "./navbar-feedback";
 
@@ -36,6 +36,10 @@ function JobsMark() {
 
 function ContentMark() {
   return <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 6a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6z" /></svg>;
+}
+
+function LogoutMark() {
+  return <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /><polyline points="16 17 21 12 16 7" /><line x1="21" y1="12" x2="9" y2="12" /></svg>;
 }
 
 export default function Navbar({ path, navigate, collapsed, onToggle, onAuth, projects }: WorkspaceNavbarProps) {
@@ -91,6 +95,17 @@ export default function Navbar({ path, navigate, collapsed, onToggle, onAuth, pr
     navigate(isAdmin ? "/admin/account" : "/profile");
   };
 
+  const handleLogout = () => {
+    closeMobile();
+    clearAuthSession();
+    setAuthUser(null);
+    if (typeof window !== "undefined") {
+      window.location.replace("/");
+      return;
+    }
+    navigate("/");
+  };
+
   const avatarChar = authUser?.email ? authUser.email.trim()[0].toUpperCase() : "A";
   const creditsBalance = usageQuery.data?.wallet?.credits_balance;
   const planName = usageQuery.data?.wallet?.plan;
@@ -127,18 +142,6 @@ export default function Navbar({ path, navigate, collapsed, onToggle, onAuth, pr
   return (
     <>
       <header className="studio-mobile-bar">
-        <button
-          type="button"
-          className={`studio-mobile-menu-btn ${mobileOpen ? "is-open" : ""}`}
-          onClick={toggleMobile}
-          aria-label={mobileOpen ? "Đóng menu điều hướng" : "Mở menu điều hướng"}
-          aria-expanded={mobileOpen}
-        >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-            <path d="M4 7h16M4 12h16M4 17h16" />
-          </svg>
-        </button>
-
         <div className="studio-mobile-bar-center">
           <button
             type="button"
@@ -159,21 +162,37 @@ export default function Navbar({ path, navigate, collapsed, onToggle, onAuth, pr
           <span className="studio-mobile-bar-title">{mobileSectionTitle}</span>
         </div>
 
-        <button
-          type="button"
-          className={`studio-mobile-account-btn ${isProfileRoute ? "active" : ""}`}
-          onClick={handleProfileClick}
-          aria-label={authUser ? "Mở hồ sơ tài khoản" : "Đăng nhập"}
-        >
-          <span className="studio-mobile-avatar">{avatarChar}</span>
-          {authUser ? (
-            !isAdmin && creditsBalance != null ? (
-              <span className="studio-mobile-credit">{creditsBalance} cr</span>
-            ) : null
-          ) : (
-            <span className="studio-mobile-login-label">Đăng nhập</span>
-          )}
-        </button>
+        <div className="studio-mobile-bar-actions">
+          <button
+            type="button"
+            className={`studio-mobile-account-btn ${isProfileRoute ? "active" : ""}`}
+            onClick={handleProfileClick}
+            aria-label={authUser ? "Mở hồ sơ tài khoản" : "Đăng nhập"}
+          >
+            <span className="studio-mobile-avatar">{avatarChar}</span>
+            {authUser ? (
+              !isAdmin && creditsBalance != null ? (
+                <span className="studio-mobile-credit">{creditsBalance} cr</span>
+              ) : null
+            ) : (
+              <span className="studio-mobile-login-label">Đăng nhập</span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            className={`studio-mobile-menu-btn ${mobileOpen ? "is-open" : ""}`}
+            onClick={toggleMobile}
+            aria-label={mobileOpen ? "Đóng menu điều hướng" : "Mở menu điều hướng"}
+            aria-expanded={mobileOpen}
+          >
+            <span className="studio-hamburger" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+            </span>
+          </button>
+        </div>
       </header>
 
       {mobileOpen && (
@@ -323,6 +342,18 @@ export default function Navbar({ path, navigate, collapsed, onToggle, onAuth, pr
             </span>
             <b>{authUser ? "⚙" : "⌄"}</b>
           </button>
+          {authUser && (
+            <button
+              type="button"
+              className="studio-logout-btn"
+              onClick={handleLogout}
+              title="Đăng xuất khỏi tài khoản hiện tại"
+              aria-label="Đăng xuất"
+            >
+              <LogoutMark />
+              <span>Đăng xuất</span>
+            </button>
+          )}
         </div>
       </aside>
     </>

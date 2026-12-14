@@ -92,11 +92,47 @@
   overflow-wrap: anywhere;
 }
 
-/* Inline Credit Summary (No card box, no stacked buttons) */
+/* Inline Credit Summary + Prominent Logout Action */
+.profile-header-right {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
 .profile-credit-inline {
   display: flex;
   align-items: center;
   gap: 12px;
+}
+
+.profile-logout-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: var(--control-h);
+  padding: 0 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in srgb, var(--danger) 40%, var(--line));
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.profile-logout-btn:hover {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: var(--on-accent);
+}
+
+.profile-logout-btn svg {
+  flex-shrink: 0;
 }
 
 .profile-mini-ring {
@@ -2139,6 +2175,14 @@
 @media (max-width: 680px) {
   .profile-header {
     gap: 12px;
+  }
+  .profile-header-right {
+    width: 100%;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .profile-header-right .profile-logout-btn {
+    margin-left: auto;
   }
   .profile-avatar {
     width: 44px;

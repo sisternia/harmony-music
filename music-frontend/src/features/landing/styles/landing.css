@@ -293,9 +293,9 @@
 
 .lp-mobile-menu-btn {
   display: none;
-  width: 34px;
-  height: 34px;
-  flex: 0 0 34px;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
   place-items: center;
   padding: 0;
   border-radius: var(--lp-radius-md);
@@ -303,6 +303,11 @@
   background: var(--panel);
   color: var(--text);
   touch-action: manipulation;
+  transition: border-color 0.18s ease, background 0.18s ease, color 0.18s ease;
+}
+
+.lp-mobile-menu-btn:hover {
+  background: var(--panel-2);
 }
 
 .lp-mobile-menu-btn.is-open {
@@ -311,7 +316,46 @@
   color: var(--accent);
 }
 
-.lp-mobile-nav-panel {
+/* Animated 3-bar CSS Hamburger -> X */
+.lp-hamburger {
+  display: inline-flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+  width: 18px;
+  height: 18px;
+}
+
+.lp-hamburger i {
+  display: block;
+  width: 16px;
+  height: 1.8px;
+  border-radius: 2px;
+  background: currentColor;
+  transform-origin: center;
+  transition: transform 0.24s var(--lp-ease), opacity 0.18s ease;
+}
+
+.lp-mobile-menu-btn.is-open .lp-hamburger i:nth-child(1) {
+  transform: translateY(5.8px) rotate(45deg);
+}
+
+.lp-mobile-menu-btn.is-open .lp-hamburger i:nth-child(2) {
+  opacity: 0;
+  transform: scaleX(0);
+}
+
+.lp-mobile-menu-btn.is-open .lp-hamburger i:nth-child(3) {
+  transform: translateY(-5.8px) rotate(-45deg);
+}
+
+/* Smooth CSS Dropdown Overlay Panel */
+.lp-mobile-dropdown {
+  display: none;
+}
+
+.lp-mobile-backdrop {
   display: none;
 }
 
@@ -414,6 +458,18 @@
   background: var(--panel-2);
   border-color: transparent;
   transform: none;
+}
+
+.lp-btn-danger {
+  border-color: color-mix(in srgb, var(--danger) 40%, var(--line));
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.lp-btn-danger:hover {
+  border-color: var(--danger);
+  background: var(--danger);
+  color: var(--on-accent);
 }
 
 .lp-btn-primary {
@@ -1909,16 +1965,17 @@
   }
 }
 
-@media (max-width: 680px) {
+@media (max-width: 768px) {
   .lp-nav-links,
+  .lp-nav-desktop-only,
   .lp-stage-dots,
   .lp-stage-live {
     display: none;
   }
 
   .lp-nav-inner {
-    gap: 8px;
-    min-height: 52px;
+    gap: 10px;
+    min-height: 54px;
   }
 
   .lp-brand img {
@@ -1926,55 +1983,122 @@
   }
 
   .lp-nav-actions {
-    gap: 6px;
+    gap: 8px;
   }
 
-  .lp-nav-actions .lp-btn {
+  .lp-nav-actions .lp-nav-cta {
     min-height: 34px;
-    padding: 0 10px;
-    font-size: 0.78rem;
-  }
-
-  .lp-account-link {
-    min-height: 34px;
-    padding: 0 8px 0 5px;
-    font-size: 0.78rem;
-  }
-
-  .lp-account-link span:not(.lp-account-avatar) {
-    max-width: 82px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    padding: 0 12px;
+    font-size: 0.79rem;
   }
 
   .lp-mobile-menu-btn {
     display: inline-grid;
   }
 
-  .lp-mobile-nav-panel {
+  .lp-mobile-dropdown {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    z-index: 45;
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 6px;
-    padding: 10px 16px 12px;
-    border-top: 1px solid var(--line);
+    grid-template-rows: 0fr;
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(-6px);
+    pointer-events: none;
     background: var(--panel);
-    box-shadow: var(--shadow-sm);
+    border-bottom: 1px solid var(--line-strong);
+    box-shadow: var(--shadow-lg);
+    transition:
+      grid-template-rows 0.26s var(--lp-ease),
+      opacity 0.2s ease,
+      transform 0.24s var(--lp-ease),
+      visibility 0.26s;
   }
 
-  .lp-mobile-nav-panel a {
-    display: inline-flex;
+  .lp-mobile-dropdown.is-open {
+    grid-template-rows: 1fr;
+    opacity: 1;
+    visibility: visible;
+    transform: translateY(0);
+    pointer-events: auto;
+  }
+
+  .lp-mobile-dropdown-inner {
+    min-height: 0;
+    overflow: hidden;
+    max-height: calc(100dvh - 56px);
+    -webkit-overflow-scrolling: touch;
+    padding: 0 var(--layout-page-pad-x);
+  }
+
+  .lp-mobile-dropdown.is-open .lp-mobile-dropdown-inner {
+    overflow-y: auto;
+  }
+
+  .lp-mobile-dropdown-links {
+    display: flex;
+    flex-direction: column;
+    padding: 4px 0;
+  }
+
+  .lp-mobile-dropdown-links a {
+    display: flex;
     align-items: center;
-    justify-content: center;
-    min-height: 34px;
-    padding: 4px 8px;
-    border-radius: var(--lp-radius-sm);
-    border: 1px solid var(--line);
-    background: var(--panel-2);
+    justify-content: space-between;
+    min-height: 44px;
+    padding: 0 4px;
+    border-bottom: 1px solid var(--line);
     color: var(--text);
-    font-size: 0.8rem;
-    font-weight: 600;
+    font-size: 0.9rem;
+    font-weight: 500;
     text-decoration: none;
+    transition: color 0.15s ease, padding-left 0.15s ease;
+  }
+
+  .lp-mobile-dropdown-links a:last-child {
+    border-bottom: 0;
+  }
+
+  .lp-mobile-dropdown-links a:hover,
+  .lp-mobile-dropdown-links a:active {
+    color: var(--accent);
+    padding-left: 6px;
+  }
+
+  .lp-dd-arrow {
+    color: var(--text-3);
+    font-size: 1.05rem;
+    line-height: 1;
+  }
+
+  .lp-mobile-dropdown-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    padding: 10px 0 14px;
+    border-top: 1px solid var(--line);
+  }
+
+  .lp-mobile-dropdown-actions .lp-btn {
+    width: 100%;
+    min-height: 38px;
+    font-size: 0.83rem;
+  }
+
+  .lp-mobile-dropdown-actions .lp-dd-logout-full {
+    grid-column: 1 / -1;
+  }
+
+  .lp-mobile-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 35;
+    display: block;
+    background: var(--overlay);
+    backdrop-filter: blur(2px);
   }
 
   .lp-hero {
@@ -2043,24 +2167,17 @@
 }
 
 @media (max-width: 440px) {
-  .lp-container {
-    padding: 0 12px;
-  }
-
   .lp-brand img {
-    height: 26px;
+    height: 27px;
   }
 
-  .lp-account-link span:not(.lp-account-avatar) {
-    display: none;
+  .lp-nav-actions .lp-nav-cta {
+    padding: 0 10px;
+    font-size: 0.76rem;
   }
 
-  .lp-account-link {
-    padding: 0 4px;
-  }
-
-  .lp-nav-actions .lp-btn-ghost {
-    padding: 0 7px;
+  .lp-mobile-dropdown-actions {
+    grid-template-columns: 1fr;
   }
 
   .lp-hero-ctas {
@@ -2070,10 +2187,6 @@
 
   .lp-hero-ctas .lp-btn {
     width: 100%;
-  }
-
-  .lp-mobile-nav-panel {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
