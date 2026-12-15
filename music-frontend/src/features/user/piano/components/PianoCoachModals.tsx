@@ -4,7 +4,7 @@ import type { PracticeHistoryResponse, PracticeSessionRecord } from '../../studi
 import type { CoachSummary, LoopRange, WeakSpot } from '../hooks/usePianoCoach';
 import type { PlaybackAudio } from '../hooks/usePianoPlayback';
 import { exportPianoCoverVideo, type VideoAspect } from '../utils/exportPianoVideo';
-import type { PianoSong } from '../utils/transcription';
+import type { PianoExploreMeta, PianoSong } from '../utils/transcription';
 
 function gradeBadge(score: number): { label: string; tone: 'ok' | 'warn' | 'danger' } {
   if (score >= 90) return { label: 'Xuất sắc · S', tone: 'ok' };
@@ -18,6 +18,8 @@ export function CoachReportModal({
   summary,
   history,
   saving,
+  exploreMeta,
+  leaderboardEntry,
   onClose,
   onRetry,
   onDrillSpot,
@@ -26,6 +28,16 @@ export function CoachReportModal({
   summary: CoachSummary | null;
   history: PracticeHistoryResponse | null;
   saving: boolean;
+  exploreMeta?: PianoExploreMeta | null;
+  leaderboardEntry?: {
+    item_id: string;
+    item_title: string;
+    rank: number;
+    total_players: number;
+    is_new_best: boolean;
+    score_total: number;
+    best_score: number;
+  } | null;
   onClose: () => void;
   onRetry: () => void;
   onDrillSpot: (spot: WeakSpot) => void;
@@ -65,6 +77,26 @@ export function CoachReportModal({
             </div>
           </div>
         </div>
+
+        {exploreMeta && (
+          <div
+            className={`coach-explore-banner ${leaderboardEntry ? 'is-ranked' : ''}`}
+            role="status"
+          >
+            <strong>
+              {saving
+                ? `Đang cập nhật Bảng xếp hạng "${exploreMeta.title}"…`
+                : leaderboardEntry
+                  ? `Bảng xếp hạng "${exploreMeta.title}": Hạng #${leaderboardEntry.rank} / ${leaderboardEntry.total_players} người chơi${leaderboardEntry.is_new_best ? ' · Kỷ lục cá nhân mới!' : ''}`
+                  : `Đăng nhập để lưu điểm lên Bảng xếp hạng "${exploreMeta.title}"`}
+            </strong>
+            <span>
+              {leaderboardEntry
+                ? `Kỷ lục tốt nhất của bạn cho bài này: ${leaderboardEntry.best_score}/100 điểm.`
+                : 'Kết quả luyện tập bài mẫu luôn miễn phí cho mọi tài khoản.'}
+            </span>
+          </div>
+        )}
 
         {summary.weakSpots.length > 0 && (
           <div className="coach-section">

@@ -1258,7 +1258,7 @@ export async function fetchMedia(url: string, init?: RequestInit): Promise<Respo
   return res;
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function studioRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetchWithAutoRefresh(apiUrl(path), init);
   if (!res.ok) {
     let message = `${res.status} ${res.statusText}`;
@@ -1274,11 +1274,15 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
-const json = (method: string, body: unknown): RequestInit => ({
+const request = studioRequest;
+
+export const studioJson = (method: string, body: unknown): RequestInit => ({
   method,
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify(body),
 });
+
+const json = studioJson;
 
 const p = (pid: string) => `/api/projects/${encodeURIComponent(pid)}`;
 
@@ -1499,6 +1503,7 @@ export const api = {
   savePracticeSession: (body: {
     project_id?: string;
     take_id?: string;
+    explore_id?: string | null;
     song_title: string;
     mode: "wait" | "flow";
     practice_hand: "both" | "R" | "L";
@@ -1514,10 +1519,20 @@ export const api = {
     duration_sec: number;
     weak_spots: PracticeWeakSpot[];
   }) =>
-    request<{ session: PracticeSessionRecord; summary: PracticeHistoryResponse["summary"]; sessions: PracticeSessionRecord[] }>(
-      "/api/practice/sessions",
-      json("POST", body),
-    ),
+    request<{
+      session: PracticeSessionRecord;
+      summary: PracticeHistoryResponse["summary"];
+      sessions: PracticeSessionRecord[];
+      leaderboard_entry?: {
+        item_id: string;
+        item_title: string;
+        rank: number;
+        total_players: number;
+        is_new_best: boolean;
+        score_total: number;
+        best_score: number;
+      } | null;
+    }>("/api/practice/sessions", json("POST", body)),
   practiceSessions: (projectId?: string) => {
     const qs = projectId ? `?project_id=${encodeURIComponent(projectId)}` : "";
     return request<PracticeHistoryResponse>(`/api/practice/sessions${qs}`);

@@ -1,4 +1,5 @@
-import { api, type CoverView, type SourceView } from '../../studio/api';
+import { api, type CoverView, type HandSize, type SourceView } from '../../studio/api';
+import { exploreApi } from '../../explore/api';
 import type { PianoSong, SongNote } from './transcription';
 import { normalizeMidiNotes } from './normalizeMidiNotes';
 import { assignPianoHands } from './assignPianoHands';
@@ -10,6 +11,8 @@ export type PianoLaunchRequest = {
   projectId?: string;
   takeId?: string | null;
   shareToken?: string;
+  exploreId?: string;
+  handSize?: HandSize;
 };
 
 export function requestPianoPractice(req: PianoLaunchRequest) {
@@ -26,12 +29,22 @@ export function consumePendingPianoLaunch(): PianoLaunchRequest | null {
   if (typeof window === 'undefined') return null;
   try {
     const params = new URLSearchParams(window.location.search);
+    const qExplore = params.get('explore');
+    if (qExplore) {
+      window.sessionStorage.removeItem(PIANO_LAUNCH_STORAGE_KEY);
+      const qHand = params.get('hand');
+      const handSize: HandSize | undefined =
+        qHand === 'small' || qHand === 'medium' || qHand === 'large' ? qHand : undefined;
+      return { exploreId: qExplore, handSize };
+    }
     const qShare = params.get('share');
     if (qShare) {
+      window.sessionStorage.removeItem(PIANO_LAUNCH_STORAGE_KEY);
       return { shareToken: qShare };
     }
     const qProject = params.get('project');
     if (qProject) {
+      window.sessionStorage.removeItem(PIANO_LAUNCH_STORAGE_KEY);
       const qTake = params.get('take');
       return { projectId: qProject, takeId: qTake };
     }
@@ -39,6 +52,9 @@ export function consumePendingPianoLaunch(): PianoLaunchRequest | null {
     if (!raw) return null;
     window.sessionStorage.removeItem(PIANO_LAUNCH_STORAGE_KEY);
     const parsed = JSON.parse(raw) as Partial<PianoLaunchRequest>;
+    if (parsed && typeof parsed.exploreId === 'string' && parsed.exploreId) {
+      return { exploreId: parsed.exploreId, handSize: parsed.handSize };
+    }
     if (parsed && typeof parsed.shareToken === 'string' && parsed.shareToken) {
       return { shareToken: parsed.shareToken };
     }
@@ -49,6 +65,45 @@ export function consumePendingPianoLaunch(): PianoLaunchRequest | null {
     return null;
   }
   return null;
+}
+
+export async function loadExploreIntoPianoSong(
+  exploreId: string,
+  handSize?: HandSize,
+): Promise<PianoSong> {
+  const bundle = await exploreApi.play(exploreId, handSize);
+  const srcView: SourceView | null = bundle.source
+    ? {
+        duration: bundle.cover.duration,
+        groups: [],
+        notes: [],
+        beats: bundle.source.beats ?? [],
+        downbeats: bundle.source.downbeats ?? [],
+        chords: bundle.source.chords ?? [],
+      }
+    : null;
+  const item = bundle.item;
+  const label = item.composer ? `${item.title} · ${item.composer}` : item.title;
+  const song = takeProjectMidi(label, bundle.cover, srcView, bundle.musicxml ?? undefined);
+  return {
+    ...song,
+    id: `explore-${item.id}-${Date.now()}`,
+    bpm: item.bpm || song.bpm,
+    key: item.key_label || song.key,
+    exploreId: item.id,
+    exploreMeta: {
+      id: item.id,
+      kind: item.kind,
+      title: item.title,
+      composer: item.composer,
+      author: item.author_name,
+      genre: item.genre,
+      difficultyLevel: item.difficulty_level,
+      keyLabel: item.key_label,
+      topScore: item.top_score ?? null,
+      totalPlayers: bundle.total_players ?? 0,
+    },
+  };
 }
 
 export async function loadSharedIntoPianoSong(shareToken: string): Promise<PianoSong> {

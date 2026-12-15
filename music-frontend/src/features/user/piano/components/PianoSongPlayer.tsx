@@ -84,6 +84,15 @@ export default function PianoSongPlayer({
   const [reportOpen, setReportOpen] = useState(false);
   const [reportSummary, setReportSummary] = useState<CoachSummary | null>(null);
   const [practiceHistory, setPracticeHistory] = useState<PracticeHistoryResponse | null>(null);
+  const [leaderboardEntry, setLeaderboardEntry] = useState<{
+    item_id: string;
+    item_title: string;
+    rank: number;
+    total_players: number;
+    is_new_best: boolean;
+    score_total: number;
+    best_score: number;
+  } | null>(null);
   const [savingPractice, setSavingPractice] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [isFreePlan, setIsFreePlan] = useState(true);
@@ -111,12 +120,14 @@ export default function PianoSongPlayer({
     (summary: CoachSummary) => {
       pause();
       setReportSummary(summary);
+      setLeaderboardEntry(null);
       setReportOpen(true);
       setSavingPractice(true);
       void api
         .savePracticeSession({
           project_id: song.projectId ?? '',
           take_id: song.takeId ?? '',
+          explore_id: song.exploreId ?? null,
           song_title: song.title,
           mode: summary.mode,
           practice_hand: summary.practiceHand,
@@ -134,6 +145,9 @@ export default function PianoSongPlayer({
         })
         .then(res => {
           setPracticeHistory({ summary: res.summary, sessions: res.sessions });
+          if (res.leaderboard_entry) {
+            setLeaderboardEntry(res.leaderboard_entry);
+          }
         })
         .catch(() => {
           void api
@@ -143,7 +157,7 @@ export default function PianoSongPlayer({
         })
         .finally(() => setSavingPractice(false));
     },
-    [pause, song.projectId, song.takeId, song.title],
+    [pause, song.exploreId, song.projectId, song.takeId, song.title],
   );
 
   const coach = usePianoCoach({
@@ -381,6 +395,12 @@ export default function PianoSongPlayer({
             {song.shareMeta && (
               <span className="piano-share-badge">
                 Chia sẻ bởi {song.shareMeta.author} · {song.shareMeta.views} lượt xem
+              </span>
+            )}
+            {song.exploreMeta && (
+              <span className="piano-explore-badge">
+                {song.exploreMeta.kind === 'classic' ? 'Bài mẫu Cổ điển' : `Khám phá · ${song.exploreMeta.author}`}
+                {song.exploreMeta.topScore != null ? ` · Top ${song.exploreMeta.topScore}/100` : ''}
               </span>
             )}
           </div>
@@ -669,6 +689,8 @@ export default function PianoSongPlayer({
         summary={reportSummary}
         history={practiceHistory}
         saving={savingPractice}
+        exploreMeta={song.exploreMeta ?? null}
+        leaderboardEntry={leaderboardEntry}
         onClose={() => setReportOpen(false)}
         onRetry={() => {
           setReportOpen(false);

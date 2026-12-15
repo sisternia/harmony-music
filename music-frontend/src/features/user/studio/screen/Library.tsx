@@ -6,6 +6,8 @@ import { loadAuthSession, subscribeAuthSession, type AuthUserSession } from "../
 import { songStatus } from "../../../../components/studio/NewSong";
 import { useT } from "../../../../i18n";
 import PianoKeyboard from "../../piano/screen/PianoKeyboard";
+import { requestPianoPractice } from "../../piano/utils/projectMidiSong";
+import { ExploreScreen } from "../../explore";
 import { ProfilePage } from "../../profile";
 import { AdminOverviewScreen } from "../../../admin/overview";
 import { AdminUsersScreen } from "../../../admin/users";
@@ -24,6 +26,11 @@ const logo = "/images/harmony-auralis-logo.png";
 const notes = ["♪", "♫", "♬", "♩", "♭", "♯", "𝄞", "♫", "♪", "♬", "♭", "♩", "♫", "♯", "♬", "♪"];
 const AUDIO = /\.(mp3|wav|flac|m4a|ogg|opus|aac)$/i;
 const MIDI = /\.(mid|midi)$/i;
+const STARTER_CLASSICS = [
+  { id: "pd-canon-in-d", title: "Canon in D", level: "Nhập môn" },
+  { id: "pd-fur-elise", title: "Für Elise", level: "Nhập môn" },
+  { id: "pd-gymnopedie-1", title: "Gymnopédie No. 1", level: "Trung cấp" },
+] as const;
 type View = "new" | "projects";
 type ProjectFilter = "all" | "busy" | "ready" | "favorites" | "draft";
 type ProjectSort = "recent" | "oldest" | "title";
@@ -200,6 +207,7 @@ export function Library({
 
   const openProject = (project: ProjectSummary) => navigate(`/p/${encodeURIComponent(project.id)}`);
   const isSongscriptionRoute = !isAdminSession && (path === "/songscription" || path.startsWith("/songscription/"));
+  const isExploreRoute = !isAdminSession && (path === "/explore" || path.startsWith("/explore/"));
   const isAdminRoute = isAdminSession || path === "/admin" || path.startsWith("/admin/");
   const isProfileRoute = !isAdminSession && (path === "/profile" || path.startsWith("/profile/"));
 
@@ -229,6 +237,12 @@ export function Library({
             )
           ) : isProfileRoute ? (
             <ProfilePage navigate={navigate} onAuth={() => navigate("/auth?mode=login")} projects={allProjects} />
+          ) : isExploreRoute ? (
+            <ExploreScreen
+              projects={allProjects}
+              navigate={navigate}
+              onAuth={() => navigate("/auth?mode=login")}
+            />
           ) : path === "/piano" ? (
             <PianoKeyboard workspace />
           ) : view === "new" ? (
@@ -381,6 +395,30 @@ export function Library({
                     {error}
                   </div>
                 )}
+              </div>
+            </div>
+            <div className="studio-starter-strip" aria-label="Bài mẫu Cổ điển miễn phí">
+              <div className="studio-starter-head">
+                <span>Hoặc thử ngay bài mẫu Cổ điển (miễn phí · có sẵn số ngón 1–5)</span>
+                <button type="button" className="studio-starter-all" onClick={() => navigate("/explore")}>
+                  Xem tất cả tại Khám phá →
+                </button>
+              </div>
+              <div className="studio-starter-chips">
+                {STARTER_CLASSICS.map(item => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="studio-starter-chip"
+                    onClick={() => {
+                      requestPianoPractice({ exploreId: item.id });
+                      navigate(`/piano?explore=${encodeURIComponent(item.id)}`);
+                    }}
+                  >
+                    <span>▶ {item.title}</span>
+                    <small>{item.level}</small>
+                  </button>
+                ))}
               </div>
             </div>
             <div className="studio-process">

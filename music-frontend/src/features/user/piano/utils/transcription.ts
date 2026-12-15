@@ -9,11 +9,25 @@ export type PianoShareMeta = {
   difficulty_score?: number | null;
   ergonomic_score?: number | null;
 };
+export type PianoExploreMeta = {
+  id: string;
+  kind: 'classic' | 'community';
+  title: string;
+  composer: string;
+  author: string;
+  genre: string;
+  difficultyLevel?: string | null;
+  keyLabel?: string;
+  topScore?: number | null;
+  totalPlayers?: number;
+};
 export type PianoSong = {
   editable?: boolean;
   midiRoll?: boolean;
   projectId?: string | null;
   takeId?: string | null;
+  exploreId?: string | null;
+  exploreMeta?: PianoExploreMeta | null;
   shareMeta?: PianoShareMeta | null;
   chords?: { time: number; label: string }[];
   beats?: number[];

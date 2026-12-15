@@ -17,6 +17,7 @@ import { PianoKeyButton, PIANO_QWERTY_MAP } from '@/components/piano/PianoKeyBut
 import { configurePianoApi, type PianoSong } from '../utils/transcription';
 import {
   consumePendingPianoLaunch,
+  loadExploreIntoPianoSong,
   loadProjectIntoPianoSong,
   loadSharedIntoPianoSong,
   PIANO_LAUNCH_EVENT,
@@ -82,11 +83,13 @@ export default function PianoKeyboard({ apiUrl, nativeHost = false, initialSong 
       setLaunchLoading(true);
       setLaunchError('');
       try {
-        const loaded = req.shareToken
-          ? await loadSharedIntoPianoSong(req.shareToken)
-          : req.projectId
-            ? await loadProjectIntoPianoSong(req.projectId, req.takeId)
-            : null;
+        const loaded = req.exploreId
+          ? await loadExploreIntoPianoSong(req.exploreId, req.handSize)
+          : req.shareToken
+            ? await loadSharedIntoPianoSong(req.shareToken)
+            : req.projectId
+              ? await loadProjectIntoPianoSong(req.projectId, req.takeId)
+              : null;
         if (!loaded || cancelled) return;
         pianoAudio.allOff();
         setPlaybackKeys(new Set());
@@ -105,7 +108,9 @@ export default function PianoKeyboard({ apiUrl, nativeHost = false, initialSong 
     if (pending) void loadLaunch(pending);
     const onLaunch = (event: Event) => {
       const custom = event as CustomEvent<PianoLaunchRequest>;
-      if (custom.detail?.projectId || custom.detail?.shareToken) void loadLaunch(custom.detail);
+      if (custom.detail?.exploreId || custom.detail?.projectId || custom.detail?.shareToken) {
+        void loadLaunch(custom.detail);
+      }
     };
     window.addEventListener(PIANO_LAUNCH_EVENT, onLaunch);
     return () => {

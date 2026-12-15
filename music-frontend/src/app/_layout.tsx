@@ -23,6 +23,8 @@ function isStudioWebRoute(path: string): boolean {
     path.startsWith("/admin/") ||
     path === "/songscription" ||
     path.startsWith("/songscription/") ||
+    path === "/explore" ||
+    path.startsWith("/explore/") ||
     path.startsWith("/p/")
   );
 }
@@ -62,6 +64,7 @@ export default function RootLayout() {
     const section = path === "/studio" || path === "/new" ? "Tạo bản nhạc mới"
       : path === "/piano" ? "Đàn Piano"
       : path.startsWith("/songscription") ? "Songscription"
+      : path === "/explore" || path.startsWith("/explore/") ? "Khám phá"
       : path === "/projects" ? "Dự án"
       : path === "/profile" || path.startsWith("/profile/") ? "Hồ sơ & Cài đặt"
       : path === "/admin/users" ? "Quản trị · Người dùng"
