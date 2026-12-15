@@ -34,8 +34,26 @@ def build_coach_shares_router(ctx: AppContext) -> APIRouter:
             duration_sec=body.duration_sec,
             weak_spots=body.weak_spots,
         )
+        leaderboard_entry = None
+        if body.explore_id and user is not None:
+            leaderboard_entry = ctx.explore.record_leaderboard_score(
+                item_id=body.explore_id,
+                user=user,
+                mode=body.mode,
+                practice_hand=body.practice_hand,
+                speed=body.speed,
+                score_total=body.score_total,
+                pitch_accuracy=body.pitch_accuracy,
+                timing_accuracy=body.timing_accuracy,
+                max_streak=body.max_streak,
+            )
         history = ctx.usage.list_practice_sessions(user=user, project_id=body.project_id or None, limit=10)
-        return {"session": saved, "summary": history["summary"], "sessions": history["sessions"]}
+        return {
+            "session": saved,
+            "summary": history["summary"],
+            "sessions": history["sessions"],
+            "leaderboard_entry": leaderboard_entry,
+        }
 
     @router.get("/api/practice/sessions")
     def get_practice_sessions(request: Request, project_id: str | None = None, limit: int = 15):

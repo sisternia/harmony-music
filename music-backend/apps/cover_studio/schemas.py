@@ -179,6 +179,7 @@ class AdminUserLockIn(BaseModel):
 class PracticeSessionIn(BaseModel):
     project_id: str = ""
     take_id: str = ""
+    explore_id: str | None = None
     song_title: str = ""
     mode: str = "wait"
     practice_hand: str = "both"
@@ -193,4 +194,14 @@ class PracticeSessionIn(BaseModel):
     max_streak: int = Field(default=0, ge=0)
     duration_sec: float = Field(default=0.0, ge=0.0)
     weak_spots: list[dict] = Field(default_factory=list)
+
+
+class ExplorePublishIn(BaseModel):
+    project_id: str
+    take_id: str
+    title: str = ""
+    composer: str = ""
+    description: str = ""
+    genre: str = "other"
+    allow_clone: bool = True
 

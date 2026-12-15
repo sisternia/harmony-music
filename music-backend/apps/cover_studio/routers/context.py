@@ -24,6 +24,7 @@ from ..auth_guard import (
 )
 from ..db import Database
 from ..engine import Engine
+from ..explore_store import ExploreStore
 from ..job_store import (
     DurableJobStore,
     RedisJobBroker,
@@ -86,6 +87,7 @@ class AppContext:
         self.monitor = ObservabilityMonitor(usage_store=self.usage, service="cover-studio")
         self.metadata = StudioMetadataStore(self.db)
         self.job_store = DurableJobStore(self.db)
+        self.explore = ExploreStore(self.db, self.root)
 
         resolved_redis = resolve_redis_url(redis_url)
         if redis_url is not None:
