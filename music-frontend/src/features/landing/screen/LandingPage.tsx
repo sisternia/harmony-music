@@ -1335,13 +1335,13 @@ export function LandingPage() {
                     <Icon name="check" size={15} /> Bao gồm toàn bộ tính năng của gói Pro Studio + ưu tiên cao nhất
                   </li>
                   <li>
-                    <Icon name="check" size={15} /> Tạo trọn bộ học liệu 4 trình độ &amp; 4 bản nhạc chỉ với 1 chạm
+                    <Icon name="check" size={15} /> Quản lý tới 20 Lớp học Piano (100 học viên/lớp) &amp; giao bài kèm số ngón 1–5
                   </li>
                   <li>
-                    <Icon name="check" size={15} /> 10 GB lưu trữ thư viện giảng dạy &amp; chia sẻ không giới hạn
+                    <Icon name="check" size={15} /> Bảng điểm tiến độ AI Piano Coach, nhận xét học viên &amp; xuất CSV
                   </li>
                   <li>
-                    <Icon name="check" size={15} /> Đáp ứng chuẩn giảng dạy thương mại &amp; hỗ trợ kỹ thuật riêng
+                    <Icon name="check" size={15} /> Tạo trọn bộ học liệu 4 trình độ trong 1 chạm &amp; 10 GB lưu trữ giảng dạy
                   </li>
                 </ul>
               </div>

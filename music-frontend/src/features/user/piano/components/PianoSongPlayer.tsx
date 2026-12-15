@@ -66,8 +66,8 @@ export default function PianoSongPlayer({
   startInEdition = false,
   onEditionChange,
 }: Props) {
-  const [coachMode, setCoachMode] = useState<CoachMode>('listen');
-  const [practiceHand, setPracticeHand] = useState<PracticeHand>('R');
+  const [coachMode, setCoachMode] = useState<CoachMode>(() => (song.assignmentId ? 'wait' : 'listen'));
+  const [practiceHand, setPracticeHand] = useState<PracticeHand>(() => song.assignmentMeta?.practiceHand ?? 'R');
   const [loopRange, setLoopRange] = useState<LoopRange>(null);
   const [pendingLoopA, setPendingLoopA] = useState<number | null>(null);
   const [waitPausedState, setWaitPausedState] = useState(false);
@@ -84,6 +84,13 @@ export default function PianoSongPlayer({
   const [reportOpen, setReportOpen] = useState(false);
   const [reportSummary, setReportSummary] = useState<CoachSummary | null>(null);
   const [practiceHistory, setPracticeHistory] = useState<PracticeHistoryResponse | null>(null);
+  const [academySubmission, setAcademySubmission] = useState<{
+    passed: boolean;
+    score_total: number;
+    target_score?: number;
+    target_tempo_pct?: number;
+    speed: number;
+  } | null>(null);
   const [savingPractice, setSavingPractice] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [isFreePlan, setIsFreePlan] = useState(true);
@@ -111,12 +118,14 @@ export default function PianoSongPlayer({
     (summary: CoachSummary) => {
       pause();
       setReportSummary(summary);
+      setAcademySubmission(null);
       setReportOpen(true);
       setSavingPractice(true);
       void api
         .savePracticeSession({
           project_id: song.projectId ?? '',
           take_id: song.takeId ?? '',
+          assignment_id: song.assignmentId ?? null,
           song_title: song.title,
           mode: summary.mode,
           practice_hand: summary.practiceHand,
@@ -134,6 +143,9 @@ export default function PianoSongPlayer({
         })
         .then(res => {
           setPracticeHistory({ summary: res.summary, sessions: res.sessions });
+          if (res.academy_submission) {
+            setAcademySubmission(res.academy_submission);
+          }
         })
         .catch(() => {
           void api
@@ -143,7 +155,7 @@ export default function PianoSongPlayer({
         })
         .finally(() => setSavingPractice(false));
     },
-    [pause, song.projectId, song.takeId, song.title],
+    [pause, song.assignmentId, song.projectId, song.takeId, song.title],
   );
 
   const coach = usePianoCoach({
@@ -381,6 +393,11 @@ export default function PianoSongPlayer({
             {song.shareMeta && (
               <span className="piano-share-badge">
                 Chia sẻ bởi {song.shareMeta.author} · {song.shareMeta.views} lượt xem
+              </span>
+            )}
+            {song.assignmentMeta && (
+              <span className="piano-assignment-badge" title={song.assignmentMeta.instructions || undefined}>
+                Bài tập lớp {song.assignmentMeta.classroomName} · Mục tiêu ≥ {song.assignmentMeta.targetScore}đ · {song.assignmentMeta.targetTempoPct}%
               </span>
             )}
           </div>
@@ -669,6 +686,8 @@ export default function PianoSongPlayer({
         summary={reportSummary}
         history={practiceHistory}
         saving={savingPractice}
+        assignmentMeta={song.assignmentMeta ?? null}
+        academySubmission={academySubmission}
         onClose={() => setReportOpen(false)}
         onRetry={() => {
           setReportOpen(false);
