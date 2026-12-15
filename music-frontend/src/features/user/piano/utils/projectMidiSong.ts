@@ -1,5 +1,4 @@
 import { api, type CoverView, type SourceView } from '../../studio/api';
-import { academyApi } from '../../academy/api';
 import type { PianoSong, SongNote } from './transcription';
 import { normalizeMidiNotes } from './normalizeMidiNotes';
 import { assignPianoHands } from './assignPianoHands';
@@ -11,7 +10,6 @@ export type PianoLaunchRequest = {
   projectId?: string;
   takeId?: string | null;
   shareToken?: string;
-  assignmentId?: number;
 };
 
 export function requestPianoPractice(req: PianoLaunchRequest) {
@@ -28,29 +26,19 @@ export function consumePendingPianoLaunch(): PianoLaunchRequest | null {
   if (typeof window === 'undefined') return null;
   try {
     const params = new URLSearchParams(window.location.search);
-    const qAssignment = params.get('assignment');
-    if (qAssignment && /^\d+$/.test(qAssignment)) {
-      window.sessionStorage.removeItem(PIANO_LAUNCH_STORAGE_KEY);
-      return { assignmentId: Number(qAssignment) };
-    }
     const qShare = params.get('share');
     if (qShare) {
-      window.sessionStorage.removeItem(PIANO_LAUNCH_STORAGE_KEY);
       return { shareToken: qShare };
     }
     const qProject = params.get('project');
     if (qProject) {
       const qTake = params.get('take');
-      window.sessionStorage.removeItem(PIANO_LAUNCH_STORAGE_KEY);
       return { projectId: qProject, takeId: qTake };
     }
     const raw = window.sessionStorage.getItem(PIANO_LAUNCH_STORAGE_KEY);
     if (!raw) return null;
     window.sessionStorage.removeItem(PIANO_LAUNCH_STORAGE_KEY);
     const parsed = JSON.parse(raw) as Partial<PianoLaunchRequest>;
-    if (parsed && typeof parsed.assignmentId === 'number' && parsed.assignmentId > 0) {
-      return { assignmentId: parsed.assignmentId };
-    }
     if (parsed && typeof parsed.shareToken === 'string' && parsed.shareToken) {
       return { shareToken: parsed.shareToken };
     }
@@ -61,43 +49,6 @@ export function consumePendingPianoLaunch(): PianoLaunchRequest | null {
     return null;
   }
   return null;
-}
-
-export async function loadAssignmentIntoPianoSong(assignmentId: number): Promise<PianoSong> {
-  const bundle = await academyApi.playAssignment(assignmentId);
-  const srcView: SourceView | null = bundle.source
-    ? {
-        duration: bundle.cover.duration,
-        groups: [],
-        notes: [],
-        beats: bundle.source.beats ?? [],
-        downbeats: bundle.source.downbeats ?? [],
-        chords: bundle.source.chords ?? [],
-      }
-    : null;
-  const asn = bundle.assignment;
-  const song = takeProjectMidi(asn.title, bundle.cover, srcView, bundle.musicxml ?? undefined);
-  return {
-    ...song,
-    id: `assignment-${asn.id}-${Date.now()}`,
-    projectId: asn.project_id,
-    takeId: asn.take_id,
-    assignmentId: asn.id,
-    assignmentMeta: {
-      id: asn.id,
-      classroomId: asn.classroom_id,
-      classroomName: asn.classroom_name,
-      teacherName: asn.teacher_name,
-      title: asn.title,
-      instructions: asn.instructions,
-      targetScore: asn.target_score,
-      targetTempoPct: asn.target_tempo_pct,
-      practiceHand: asn.practice_hand,
-      handSize: asn.hand_size,
-      includeFingering: asn.include_fingering,
-      dueAt: asn.due_at,
-    },
-  };
 }
 
 export async function loadSharedIntoPianoSong(shareToken: string): Promise<PianoSong> {

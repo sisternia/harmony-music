@@ -35,31 +35,7 @@ def build_coach_shares_router(ctx: AppContext) -> APIRouter:
             weak_spots=body.weak_spots,
         )
         history = ctx.usage.list_practice_sessions(user=user, project_id=body.project_id or None, limit=10)
-        academy_submission = None
-        if body.assignment_id is not None and user is not None:
-            academy_submission = ctx.academy.record_submission(
-                assignment_id=int(body.assignment_id),
-                student=user,
-                practice_session_id=int(saved["id"]) if saved.get("id") is not None else None,
-                mode=body.mode,
-                practice_hand=body.practice_hand,
-                speed=body.speed,
-                score_total=body.score_total,
-                pitch_accuracy=body.pitch_accuracy,
-                timing_accuracy=body.timing_accuracy,
-                avg_timing_ms=body.avg_timing_ms,
-                hits=body.hits,
-                misses=body.misses,
-                max_streak=body.max_streak,
-                duration_sec=body.duration_sec,
-                weak_spots=body.weak_spots,
-            )
-        return {
-            "session": saved,
-            "summary": history["summary"],
-            "sessions": history["sessions"],
-            "academy_submission": academy_submission,
-        }
+        return {"session": saved, "summary": history["summary"], "sessions": history["sessions"]}
 
     @router.get("/api/practice/sessions")
     def get_practice_sessions(request: Request, project_id: str | None = None, limit: int = 15):

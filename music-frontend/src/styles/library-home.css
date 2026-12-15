@@ -830,6 +830,7 @@
 
 .cover-home .studio-mobile-bar,
 .cover-home .studio-mobile-backdrop,
+.cover-home .studio-brand button.studio-drawer-close,
 .cover-home .studio-drawer-close {
   display: none;
 }

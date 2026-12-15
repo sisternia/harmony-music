@@ -9,27 +9,11 @@ export type PianoShareMeta = {
   difficulty_score?: number | null;
   ergonomic_score?: number | null;
 };
-export type PianoAssignmentMeta = {
-  id: number;
-  classroomId: number;
-  classroomName: string;
-  teacherName: string;
-  title: string;
-  instructions: string;
-  targetScore: number;
-  targetTempoPct: number;
-  practiceHand: 'both' | 'R' | 'L';
-  handSize: string;
-  includeFingering: boolean;
-  dueAt?: string | null;
-};
 export type PianoSong = {
   editable?: boolean;
   midiRoll?: boolean;
   projectId?: string | null;
   takeId?: string | null;
-  assignmentId?: number | null;
-  assignmentMeta?: PianoAssignmentMeta | null;
   shareMeta?: PianoShareMeta | null;
   chords?: { time: number; label: string }[];
   beats?: number[];

@@ -33,7 +33,6 @@ from .observability import (
 from .routers import (
     AppContext,
     attachment as _attachment,
-    build_academy_router,
     build_billing_admin_router,
     build_coach_shares_router,
     build_midi_adaptive_router,
@@ -251,7 +250,6 @@ def create_app(
     app.include_router(build_songscriptions_router(ctx))
     app.include_router(build_billing_admin_router(ctx))
     app.include_router(build_coach_shares_router(ctx))
-    app.include_router(build_academy_router(ctx))
 
     @app.exception_handler(ValueError)
     def value_error(_, exc: ValueError):

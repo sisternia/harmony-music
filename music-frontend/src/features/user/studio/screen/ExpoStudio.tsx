@@ -31,9 +31,6 @@ function App({ path }: { path: string }) {
       void qc.invalidateQueries({ queryKey: ["usage-me"] });
       void qc.invalidateQueries({ queryKey: ["account-me"] });
       void qc.invalidateQueries({ queryKey: ["practice-sessions-me"] });
-      void qc.invalidateQueries({ queryKey: ["academy-overview"] });
-      void qc.invalidateQueries({ queryKey: ["academy-classroom"] });
-      void qc.invalidateQueries({ queryKey: ["academy-gradebook"] });
       void qc.invalidateQueries({ queryKey: ["admin-usage"] });
       void qc.invalidateQueries({ queryKey: ["admin-accounts"] });
       void qc.invalidateQueries({ queryKey: ["admin-jobs"] });

@@ -4,7 +4,7 @@ import type { PracticeHistoryResponse, PracticeSessionRecord } from '../../studi
 import type { CoachSummary, LoopRange, WeakSpot } from '../hooks/usePianoCoach';
 import type { PlaybackAudio } from '../hooks/usePianoPlayback';
 import { exportPianoCoverVideo, type VideoAspect } from '../utils/exportPianoVideo';
-import type { PianoAssignmentMeta, PianoSong } from '../utils/transcription';
+import type { PianoSong } from '../utils/transcription';
 
 function gradeBadge(score: number): { label: string; tone: 'ok' | 'warn' | 'danger' } {
   if (score >= 90) return { label: 'Xuất sắc · S', tone: 'ok' };
@@ -18,8 +18,6 @@ export function CoachReportModal({
   summary,
   history,
   saving,
-  assignmentMeta,
-  academySubmission,
   onClose,
   onRetry,
   onDrillSpot,
@@ -28,14 +26,6 @@ export function CoachReportModal({
   summary: CoachSummary | null;
   history: PracticeHistoryResponse | null;
   saving: boolean;
-  assignmentMeta?: PianoAssignmentMeta | null;
-  academySubmission?: {
-    passed: boolean;
-    score_total: number;
-    target_score?: number;
-    target_tempo_pct?: number;
-    speed: number;
-  } | null;
   onClose: () => void;
   onRetry: () => void;
   onDrillSpot: (spot: WeakSpot) => void;
@@ -75,28 +65,6 @@ export function CoachReportModal({
             </div>
           </div>
         </div>
-
-        {assignmentMeta && (
-          <div
-            className={`coach-academy-banner ${
-              academySubmission ? (academySubmission.passed ? 'is-passed' : 'is-pending') : ''
-            }`}
-            role="status"
-          >
-            <strong>
-              {saving
-                ? `Đang nộp bài vào lớp "${assignmentMeta.classroomName}"…`
-                : academySubmission?.passed
-                  ? `Đã tự động nộp bài vào lớp "${assignmentMeta.classroomName}" · Đạt yêu cầu ✓`
-                  : academySubmission
-                    ? `Đã nộp điểm vào lớp "${assignmentMeta.classroomName}" · Chưa đạt mục tiêu`
-                    : `Bài tập lớp "${assignmentMeta.classroomName}"`}
-            </strong>
-            <span>
-              Mục tiêu giáo viên: ≥ {assignmentMeta.targetScore}/100 điểm ở tốc độ ≥ {assignmentMeta.targetTempoPct}%.
-            </span>
-          </div>
-        )}
 
         {summary.weakSpots.length > 0 && (
           <div className="coach-section">

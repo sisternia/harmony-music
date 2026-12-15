@@ -71,9 +71,9 @@ const PLAN_FEATURES: Record<string, string[]> = {
   ],
   academy: [
     "Toàn bộ tính năng gói Pro Studio + ưu tiên hàng đợi cao nhất",
-    "Quản lý tới 20 Lớp học Piano (100 học viên/lớp) & bảng điểm AI Coach",
-    "Giao bản phối 4 trình độ kèm đánh số ngón 1–5 & xuất báo cáo CSV",
+    "Tạo trọn bộ học liệu 4 trình độ & 4 bản nhạc trong 1 chạm",
     "10 GB lưu trữ thư viện giảng dạy & chia sẻ không giới hạn",
+    "Quyền sử dụng cho lớp học, trung tâm âm nhạc & hỗ trợ riêng",
   ],
 };
 

@@ -193,42 +193,4 @@ class PracticeSessionIn(BaseModel):
     max_streak: int = Field(default=0, ge=0)
     duration_sec: float = Field(default=0.0, ge=0.0)
     weak_spots: list[dict] = Field(default_factory=list)
-    assignment_id: int | None = None
-
-
-class AcademyClassroomCreateIn(BaseModel):
-    name: str
-    description: str = ""
-    level_tag: str = "mixed"
-    teacher_name: str = ""
-
-
-class AcademyClassroomPatchIn(BaseModel):
-    name: str | None = None
-    description: str | None = None
-    level_tag: str | None = None
-    archived: bool | None = None
-    regenerate_invite: bool = False
-
-
-class AcademyJoinIn(BaseModel):
-    invite_code: str
-    display_name: str = ""
-
-
-class AcademyAssignmentCreateIn(BaseModel):
-    project_id: str
-    take_id: str
-    title: str = ""
-    instructions: str = ""
-    hand_size: str = "medium"
-    include_fingering: bool = True
-    target_score: int = Field(default=80, ge=0, le=100)
-    target_tempo_pct: int = Field(default=100, ge=25, le=150)
-    practice_hand: str = "both"
-    due_at: str | None = None
-
-
-class AcademyFeedbackIn(BaseModel):
-    feedback: str = ""
 

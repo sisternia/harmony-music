@@ -6,7 +6,6 @@ import { loadAuthSession, subscribeAuthSession, type AuthUserSession } from "../
 import { songStatus } from "../../../../components/studio/NewSong";
 import { useT } from "../../../../i18n";
 import PianoKeyboard from "../../piano/screen/PianoKeyboard";
-import { AcademyScreen } from "../../academy";
 import { ProfilePage } from "../../profile";
 import { AdminOverviewScreen } from "../../../admin/overview";
 import { AdminUsersScreen } from "../../../admin/users";
@@ -201,7 +200,6 @@ export function Library({
 
   const openProject = (project: ProjectSummary) => navigate(`/p/${encodeURIComponent(project.id)}`);
   const isSongscriptionRoute = !isAdminSession && (path === "/songscription" || path.startsWith("/songscription/"));
-  const isAcademyRoute = !isAdminSession && (path === "/academy" || path.startsWith("/academy/"));
   const isAdminRoute = isAdminSession || path === "/admin" || path.startsWith("/admin/");
   const isProfileRoute = !isAdminSession && (path === "/profile" || path.startsWith("/profile/"));
 
@@ -231,13 +229,6 @@ export function Library({
             )
           ) : isProfileRoute ? (
             <ProfilePage navigate={navigate} onAuth={() => navigate("/auth?mode=login")} projects={allProjects} />
-          ) : isAcademyRoute ? (
-            <AcademyScreen
-              path={path}
-              projects={allProjects}
-              navigate={navigate}
-              onAuth={() => navigate("/auth?mode=login")}
-            />
           ) : path === "/piano" ? (
             <PianoKeyboard workspace />
           ) : view === "new" ? (

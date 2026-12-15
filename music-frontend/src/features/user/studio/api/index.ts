@@ -87,9 +87,6 @@ export type PlanEntitlements = {
   storage_quota_mb: number;
   batch_four_levels: boolean;
   commercial_license: boolean;
-  academy_classrooms?: boolean;
-  max_classrooms?: number;
-  max_students_per_classroom?: number;
   plan_expires_at?: string | null;
   is_admin?: boolean;
 };
@@ -1152,8 +1149,7 @@ export function configureApiBase(base: string) {
   apiBase = base.replace(/\/$/, "");
 }
 
-export const studioApiUrl = (path: string) => `${apiBase}${path}`;
-const apiUrl = studioApiUrl;
+const apiUrl = (path: string) => `${apiBase}${path}`;
 
 function withAuthHeaders(init?: RequestInit, accessToken?: string | null): RequestInit {
   const token = accessToken ?? loadAuthSession()?.access ?? null;
@@ -1262,11 +1258,7 @@ export async function fetchMedia(url: string, init?: RequestInit): Promise<Respo
   return res;
 }
 
-export async function studioFetchAuth(url: string, init?: RequestInit): Promise<Response> {
-  return fetchWithAutoRefresh(url, init);
-}
-
-export async function studioRequest<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetchWithAutoRefresh(apiUrl(path), init);
   if (!res.ok) {
     let message = `${res.status} ${res.statusText}`;
@@ -1282,15 +1274,11 @@ export async function studioRequest<T>(path: string, init?: RequestInit): Promis
   return (await res.json()) as T;
 }
 
-const request = studioRequest;
-
-export const studioJson = (method: string, body: unknown): RequestInit => ({
+const json = (method: string, body: unknown): RequestInit => ({
   method,
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify(body),
 });
-
-const json = studioJson;
 
 const p = (pid: string) => `/api/projects/${encodeURIComponent(pid)}`;
 
@@ -1511,7 +1499,6 @@ export const api = {
   savePracticeSession: (body: {
     project_id?: string;
     take_id?: string;
-    assignment_id?: number | null;
     song_title: string;
     mode: "wait" | "flow";
     practice_hand: "both" | "R" | "L";
@@ -1527,25 +1514,10 @@ export const api = {
     duration_sec: number;
     weak_spots: PracticeWeakSpot[];
   }) =>
-    request<{
-      session: PracticeSessionRecord;
-      summary: PracticeHistoryResponse["summary"];
-      sessions: PracticeSessionRecord[];
-      academy_submission?: {
-        id: number;
-        assignment_id: number;
-        classroom_id: number;
-        score_total: number;
-        passed: boolean;
-        speed: number;
-        pitch_accuracy: number;
-        timing_accuracy: number;
-        target_score?: number;
-        target_tempo_pct?: number;
-        assignment_title?: string;
-        submitted_at: string;
-      } | null;
-    }>("/api/practice/sessions", json("POST", body)),
+    request<{ session: PracticeSessionRecord; summary: PracticeHistoryResponse["summary"]; sessions: PracticeSessionRecord[] }>(
+      "/api/practice/sessions",
+      json("POST", body),
+    ),
   practiceSessions: (projectId?: string) => {
     const qs = projectId ? `?project_id=${encodeURIComponent(projectId)}` : "";
     return request<PracticeHistoryResponse>(`/api/practice/sessions${qs}`);

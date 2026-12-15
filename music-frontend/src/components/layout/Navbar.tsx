@@ -22,10 +22,6 @@ function SongscriptionMark() {
   return <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2" /><path d="M8 8h8M8 12h5M8 16h4M16.5 11.5v5" /><circle cx="15.1" cy="16.8" r="1.5" fill="currentColor" stroke="none" /></svg>;
 }
 
-function AcademyMark() {
-  return <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M2 10l10-5 10 5-10 5-10-5z" /><path d="M6 12v5c0 1.8 2.7 3 6 3s6-1.2 6-3v-5" /><path d="M22 10v6" /></svg>;
-}
-
 function OverviewMark() {
   return <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="8" rx="1.5" /><rect x="14" y="3" width="7" height="5" rx="1.5" /><rect x="14" y="12" width="7" height="9" rx="1.5" /><rect x="3" y="15" width="7" height="6" rx="1.5" /></svg>;
 }
@@ -51,7 +47,6 @@ export default function Navbar({ path, navigate, collapsed, onToggle, onAuth, pr
   const isStudioHome = path === "/studio" || path === "/new";
   const isProject = path === "/projects" || path.startsWith("/p/");
   const isSongscription = path === "/songscription" || path.startsWith("/songscription/");
-  const isAcademy = path === "/academy" || path.startsWith("/academy/");
   const isProfileRoute = path === "/profile" || path.startsWith("/profile/") || path === "/admin/account";
   const [authUser, setAuthUser] = useState<AuthUserSession | null>(() => loadAuthSession());
   const [drawerPath, setDrawerPath] = useState<string | null>(null);
@@ -136,15 +131,13 @@ export default function Navbar({ path, navigate, collapsed, onToggle, onAuth, pr
         ? "Đàn Piano 88 phím"
         : isSongscription
           ? "Songscription"
-          : isAcademy
-            ? "Lớp học"
-            : path === "/projects"
-              ? "Dự án"
-              : path.startsWith("/p/")
-                ? "Phòng thu"
-                : isProfileRoute
-                  ? "Hồ sơ & Cài đặt"
-                  : "Harmony Auralis";
+          : path === "/projects"
+            ? "Dự án"
+            : path.startsWith("/p/")
+              ? "Phòng thu"
+              : isProfileRoute
+                ? "Hồ sơ & Cài đặt"
+                : "Harmony Auralis";
 
   return (
     <>
@@ -285,7 +278,6 @@ export default function Navbar({ path, navigate, collapsed, onToggle, onAuth, pr
               <button className={isStudioHome ? "active" : ""} aria-current={isStudioHome ? "page" : undefined} onClick={() => { closeMobile(); navigate("/studio"); }}><b>＋</b><span>Tạo bản nhạc mới</span></button>
               <button className={path === "/piano" ? "active" : ""} aria-current={path === "/piano" ? "page" : undefined} onClick={() => { closeMobile(); navigate("/piano"); }}><b><PianoMark /></b><span>Piano</span></button>
               <button className={isSongscription ? "active" : ""} aria-current={isSongscription ? "page" : undefined} onClick={() => { closeMobile(); navigate("/songscription"); }}><b><SongscriptionMark /></b><span>Songscription</span></button>
-              <button className={isAcademy ? "active" : ""} aria-current={isAcademy ? "page" : undefined} onClick={() => { closeMobile(); navigate("/academy"); }}><b><AcademyMark /></b><span>Lớp học</span></button>
               <div className="studio-nav-divider" />
               <button className={isProject ? "active" : ""} aria-current={isProject ? "page" : undefined} onClick={() => { closeMobile(); navigate("/projects"); }}><b>♫</b><span>Dự án</span><em>{projectList.length}</em></button>
             </nav>
