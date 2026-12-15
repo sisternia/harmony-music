@@ -609,10 +609,134 @@ export function LandingPage() {
         />
       )}
 
+      {/* Widescreen Conservatory Margin Rails (>= 1560px) */}
+      <aside className="lp-margin-rail lp-margin-rail-left" aria-hidden="true">
+        <span className="lp-rail-clef">𝄞</span>
+        <span className="lp-rail-line" />
+        <span className="lp-rail-label">HARMONY AURALIS · 88 PHÍM · 4 TRÌNH ĐỘ</span>
+        <span className="lp-rail-line" />
+        <span className="lp-rail-ticks">
+          <i />
+          <i />
+          <i />
+          <i />
+        </span>
+      </aside>
+
+      <nav className="lp-margin-rail lp-margin-rail-right" aria-label="Mục lục nhanh theo cuộn trang">
+        <span className="lp-rail-progress-track" aria-hidden="true">
+          <span className="lp-rail-progress-fill" style={{ height: `${Math.round(scrollProgress * 100)}%` }} />
+        </span>
+        <div className="lp-rail-dots">
+          <button
+            type="button"
+            className={scrollProgress < 0.14 ? "is-active" : ""}
+            onClick={() => rootRef.current?.scrollTo({ top: 0, behavior: "smooth" })}
+            title="Đầu trang"
+            aria-label="Lên đầu trang"
+          >
+            <span>Đầu trang</span>
+          </button>
+          <button
+            type="button"
+            className={scrollProgress >= 0.14 && scrollProgress < 0.36 ? "is-active" : ""}
+            onClick={() => scrollToSection("tinh-nang")}
+            title="Tính năng"
+            aria-label="Đi tới Tính năng"
+          >
+            <span>Tính năng</span>
+          </button>
+          <button
+            type="button"
+            className={scrollProgress >= 0.36 && scrollProgress < 0.54 ? "is-active" : ""}
+            onClick={() => scrollToSection("quy-trinh")}
+            title="Quy trình"
+            aria-label="Đi tới Quy trình"
+          >
+            <span>Quy trình</span>
+          </button>
+          <button
+            type="button"
+            className={scrollProgress >= 0.54 && scrollProgress < 0.72 ? "is-active" : ""}
+            onClick={() => scrollToSection("so-sanh")}
+            title="So sánh"
+            aria-label="Đi tới So sánh"
+          >
+            <span>So sánh</span>
+          </button>
+          <button
+            type="button"
+            className={scrollProgress >= 0.72 && scrollProgress < 0.88 ? "is-active" : ""}
+            onClick={() => scrollToSection("bang-gia")}
+            title="Bảng giá"
+            aria-label="Đi tới Bảng giá"
+          >
+            <span>Bảng giá</span>
+          </button>
+          <button
+            type="button"
+            className={scrollProgress >= 0.88 ? "is-active" : ""}
+            onClick={() => scrollToSection("faq")}
+            title="Hỏi đáp"
+            aria-label="Đi tới Hỏi đáp"
+          >
+            <span>Hỏi đáp</span>
+          </button>
+        </div>
+        <span className="lp-rail-pct" aria-hidden="true">
+          {String(Math.round(scrollProgress * 100)).padStart(2, "0")}%
+        </span>
+      </nav>
+
       {/* Hero Section */}
       <section className="lp-hero">
         <div className="lp-container">
-          <div className="lp-hero-intro">
+          <div className="lp-hero-canvas">
+            {/* Left Editorial Sheet-Music Motif (Desktop >= 1240px) */}
+            <aside className="lp-hero-flank lp-hero-flank-left lp-enter lp-delay-4" aria-hidden="true">
+              <div className="lp-flank-meta">
+                <span>BẢN NHẠC 2 KHUÔNG</span>
+                <b>C Major · 4/4</b>
+              </div>
+              <svg className="lp-flank-staff" viewBox="0 0 210 96" fill="none">
+                <g stroke="currentColor" strokeOpacity="0.28" strokeWidth="1">
+                  <line x1="6" y1="22" x2="204" y2="22" />
+                  <line x1="6" y1="34" x2="204" y2="34" />
+                  <line x1="6" y1="46" x2="204" y2="46" />
+                  <line x1="6" y1="58" x2="204" y2="58" />
+                  <line x1="6" y1="70" x2="204" y2="70" />
+                  <line x1="112" y1="22" x2="112" y2="70" />
+                </g>
+                <g className="lp-flank-note-a">
+                  <ellipse cx="42" cy="58" rx="6" ry="4.4" transform="rotate(-18 42 58)" fill="currentColor" />
+                  <line x1="47.5" y1="56" x2="47.5" y2="24" stroke="currentColor" strokeWidth="1.4" />
+                  <text x="39" y="16" fontSize="9.5" fontWeight="700" fill="currentColor">1</text>
+                </g>
+                <g className="lp-flank-note-b">
+                  <ellipse cx="78" cy="46" rx="6" ry="4.4" transform="rotate(-18 78 46)" fill="currentColor" />
+                  <line x1="83.5" y1="44" x2="83.5" y2="18" stroke="currentColor" strokeWidth="1.4" />
+                  <text x="75" y="13" fontSize="9.5" fontWeight="700" fill="currentColor">3</text>
+                </g>
+                <g className="lp-flank-note-c">
+                  <ellipse cx="138" cy="34" rx="6" ry="4.4" transform="rotate(-18 138 34)" fill="currentColor" />
+                  <line x1="143.5" y1="32" x2="143.5" y2="14" stroke="currentColor" strokeWidth="1.4" />
+                  <text x="135" y="10" fontSize="9.5" fontWeight="700" fill="currentColor">5</text>
+                </g>
+                <g className="lp-flank-note-d">
+                  <ellipse cx="176" cy="40" rx="6" ry="4.4" transform="rotate(-18 176 40)" fill="currentColor" />
+                  <line x1="181.5" y1="38" x2="181.5" y2="16" stroke="currentColor" strokeWidth="1.4" />
+                  <text x="173" y="12" fontSize="9.5" fontWeight="700" fill="currentColor">4</text>
+                </g>
+                <path d="M47.5 24 L83.5 18" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+                <path d="M143.5 14 L181.5 16" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+              </svg>
+              <div className="lp-flank-foot">
+                <span>Ngón tay 1–5</span>
+                <span>♩ = 92</span>
+              </div>
+            </aside>
+
+            <div className="lp-hero-intro">
             <span className="lp-eyebrow lp-enter lp-delay-1">
               <span className="lp-eyebrow-dot" aria-hidden="true" />
               HARMONY AURALIS · AI PIANO &amp; MUSIC STUDIO
@@ -642,6 +766,37 @@ export function LandingPage() {
                 ? `Đang đăng nhập với ${authUser?.email} · Sẵn sàng tiếp tục không gian làm việc của bạn`
                 : "Tặng ngay 50 credit miễn phí khi tạo tài khoản · Không cần cài phần mềm · Hỗ trợ kết nối đàn Piano điện"}
             </p>
+          </div>
+
+            {/* Right Editorial Harmony & Acoustic Motif (Desktop >= 1240px) */}
+            <aside className="lp-hero-flank lp-hero-flank-right lp-enter lp-delay-4" aria-hidden="true">
+              <div className="lp-flank-meta">
+                <span>HÒA ÂM &amp; PHỔ ÂM</span>
+                <b>Grand Piano</b>
+              </div>
+              <div className="lp-flank-bars">
+                <i style={{ height: "34%" }} />
+                <i style={{ height: "62%" }} />
+                <i style={{ height: "86%" }} />
+                <i style={{ height: "52%" }} />
+                <i style={{ height: "94%" }} />
+                <i style={{ height: "70%" }} />
+                <i style={{ height: "44%" }} />
+                <i style={{ height: "78%" }} />
+                <i style={{ height: "56%" }} />
+                <i style={{ height: "38%" }} />
+              </div>
+              <div className="lp-flank-chords">
+                <span className="is-on">Cmaj7</span>
+                <span>Am7</span>
+                <span>Fmaj7</span>
+                <span>G7</span>
+              </div>
+              <div className="lp-flank-foot">
+                <span>88 phím chuẩn</span>
+                <span>Web MIDI</span>
+              </div>
+            </aside>
           </div>
 
           {/* Open Editorial Hairline Metrics Ledger (No Box / No Card) */}
