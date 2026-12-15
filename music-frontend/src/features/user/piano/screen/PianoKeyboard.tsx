@@ -57,11 +57,13 @@ export default function PianoKeyboard({ apiUrl, nativeHost = false, initialSong 
   const rangeCount = width > height ? 25 : 13;
   useEffect(() => { configurePianoApi(apiUrl); }, [apiUrl]);
   const pianoAudio = usePianoAudio();
-  const { pressNote, releaseNote, setGlobalVolume } = pianoAudio;
+  const { pressNote, releaseNote, allOff, setGlobalVolume } = pianoAudio;
   const [importOpen, setImportOpen] = useState(false);
   const [song, setSong] = useState<PianoSong | null>(initialSong);
   const [launchError, setLaunchError] = useState('');
   const [launchLoading, setLaunchLoading] = useState(false);
+  const launchSeqRef = useRef(0);
+  const lastLaunchKeyRef = useRef('');
   const [midiTransportTarget, setMidiTransportTarget] = useState<HTMLDivElement | null>(null);
   const [playbackKeys, setPlaybackKeys] = useState<Set<string>>(new Set());
   const [playbackVelocities, setPlaybackVelocities] = useState<Record<string, number>>({});
@@ -76,10 +78,24 @@ export default function PianoKeyboard({ apiUrl, nativeHost = false, initialSong 
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
-    const loadLaunch = async (req: PianoLaunchRequest) => {
+    let active = true;
+    const reqKey = (req: PianoLaunchRequest) =>
+      req.exploreId
+        ? `explore:${req.exploreId}:${req.handSize ?? ''}`
+        : req.shareToken
+          ? `share:${req.shareToken}`
+          : req.projectId
+            ? `project:${req.projectId}:${req.takeId ?? ''}`
+            : '';
+
+    const loadLaunch = async (req: PianoLaunchRequest, force = false) => {
+      const key = reqKey(req);
+      if (!key) return;
+      if (!force && lastLaunchKeyRef.current === key) return;
+      const seq = ++launchSeqRef.current;
+
       await Promise.resolve();
-      if (cancelled) return;
+      if (!active || seq !== launchSeqRef.current) return;
       setLaunchLoading(true);
       setLaunchError('');
       try {
@@ -90,34 +106,35 @@ export default function PianoKeyboard({ apiUrl, nativeHost = false, initialSong 
             : req.projectId
               ? await loadProjectIntoPianoSong(req.projectId, req.takeId)
               : null;
-        if (!loaded || cancelled) return;
-        pianoAudio.allOff();
+        if (!loaded || !active || seq !== launchSeqRef.current) return;
+        lastLaunchKeyRef.current = key;
+        allOff();
         setPlaybackKeys(new Set());
         setPlaybackHands({});
         setExpectedKeys({});
         setSong({ ...loaded, notes: [...loaded.notes].sort((a, b) => a.start - b.start) });
       } catch (reason) {
-        if (!cancelled) {
+        if (active && seq === launchSeqRef.current) {
           setLaunchError(reason instanceof Error ? reason.message : 'Không thể mở bản nhạc trên đàn Piano.');
         }
       } finally {
-        if (!cancelled) setLaunchLoading(false);
+        if (active && seq === launchSeqRef.current) setLaunchLoading(false);
       }
     };
     const pending = consumePendingPianoLaunch();
-    if (pending) void loadLaunch(pending);
+    if (pending) void loadLaunch(pending, false);
     const onLaunch = (event: Event) => {
       const custom = event as CustomEvent<PianoLaunchRequest>;
       if (custom.detail?.exploreId || custom.detail?.projectId || custom.detail?.shareToken) {
-        void loadLaunch(custom.detail);
+        void loadLaunch(custom.detail, true);
       }
     };
     window.addEventListener(PIANO_LAUNCH_EVENT, onLaunch);
     return () => {
-      cancelled = true;
+      active = false;
       window.removeEventListener(PIANO_LAUNCH_EVENT, onLaunch);
     };
-  }, [pianoAudio]);
+  }, [allOff]);
 
   const [volume, setVolume] = useState(80);
   const volumeRef = useRef(80);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { CacheStorage, SplendidGrandPiano, type Smplr, type StopFn } from 'smplr';
 
 const NOTE_SEMITONES: Record<string, number> = {
@@ -213,6 +213,20 @@ export function usePianoAudio() {
     return engine?.mediaDest?.stream ?? null;
   }, []);
 
-  // Immediately ready (0ms) thanks to instant Web Audio synth + background SplendidGrandPiano upgrade
-  return { isReady: true, pressNote, releaseNote, allOff, setGlobalVolume, preparePlayback, audioTime, scheduleNote, getAudioStream };
+  // Immediately ready (0ms) thanks to instant Web Audio synth + background SplendidGrandPiano upgrade.
+  // Memoized so downstream effects (e.g. PianoKeyboard song launch) never re-trigger on re-render.
+  return useMemo(
+    () => ({
+      isReady: true,
+      pressNote,
+      releaseNote,
+      allOff,
+      setGlobalVolume,
+      preparePlayback,
+      audioTime,
+      scheduleNote,
+      getAudioStream,
+    }),
+    [pressNote, releaseNote, allOff, setGlobalVolume, preparePlayback, audioTime, scheduleNote, getAudioStream],
+  );
 }

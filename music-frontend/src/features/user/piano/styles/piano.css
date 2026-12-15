@@ -1497,10 +1497,11 @@ F=G=A=B=126546 units     C=D=E=124096 units
 
 .piano-launch-banner {
   position: absolute;
-  top: 12px;
+  bottom: 14px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 30;
+  pointer-events: auto;
   display: inline-flex;
   align-items: center;
   gap: 10px;
