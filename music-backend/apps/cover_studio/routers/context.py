@@ -13,6 +13,7 @@ from urllib.parse import quote
 from fastapi import HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 
+from ..academy_store import AcademyStore
 from ..auth_guard import (
     AuthUser,
     SlidingWindowRateLimiter,
@@ -83,6 +84,7 @@ class AppContext:
 
         self.db = Database(sqlite_path=self.root / ".usage.db", database_url=database_url)
         self.usage = UsageStore(self.root, db=self.db)
+        self.academy = AcademyStore(self.db)
         self.monitor = ObservabilityMonitor(usage_store=self.usage, service="cover-studio")
         self.metadata = StudioMetadataStore(self.db)
         self.job_store = DurableJobStore(self.db)

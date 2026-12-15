@@ -89,6 +89,9 @@ PLAN_ENTITLEMENTS: dict[str, dict[str, Any]] = {
         "storage_quota_mb": 500,
         "batch_four_levels": False,
         "commercial_license": False,
+        "academy_classrooms": False,
+        "max_classrooms": 0,
+        "max_students_per_classroom": 0,
     },
     "pro": {
         "plan": "pro",
@@ -103,6 +106,9 @@ PLAN_ENTITLEMENTS: dict[str, dict[str, Any]] = {
         "storage_quota_mb": 2048,
         "batch_four_levels": False,
         "commercial_license": False,
+        "academy_classrooms": False,
+        "max_classrooms": 0,
+        "max_students_per_classroom": 0,
     },
     "academy": {
         "plan": "academy",
@@ -117,6 +123,9 @@ PLAN_ENTITLEMENTS: dict[str, dict[str, Any]] = {
         "storage_quota_mb": 10240,
         "batch_four_levels": True,
         "commercial_license": True,
+        "academy_classrooms": True,
+        "max_classrooms": 20,
+        "max_students_per_classroom": 100,
     },
 }
 
