@@ -4,13 +4,9 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react
 
 import {
   formatDateOnly,
-  formatDateTime,
   formatDuration as formatDurationBase,
   formatHandLabel,
-  getJobStatusMeta,
   getPlanMeta,
-  labelBackend,
-  labelJobKind,
 } from "@/components/common";
 import { EyeIcon } from "@/components/ui/EyeIcon";
 import { PasswordStrength, validateStrongPassword } from "@/components/ui/PasswordStrength";
@@ -22,7 +18,7 @@ import {
   subscribeAuthSession,
   type AuthUserSession,
 } from "@/features/auth/api";
-import { api, type DifficultyLevel, type HandSize, type ProjectSummary } from "@/features/user/studio/api";
+import { api, type HandSize, type ProjectSummary } from "@/features/user/studio/api";
 import { profileApi } from "../api";
 import { ProfileBillingSection } from "../components/ProfileBillingSection";
 import {
@@ -34,8 +30,8 @@ import {
 } from "../preferences";
 import "../styles/profile.css";
 
-type ProfileTab = "overview" | "billing" | "security" | "settings";
-type FeedFilter = "all" | "done" | "issue";
+type ProfileView = "account" | "billing";
+
 type MidiProbeState = {
   supported: boolean;
   status: "idle" | "ready" | "denied" | "unsupported";
@@ -45,16 +41,9 @@ type MidiProbeState = {
 const formatDuration = (sec: number) => formatDurationBase(sec, { compact: true });
 
 const HAND_OPTIONS: { id: HandSize; label: string }[] = [
-  { id: "small", label: "Nhỏ (7–8)" },
-  { id: "medium", label: "Vừa (8–9)" },
-  { id: "large", label: "Lớn (9–10)" },
-];
-
-const LEVEL_OPTIONS: { id: DifficultyLevel; label: string }[] = [
-  { id: "beginner", label: "Nhập môn — Giai điệu gọn, dễ bấm" },
-  { id: "intermediate", label: "Trung cấp — Cân bằng hai tay" },
-  { id: "concert", label: "Biểu diễn — Hợp âm đầy, giàu sắc thái" },
-  { id: "vocal_accompaniment", label: "Đệm hát — Đệm nền hỗ trợ giọng" },
+  { id: "small", label: "Nhỏ" },
+  { id: "medium", label: "Vừa" },
+  { id: "large", label: "Lớn" },
 ];
 
 const COACH_MODE_OPTIONS: { id: CoachDefaultMode; label: string }[] = [
@@ -114,28 +103,25 @@ function playTestPianoTone(): void {
 }
 
 function readInitialProfileParams(): {
-  tab: ProfileTab | null;
+  isBilling: boolean;
   sku: string | null;
   payosAction: string | null;
   payosOrderCode: number | null;
 } {
   if (typeof window === "undefined") {
-    return { tab: null, sku: null, payosAction: null, payosOrderCode: null };
+    return { isBilling: false, sku: null, payosAction: null, payosOrderCode: null };
   }
   try {
     const qs = new URLSearchParams(window.location.search);
     const rawTab = qs.get("tab");
-    const validTab: ProfileTab | null =
-      rawTab === "overview" || rawTab === "billing" || rawTab === "security" || rawTab === "settings"
-        ? rawTab
-        : null;
     const sku = qs.get("sku")?.trim() || null;
     const payosAction = qs.get("payos")?.trim() || null;
     const rawCode = qs.get("orderCode")?.trim() || "";
     const parsedCode = rawCode && /^\d+$/.test(rawCode) ? Number(rawCode) : null;
-    return { tab: validTab, sku, payosAction, payosOrderCode: parsedCode };
+    const isBilling = rawTab === "billing" || Boolean(sku) || Boolean(parsedCode);
+    return { isBilling, sku, payosAction, payosOrderCode: parsedCode };
   } catch {
-    return { tab: null, sku: null, payosAction: null, payosOrderCode: null };
+    return { isBilling: false, sku: null, payosAction: null, payosOrderCode: null };
   }
 }
 
@@ -168,14 +154,6 @@ export function ProfilePage({
   const rawParamPayos = Array.isArray(searchParams.payos) ? searchParams.payos[0] : searchParams.payos;
   const rawParamOrderCode = Array.isArray(searchParams.orderCode) ? searchParams.orderCode[0] : searchParams.orderCode;
 
-  const tab: ProfileTab = isAdminMode
-    ? rawParamTab === "settings"
-      ? "settings"
-      : "security"
-    : rawParamTab === "overview" || rawParamTab === "billing" || rawParamTab === "security" || rawParamTab === "settings"
-      ? rawParamTab
-      : "overview";
-
   const activeSkuCandidate = (rawParamSku?.trim() || initialParams.sku) ?? null;
   const initialSku = activeSkuCandidate && activeSkuCandidate !== dismissedSku ? activeSkuCandidate : null;
 
@@ -188,20 +166,30 @@ export function ProfilePage({
       ? { action: rawParamPayos?.trim() || initialParams.payosAction, orderCode: parsedOrderCode }
       : { action: null, orderCode: null };
 
-  const selectTab = useCallback(
-    (next: ProfileTab) => {
-      const target = isAdminMode
-        ? next === "settings"
-          ? "/admin/account?tab=settings"
-          : "/admin/account"
-        : next === "overview"
-          ? "/profile"
-          : `/profile?tab=${next}`;
-      navigate(target);
+  const view: ProfileView =
+    !isAdminMode && (rawParamTab === "billing" || Boolean(initialSku) || Boolean(payosReturn.orderCode))
+      ? "billing"
+      : "account";
+
+  const goView = useCallback(
+    (next: ProfileView, sku?: string) => {
+      if (isAdminMode) {
+        navigate("/admin/account");
+        return;
+      }
+      if (next === "billing") {
+        navigate(sku ? `/profile?tab=billing&sku=${encodeURIComponent(sku)}` : "/profile?tab=billing");
+      } else {
+        navigate("/profile");
+      }
     },
     [isAdminMode, navigate],
   );
-  const [feedFilter, setFeedFilter] = useState<FeedFilter>("all");
+
+  // Collapsible details & password modal
+  const [pwModalOpen, setPwModalOpen] = useState(false);
+  const [sharesExpanded, setSharesExpanded] = useState(false);
+  const [practiceExpanded, setPracticeExpanded] = useState(false);
 
   // Change password state
   const [currentPassword, setCurrentPassword] = useState("");
@@ -212,9 +200,8 @@ export function ProfilePage({
   const [showConfirm, setShowConfirm] = useState(false);
   const [pwBusy, setPwBusy] = useState(false);
   const [pwError, setPwError] = useState("");
-  const [pwSuccess, setPwSuccess] = useState("");
 
-  // Subtle transient status notice (never shifts layout)
+  // Transient notice
   const [notice, setNotice] = useState("");
   const [revokingToken, setRevokingToken] = useState<string | null>(null);
 
@@ -294,43 +281,13 @@ export function ProfilePage({
       setNotice(
         names.length > 0
           ? `Đã kết nối: ${names.join(", ")}`
-          : "Chưa thấy đàn MIDI nào — hãy cắm dây USB rồi quét lại.",
+          : "Chưa thấy đàn MIDI — hãy cắm dây USB rồi quét lại.",
       );
     } catch {
       setMidiProbe({ supported: true, status: "denied", devices: [] });
       setNotice("Trình duyệt đang chặn quyền Web MIDI.");
     }
   }, []);
-
-  const projectStats = useMemo(() => {
-    let totalTakes = 0;
-    let totalFavs = 0;
-    for (const p of projects) {
-      totalTakes += p.takes;
-      totalFavs += p.favorites;
-    }
-    return { count: projects.length, totalTakes, totalFavs };
-  }, [projects]);
-
-  const recentJobs = useMemo(() => usageQuery.data?.recent_jobs ?? [], [usageQuery.data?.recent_jobs]);
-
-  const kindBreakdown = useMemo(() => {
-    const map = new Map<string, { kind: string; count: number; sec: number; credits: number }>();
-    for (const job of recentJobs) {
-      const cur = map.get(job.job_kind) ?? { kind: job.job_kind, count: 0, sec: 0, credits: 0 };
-      cur.count += 1;
-      cur.sec += job.duration_sec;
-      cur.credits += Math.max(0, job.credits_charged - job.credits_refunded);
-      map.set(job.job_kind, cur);
-    }
-    return [...map.values()].sort((a, b) => b.sec - a.sec || b.count - a.count);
-  }, [recentJobs]);
-
-  const filteredFeed = useMemo(() => {
-    if (feedFilter === "done") return recentJobs.filter(j => j.status === "done");
-    if (feedFilter === "issue") return recentJobs.filter(j => j.status === "error" || j.status === "cancelled");
-    return recentJobs;
-  }, [recentJobs, feedFilter]);
 
   const handleLogout = () => {
     clearAuthSession();
@@ -341,11 +298,19 @@ export function ProfilePage({
     navigate("/");
   };
 
+  const closePwModal = () => {
+    if (pwBusy) return;
+    setPwModalOpen(false);
+    setPwError("");
+    setCurrentPassword("");
+    setNewPassword("");
+    setConfirmPassword("");
+  };
+
   const handleChangePassword = async (e: FormEvent) => {
     e.preventDefault();
     if (pwBusy) return;
     setPwError("");
-    setPwSuccess("");
 
     if (!currentPassword || !newPassword || !confirmPassword) {
       setPwError("Vui lòng nhập đầy đủ các ô mật khẩu.");
@@ -380,7 +345,8 @@ export function ProfilePage({
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
-      setPwSuccess("Đã cập nhật mật khẩu mới và thu hồi phiên trên các thiết bị khác.");
+      setPwModalOpen(false);
+      setNotice("Đã cập nhật mật khẩu mới thành công.");
       void meQuery.refetch();
     } catch (err) {
       setPwError(err instanceof Error ? err.message : "Không thể đổi mật khẩu lúc này.");
@@ -458,10 +424,9 @@ export function ProfilePage({
       <div className="profile-page">
         <div className="profile-gate">
           <section className="profile-gate-card">
-            <h2>Hồ sơ &amp; Cài đặt</h2>
+            <h2>Cài đặt tài khoản</h2>
             <p>
-              Đăng nhập để xem số dư Credit, lịch sử xử lý nhạc, lưu trữ đám mây,
-              đổi mật khẩu và tùy chỉnh studio theo cách chơi của bạn.
+              Đăng nhập để xem gói dịch vụ, số dư credit, đổi mật khẩu và tùy chỉnh trải nghiệm luyện đàn Piano của bạn.
             </p>
             <div className="profile-gate-actions">
               <button type="button" className="profile-btn profile-btn-primary" onClick={onAuth}>
@@ -478,470 +443,56 @@ export function ProfilePage({
   }
 
   const email = meQuery.data?.email || authUser.email;
-  const displayName = email.split("@")[0] || email;
-  const avatarChar = displayName[0]?.toUpperCase() || "U";
   const roleCode = (meQuery.data?.role_code || authUser.role || "USER").toUpperCase();
   const isAdmin = roleCode === "ADMIN";
   const verifyStatus = meQuery.data?.verify_status;
+  const joinedText = formatDateOnly(meQuery.data?.create_time);
 
   const wallet = usageQuery.data?.wallet;
-  const stats = usageQuery.data?.stats;
   const planKey = (wallet?.plan || "free").toLowerCase();
   const planMeta = getPlanMeta(planKey);
   const balance = wallet?.credits_balance ?? 0;
-  const used = wallet?.credits_used ?? 0;
-  const quotaBase = Math.max(planMeta.monthly, balance + used, 1);
-  const creditRatio = Math.max(0, Math.min(1, balance / quotaBase));
-  const ringR = 20;
-  const ringC = 2 * Math.PI * ringR;
-  const ringOffset = ringC * (1 - creditRatio);
+
+  const storage = storageQuery.data;
+  const storagePct = storage ? Math.min(100, Math.round((storage.total_mb / Math.max(1, storage.quota_mb)) * 100)) : 0;
 
   const practiceSummary = practiceQuery.data?.summary;
   const recentSessions = practiceQuery.data?.sessions ?? [];
-  const bestScore = practiceSummary?.best_score ?? 0;
-  const scoreR = 30;
-  const scoreC = 2 * Math.PI * scoreR;
-  const scoreOffset = scoreC * (1 - Math.max(0, Math.min(1, bestScore / 100)));
-
-  const totalBreakdownSec = Math.max(
-    0.1,
-    kindBreakdown.reduce((acc, item) => acc + item.sec, 0),
-  );
-
-  const storage = storageQuery.data;
-  const hasStorageData = Boolean(storage && storage.total_mb > 0);
-  const storageSegments = storage
-    ? [
-        { key: "audio", label: "Âm thanh (MP3/WAV)", mb: storage.breakdown.audio_mb, tone: "tone-0" },
-        { key: "score", label: "Bản nhạc (MusicXML)", mb: storage.breakdown.score_mb, tone: "tone-1" },
-        { key: "midi", label: "Tệp MIDI", mb: storage.breakdown.midi_mb, tone: "tone-2" },
-        { key: "other", label: "Dữ liệu dự án & lời", mb: storage.breakdown.other_mb, tone: "tone-3" },
-      ]
-    : [
-        { key: "audio", label: "Âm thanh (MP3/WAV)", mb: 0, tone: "tone-0" },
-        { key: "score", label: "Bản nhạc (MusicXML)", mb: 0, tone: "tone-1" },
-        { key: "midi", label: "Tệp MIDI", mb: 0, tone: "tone-2" },
-        { key: "other", label: "Dữ liệu dự án & lời", mb: 0, tone: "tone-3" },
-      ];
-  const storagePct = storage ? Math.min(100, Math.round((storage.total_mb / Math.max(1, storage.quota_mb)) * 100)) : 0;
   const myShares = sharesQuery.data?.shares ?? [];
-  const joinedText = formatDateOnly(meQuery.data?.create_time);
 
   return (
     <div className="profile-page">
-      <div className="profile-shell">
-        {/* CALM EDITORIAL HEADER (No boxes, no button pile) */}
-        <header className="profile-header">
-          <div className="profile-identity">
-            <div className="profile-avatar">
-              <span>{avatarChar}</span>
-              {verifyStatus === "VERIFIED" && (
-                <i className="profile-verified-dot" title="Email đã xác thực" />
-              )}
-            </div>
-            <div className="profile-identity-text">
-              <h1>{displayName}</h1>
-              <p className="profile-subline">
-                {email}
-                <span> · {isAdmin ? "Quản trị viên" : "Thành viên"}</span>
-                {verifyStatus === "VERIFIED" && <span> · Đã xác thực</span>}
-                {joinedText && <span> · Tham gia {joinedText}</span>}
-              </p>
-            </div>
+      <div className="acct-shell">
+        {/* Clean Minimal Page Title Bar */}
+        <header className="acct-header">
+          <div className="acct-header-left">
+            {view === "billing" ? (
+              <>
+                <button
+                  type="button"
+                  className="acct-back-btn"
+                  onClick={() => goView("account")}
+                >
+                  ← Quay lại Cài đặt tài khoản
+                </button>
+                <h1 className="acct-title">Gói dịch vụ &amp; Nạp Credit</h1>
+              </>
+            ) : (
+              <h1 className="acct-title">
+                {isAdminMode ? "Tài khoản quản trị" : "Cài đặt tài khoản"}
+              </h1>
+            )}
           </div>
-
-          <div className="profile-header-right">
-            {!isAdminMode && (
-              <div className="profile-credit-inline">
-                <svg className="profile-mini-ring" viewBox="0 0 48 48" aria-hidden="true">
-                  <circle className="profile-mini-track" cx="24" cy="24" r={ringR} />
-                  <circle
-                    className="profile-mini-fill"
-                    cx="24"
-                    cy="24"
-                    r={ringR}
-                    strokeDasharray={ringC}
-                    strokeDashoffset={ringOffset}
-                  />
-                </svg>
-                <div className="profile-credit-copy">
-                  <div className="profile-credit-top">
-                    <strong>{wallet ? balance.toLocaleString("vi-VN") : "—"}</strong>
-                    <span>credit còn lại</span>
-                  </div>
-                  <small>
-                    {planMeta.label}
-                    {wallet?.plan_expires_at ? ` · đến ${formatDateOnly(wallet.plan_expires_at)}` : ""} ·{" "}
-                    {projectStats.count} dự án ·{" "}
-                    <button
-                      type="button"
-                      className="profile-text-btn"
-                      onClick={() => selectTab("billing")}
-                    >
-                      + Nạp credit
-                    </button>
-                  </small>
-                </div>
-              </div>
-            )}
-            <button
-              type="button"
-              className="profile-logout-btn"
-              onClick={handleLogout}
-              title="Đăng xuất khỏi tài khoản hiện tại"
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
-                <polyline points="16 17 21 12 16 7" />
-                <line x1="21" y1="12" x2="9" y2="12" />
-              </svg>
-              <span>Đăng xuất</span>
-            </button>
-          </div>
-        </header>
-
-        {/* FLAT UNDERLINE TABS + SUBTLE INLINE STATUS */}
-        <div className="profile-tabs-bar">
-          <nav className="profile-tabs" role="tablist" aria-label="Danh mục hồ sơ">
-            {!isAdminMode && (
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === "overview"}
-                className={`profile-tab ${tab === "overview" ? "active" : ""}`}
-                onClick={() => selectTab("overview")}
-              >
-                Tổng quan
-              </button>
-            )}
-            {!isAdminMode && (
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === "billing"}
-                className={`profile-tab ${tab === "billing" ? "active" : ""}`}
-                onClick={() => selectTab("billing")}
-              >
-                Gói &amp; Nạp Credit
-              </button>
-            )}
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === "security"}
-              className={`profile-tab ${tab === "security" ? "active" : ""}`}
-              onClick={() => selectTab("security")}
-            >
-              Bảo mật &amp; Lưu trữ
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === "settings"}
-              className={`profile-tab ${tab === "settings" ? "active" : ""}`}
-              onClick={() => selectTab("settings")}
-            >
-              Cài đặt
-            </button>
-          </nav>
 
           {notice && (
             <span className="profile-toast-inline" role="status">
               {notice}
             </span>
           )}
-        </div>
+        </header>
 
-        {/* =====================================================
-            TAB 1: OVERVIEW (Calm 2-Row Editorial Composition)
-           ===================================================== */}
-        {!isAdminMode && tab === "overview" && (
-          <div className="profile-stack">
-            <section className="profile-grid-primary">
-              {/* AI & GPU Usage — Open Typographic Stats, No Inner Boxes */}
-              <article className="profile-surface">
-                <div className="profile-surface-head">
-                  <div>
-                    <h2>Hoạt động xử lý nhạc</h2>
-                    <p>Thống kê thời gian và credit theo từng công cụ bạn đã dùng</p>
-                  </div>
-                </div>
-
-                <div className="profile-kpi-strip">
-                  <div className="profile-kpi">
-                    <strong>{stats?.total_jobs ?? recentJobs.length}</strong>
-                    <span>lượt xử lý</span>
-                  </div>
-                  <div className="profile-kpi">
-                    <strong>{formatDuration(stats?.total_gpu_sec ?? 0)}</strong>
-                    <span>tổng thời gian</span>
-                  </div>
-                  <div className="profile-kpi">
-                    <strong>{used.toLocaleString("vi-VN")}</strong>
-                    <span>credit đã dùng</span>
-                  </div>
-                </div>
-
-                {kindBreakdown.length > 0 ? (
-                  <>
-                    <div className="profile-bar" aria-label="Tỉ lệ thời gian GPU theo công cụ">
-                      {kindBreakdown.map((item, idx) => (
-                        <div
-                          key={item.kind}
-                          className={`profile-bar-seg tone-${idx % 5}`}
-                          style={{ width: `${Math.max(4, Math.round((item.sec / totalBreakdownSec) * 100))}%` }}
-                          title={`${labelJobKind(item.kind)}: ${formatDuration(item.sec)}`}
-                        />
-                      ))}
-                    </div>
-
-                    <div className="profile-hairline-list">
-                      {kindBreakdown.map((item, idx) => (
-                        <div key={item.kind} className="profile-hairline-row compact">
-                          <span className="profile-row-label">
-                            <i className={`profile-dot tone-${idx % 5}`} />
-                            {labelJobKind(item.kind)}
-                          </span>
-                          <span className="profile-row-val">
-                            {item.count} lượt · {formatDuration(item.sec)} · <b>-{item.credits}</b>
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </>
-                ) : (
-                  <p className="profile-muted-note">
-                    Khi bạn tách nốt, phối piano hoặc tách lời bài hát, thống kê sử dụng sẽ xuất hiện tại đây.
-                  </p>
-                )}
-
-                <p className="profile-footnote">
-                  Tự động hoàn lại credit nếu tác vụ gặp sự cố hoặc bị hủy giữa chừng.
-                </p>
-              </article>
-
-              {/* Signature Dark Ebony Piano Card — Simplified, Breathable */}
-              <article className="profile-piano-surface">
-                <div className="profile-piano-head">
-                  <div>
-                    <h2>Phong độ luyện đàn</h2>
-                    <p>Độ chính xác phím &amp; nhịp từ phòng tập 88 phím</p>
-                  </div>
-                  <span className="profile-piano-count">
-                    {practiceSummary?.total_sessions ?? 0} phiên
-                  </span>
-                </div>
-
-                <div className="profile-piano-body">
-                  <div className="profile-score-ring">
-                    <svg viewBox="0 0 74 74" aria-hidden="true">
-                      <circle className="profile-score-track" cx="37" cy="37" r={scoreR} />
-                      <circle
-                        className="profile-score-fill"
-                        cx="37"
-                        cy="37"
-                        r={scoreR}
-                        strokeDasharray={scoreC}
-                        strokeDashoffset={scoreOffset}
-                      />
-                    </svg>
-                    <div className="profile-score-text">
-                      <strong>{bestScore > 0 ? bestScore : "—"}</strong>
-                      <span>cao nhất</span>
-                    </div>
-                  </div>
-
-                  <div className="profile-piano-figures">
-                    <div>
-                      <span>Trung bình</span>
-                      <strong>
-                        {practiceSummary && practiceSummary.total_sessions > 0
-                          ? `${practiceSummary.avg_score}/100`
-                          : "—"}
-                      </strong>
-                    </div>
-                    <div>
-                      <span>Thời gian tập</span>
-                      <strong>{formatDuration(practiceSummary?.total_practice_sec ?? 0)}</strong>
-                    </div>
-                    <div>
-                      <span>Yêu thích</span>
-                      <strong>{projectStats.totalFavs} bản</strong>
-                    </div>
-                    <div>
-                      <span>Cỡ bàn tay</span>
-                      <strong>
-                        {prefs.defaultHandSize === "small"
-                          ? "Nhỏ (7–8)"
-                          : prefs.defaultHandSize === "large"
-                            ? "Lớn (9–10)"
-                            : "Vừa (8–9)"}
-                      </strong>
-                    </div>
-                  </div>
-                </div>
-
-                {recentSessions.length > 0 ? (
-                  <div className="profile-sparkline" title="Điểm các phiên tập gần nhất">
-                    {recentSessions.slice(0, 10).reverse().map(s => (
-                      <div
-                        key={s.id}
-                        className="profile-spark-col"
-                        title={`${s.song_title || "Bài luyện"} · ${s.score_total}/100 (${formatHandLabel(s.practice_hand)})`}
-                      >
-                        <span style={{ height: `${Math.max(16, s.score_total)}%` }} />
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="profile-piano-foot">
-                    <span>Chưa có phiên chấm điểm nào</span>
-                    <button
-                      type="button"
-                      className="profile-piano-link"
-                      onClick={() => navigate("/piano")}
-                    >
-                      Mở đàn Piano →
-                    </button>
-                  </div>
-                )}
-
-                <div className="profile-piano-keys" aria-hidden="true">
-                  <i /><i className="black" /><i /><i className="black" /><i />
-                  <i /><i className="black" /><i /><i className="black" /><i /><i className="black" /><i />
-                  <i /><i className="black" /><i /><i className="black" /><i />
-                </div>
-              </article>
-            </section>
-
-            {/* Bottom Row: Hairline Activity Feed + Hairline Recent Projects */}
-            <section className="profile-grid-primary">
-              <article className="profile-surface">
-                <div className="profile-surface-head">
-                  <div>
-                    <h2>Lịch sử tác vụ gần đây</h2>
-                  </div>
-                  <div className="profile-inline-filter" role="group" aria-label="Lọc tác vụ">
-                    <button
-                      type="button"
-                      className={feedFilter === "all" ? "active" : ""}
-                      onClick={() => setFeedFilter("all")}
-                    >
-                      Tất cả ({recentJobs.length})
-                    </button>
-                    <button
-                      type="button"
-                      className={feedFilter === "done" ? "active" : ""}
-                      onClick={() => setFeedFilter("done")}
-                    >
-                      Hoàn tất
-                    </button>
-                    <button
-                      type="button"
-                      className={feedFilter === "issue" ? "active" : ""}
-                      onClick={() => setFeedFilter("issue")}
-                    >
-                      Lỗi / Hủy
-                    </button>
-                  </div>
-                </div>
-
-                {filteredFeed.length > 0 ? (
-                  <div className="profile-hairline-list">
-                    {filteredFeed.slice(0, 8).map(log => {
-                      const statusMeta = getJobStatusMeta(log.status);
-                      const tone = statusMeta.tone === "lavender" ? "accent" : statusMeta.tone;
-                      return (
-                        <div key={log.job_id} className="profile-hairline-row">
-                          <div className="profile-feed-main">
-                            <i className={`profile-status-dot ${tone}`} />
-                            <div className="profile-feed-copy">
-                              <strong>{labelJobKind(log.job_kind)}</strong>
-                              <span>
-                                {labelBackend(log.compute_backend)} · {formatDateTime(log.created_at)}
-                              </span>
-                            </div>
-                          </div>
-                          <div className="profile-feed-meta">
-                            <span>{formatDuration(log.duration_sec)}</span>
-                            <em className={`profile-delta ${log.credits_refunded > 0 ? "ok" : tone}`}>
-                              {log.credits_refunded > 0
-                                ? `+${log.credits_refunded} hoàn`
-                                : log.credits_charged > 0
-                                  ? `-${log.credits_charged} cr`
-                                  : statusMeta.text}
-                            </em>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <p className="profile-muted-note">Không có tác vụ nào trong mục này.</p>
-                )}
-              </article>
-
-              <article className="profile-surface">
-                <div className="profile-surface-head">
-                  <div>
-                    <h2>Dự án âm nhạc</h2>
-                    <p>{projectStats.count} dự án · {projectStats.totalTakes} bản phối</p>
-                  </div>
-                  <button
-                    type="button"
-                    className="profile-text-btn"
-                    onClick={() => navigate("/projects")}
-                  >
-                    Xem tất cả →
-                  </button>
-                </div>
-
-                {projects.length > 0 ? (
-                  <div className="profile-hairline-list">
-                    {projects.slice(0, 5).map((proj, idx) => (
-                      <button
-                        key={proj.id}
-                        type="button"
-                        className="profile-project-row"
-                        onClick={() => navigate(`/p/${encodeURIComponent(proj.id)}`)}
-                      >
-                        <span className={`profile-song-thumb v${idx % 3}`}>♫</span>
-                        <div className="profile-feed-copy">
-                          <strong>{proj.title}</strong>
-                          <span>
-                            {proj.takes} bản phối
-                            {proj.favorites > 0 ? ` · ${proj.favorites} yêu thích` : ""}
-                            {proj.created ? ` · ${formatDateOnly(proj.created)}` : ""}
-                          </span>
-                        </div>
-                        <span className="profile-chevron" aria-hidden="true">›</span>
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="profile-muted-note">
-                    Chưa có dự án nào. Tải tệp nhạc hoặc dán liên kết YouTube để bắt đầu.
-                  </p>
-                )}
-
-                <div className="profile-surface-foot">
-                  <button
-                    type="button"
-                    className="profile-text-btn"
-                    onClick={() => navigate("/studio")}
-                  >
-                    + Chuyển bản nhạc mới
-                  </button>
-                </div>
-              </article>
-            </section>
-          </div>
-        )}
-
-        {/* =====================================================
-            TAB 1.5: BILLING & SELF-SERVE CREDIT TOP-UP (P1-01/P1-02)
-           ===================================================== */}
-        {!isAdminMode && tab === "billing" && (
+        {/* Sub-view: Full Billing & PayOS Checkout */}
+        {!isAdminMode && view === "billing" ? (
           <ProfileBillingSection
             currentPlan={planKey}
             balance={balance}
@@ -954,189 +505,123 @@ export function ProfilePage({
             onClearPayosReturn={() => setDismissedPayosCode(parsedOrderCode)}
             onNotify={setNotice}
           />
-        )}
+        ) : (
+          /* Main View: Calm 2-Column Account Settings */
+          <div className="acct-sections">
+            {/* 1. Plan & Credits */}
+            {!isAdminMode && (
+              <section className="acct-section">
+                <div className="acct-section-info">
+                  <h2>Gói dịch vụ &amp; Credit</h2>
+                  <p>Quản lý gói đăng ký, số dư credit và lịch sử thanh toán của bạn.</p>
+                </div>
 
-        {/* =====================================================
-            TAB 2: SECURITY, SESSION, CLOUD R2 & SHARES (Balanced 2x2)
-           ===================================================== */}
-        {tab === "security" && (
-          <div className="profile-stack">
-            <section className="profile-grid-even">
-              {/* Change Password (CLI-locked for ADMIN to prevent web takeover) */}
-              <article className="profile-surface">
-                <div className="profile-surface-head">
-                  <div>
-                    <h2>{isAdmin || isAdminMode ? "Bảo vệ mật khẩu Quản trị" : "Đổi mật khẩu"}</h2>
+                <div className="acct-card">
+                  <div className="acct-row">
+                    <div className="acct-row-copy">
+                      <div className="acct-title-line">
+                        <strong>{planMeta.label}</strong>
+                        <span className="acct-badge">Gói hiện tại</span>
+                      </div>
+                      <p>
+                        Còn <b>{wallet ? balance.toLocaleString("vi-VN") : "—"} credit</b> · {projects.length} dự án
+                        {wallet?.plan_expires_at ? ` · Hết hạn ${formatDateOnly(wallet.plan_expires_at)}` : ""}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      className="acct-btn"
+                      onClick={() => goView("billing")}
+                    >
+                      Xem gói &amp; Nạp credit
+                    </button>
+                  </div>
+
+                  <div className="acct-row acct-row-highlight">
+                    <div className="acct-row-copy">
+                      {planKey === "free" ? (
+                        <>
+                          <strong>Nâng cấp Pro Studio hoặc Học viện</strong>
+                          <p>Ưu tiên hàng đợi nhanh, tách lời không giới hạn và dung lượng lưu trữ lớn hơn.</p>
+                        </>
+                      ) : (
+                        <>
+                          <strong>Quyền lợi {planMeta.label} đang hoạt động</strong>
+                          <p>Bạn có thể mua thêm credit không hết hạn, xem hóa đơn hoặc yêu cầu hoàn tiền.</p>
+                        </>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      className="acct-btn acct-btn-primary"
+                      onClick={() => goView("billing", planKey === "free" ? "pro_monthly" : undefined)}
+                    >
+                      {planKey === "free" ? "Nâng cấp Pro" : "Quản lý đơn hàng"}
+                    </button>
+                  </div>
+                </div>
+              </section>
+            )}
+
+            {/* 2. Account Information & Security */}
+            <section className="acct-section">
+              <div className="acct-section-info">
+                <h2>Thông tin tài khoản</h2>
+                <p>Email đăng nhập, bảo mật mật khẩu và trạng thái phiên hiện tại.</p>
+              </div>
+
+              <div className="acct-card">
+                <div className="acct-row acct-row-kv">
+                  <span className="acct-kv-label">Email</span>
+                  <div className="acct-kv-val">
+                    <strong>{email}</strong>
+                    {verifyStatus === "VERIFIED" && (
+                      <span className="acct-verified-pill">Đã xác thực</span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="acct-row acct-row-kv">
+                  <span className="acct-kv-label">Thành viên từ</span>
+                  <div className="acct-kv-val">
+                    <strong>{joinedText || "—"}</strong>
+                    {isAdmin && <span className="acct-badge">Quản trị viên</span>}
+                  </div>
+                </div>
+
+                <div className="acct-row">
+                  <div className="acct-row-copy">
+                    <strong>Mật khẩu</strong>
                     <p>
                       {isAdmin || isAdminMode
-                        ? "Khóa đổi và khôi phục mật khẩu qua web để chống chiếm quyền hệ thống"
-                        : "Cập nhật mật khẩu định kỳ để bảo vệ tài khoản"}
+                        ? "Tài khoản quản trị đã khóa đổi mật khẩu trên web để chống chiếm quyền (dùng lệnh CLI manage_admin)."
+                        : "Cập nhật mật khẩu định kỳ để giữ tài khoản luôn an toàn."}
                     </p>
                   </div>
+                  {isAdmin || isAdminMode ? (
+                    <span className="acct-verified-pill">Đã khóa bảo vệ</span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="acct-btn"
+                      onClick={() => {
+                        setPwError("");
+                        setPwModalOpen(true);
+                      }}
+                    >
+                      Đổi mật khẩu
+                    </button>
+                  )}
                 </div>
 
-                {isAdmin || isAdminMode ? (
-                  <div className="profile-hairline-list">
-                    <div className="profile-hairline-row">
-                      <span className="profile-row-label">Đổi mật khẩu trên web</span>
-                      <span className="profile-inline-status">
-                        <i className="profile-status-dot ok" />
-                        Đã khóa bảo vệ
-                      </span>
-                    </div>
-                    <div className="profile-hairline-row">
-                      <span className="profile-row-label">Quên mật khẩu công khai</span>
-                      <span className="profile-inline-status">
-                        <i className="profile-status-dot ok" />
-                        Đã chặn hoàn toàn
-                      </span>
-                    </div>
-                    <div className="profile-hairline-row">
-                      <span className="profile-row-label">Chống dò mật khẩu</span>
-                      <strong className="profile-row-strong">Tự khóa 15 phút sau 5 lần sai</strong>
-                    </div>
-                    <p className="profile-muted-note">
-                      Để đổi mật khẩu, đổi email Quản trị hoặc thu hồi toàn bộ phiên đang đăng nhập ngay lập tức, hãy
-                      chạy lệnh <code>python manage.py manage_admin</code> trực tiếp trên máy chủ.
-                    </p>
+                <div className="acct-row">
+                  <div className="acct-row-copy">
+                    <strong>Đăng xuất thiết bị này</strong>
+                    <p>Kết thúc phiên đăng nhập trên trình duyệt hiện tại và quay về trang chủ.</p>
                   </div>
-                ) : (
-                  <form className="profile-form" onSubmit={e => void handleChangePassword(e)}>
-                    {pwError && <p className="profile-msg error" role="alert">{pwError}</p>}
-                    {pwSuccess && <p className="profile-msg ok" role="status">{pwSuccess}</p>}
-
-                    <div className="profile-field">
-                      <label htmlFor="pw-current">Mật khẩu hiện tại</label>
-                      <div className="profile-pw-wrap">
-                        <input
-                          id="pw-current"
-                          className="profile-input"
-                          type={showCurrent ? "text" : "password"}
-                          value={currentPassword}
-                          onChange={e => setCurrentPassword(e.target.value)}
-                          autoComplete="current-password"
-                          placeholder="Nhập mật khẩu đang dùng"
-                        />
-                        <button
-                          type="button"
-                          className="profile-eye-btn"
-                          aria-label={showCurrent ? "Ẩn mật khẩu hiện tại" : "Hiện mật khẩu hiện tại"}
-                          onClick={() => setShowCurrent(v => !v)}
-                        >
-                          <EyeIcon visible={showCurrent} />
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="profile-field">
-                      <label htmlFor="pw-new">Mật khẩu mới</label>
-                      <div className="profile-pw-wrap">
-                        <input
-                          id="pw-new"
-                          className="profile-input"
-                          type={showNew ? "text" : "password"}
-                          value={newPassword}
-                          onChange={e => setNewPassword(e.target.value)}
-                          autoComplete="new-password"
-                          placeholder="Tối thiểu 8 ký tự"
-                        />
-                        <button
-                          type="button"
-                          className="profile-eye-btn"
-                          aria-label={showNew ? "Ẩn mật khẩu mới" : "Hiện mật khẩu mới"}
-                          onClick={() => setShowNew(v => !v)}
-                        >
-                          <EyeIcon visible={showNew} />
-                        </button>
-                      </div>
-                      <PasswordStrength password={newPassword} variant="compact" showCriteria />
-                    </div>
-
-                    <div className="profile-field">
-                      <label htmlFor="pw-confirm">Xác nhận mật khẩu mới</label>
-                      <div className="profile-pw-wrap">
-                        <input
-                          id="pw-confirm"
-                          className="profile-input"
-                          type={showConfirm ? "text" : "password"}
-                          value={confirmPassword}
-                          onChange={e => setConfirmPassword(e.target.value)}
-                          autoComplete="new-password"
-                          placeholder="Nhập lại mật khẩu mới"
-                        />
-                        <button
-                          type="button"
-                          className="profile-eye-btn"
-                          aria-label={showConfirm ? "Ẩn xác nhận mật khẩu" : "Hiện xác nhận mật khẩu"}
-                          onClick={() => setShowConfirm(v => !v)}
-                        >
-                          <EyeIcon visible={showConfirm} />
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="profile-surface-foot spread">
-                      <button
-                        type="button"
-                        className="profile-text-btn muted"
-                        onClick={() => navigate("/auth?mode=login")}
-                      >
-                        Quên mật khẩu? Đặt lại qua OTP
-                      </button>
-                      <button
-                        type="submit"
-                        className="profile-btn profile-btn-primary"
-                        disabled={pwBusy}
-                      >
-                        {pwBusy ? "Đang lưu..." : "Lưu mật khẩu"}
-                      </button>
-                    </div>
-                  </form>
-                )}
-              </article>
-
-              {/* Account Identity — Clean Hairlines, No Nested Boxes */}
-              <article className="profile-surface">
-                <div className="profile-surface-head">
-                  <div>
-                    <h2>Thông tin tài khoản</h2>
-                    <p>Thông tin định danh và trạng thái xác thực tài khoản của bạn</p>
-                  </div>
-                </div>
-
-                <div className="profile-hairline-list">
-                  <div className="profile-hairline-row">
-                    <span className="profile-row-label">Email đăng nhập</span>
-                    <strong className="profile-row-strong">{email}</strong>
-                  </div>
-                  <div className="profile-hairline-row">
-                    <span className="profile-row-label">Trạng thái</span>
-                    <span className="profile-inline-status">
-                      <i className={`profile-status-dot ${verifyStatus === "VERIFIED" ? "ok" : "warn"}`} />
-                      {verifyStatus === "VERIFIED" ? "Đã xác thực" : "Chưa xác thực"}
-                    </span>
-                  </div>
-                  <div className="profile-hairline-row">
-                    <span className="profile-row-label">Định danh</span>
-                    <strong className="profile-row-strong">
-                      ID {authUser.user_id} · {isAdmin ? "Quản trị" : "Thành viên"}
-                    </strong>
-                  </div>
-                  <div className="profile-hairline-row">
-                    <span className="profile-row-label">Ngày tạo tài khoản</span>
-                    <strong className="profile-row-strong">{formatDateTime(meQuery.data?.create_time)}</strong>
-                  </div>
-                  <div className="profile-hairline-row">
-                    <span className="profile-row-label">Cập nhật gần nhất</span>
-                    <strong className="profile-row-strong">{formatDateTime(meQuery.data?.update_time)}</strong>
-                  </div>
-                </div>
-
-                <div className="profile-surface-foot spread">
-                  <span className="profile-footnote-inline">Kết thúc phiên đăng nhập trên trình duyệt này.</span>
                   <button
                     type="button"
-                    className="profile-logout-btn"
+                    className="acct-btn acct-btn-logout"
                     onClick={handleLogout}
                   >
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -1144,437 +629,468 @@ export function ProfilePage({
                       <polyline points="16 17 21 12 16 7" />
                       <line x1="21" y1="12" x2="9" y2="12" />
                     </svg>
-                    <span>Đăng xuất thiết bị này</span>
+                    <span>Đăng xuất</span>
                   </button>
                 </div>
-              </article>
+              </div>
             </section>
 
-            {/* Bottom Symmetric Row: Cloud Storage + Public Shares */}
+            {/* 3. Storage, Practice & Public Shares */}
             {!isAdminMode && (
-              <section className="profile-grid-even">
-                <article className="profile-surface">
-                  <div className="profile-surface-head">
-                    <div>
-                      <h2>Lưu trữ đám mây</h2>
-                      <p>
-                        Thư mục riêng <code>{storage?.folder || `${authUser.user_id} - ${displayName}`}/</code>
-                      </p>
-                    </div>
-                    <span className="profile-meta-caption">
-                      {storage?.backend === "s3" ? "Đám mây trực tuyến" : "Bộ nhớ cục bộ"}
-                    </span>
-                  </div>
+              <section className="acct-section">
+                <div className="acct-section-info">
+                  <h2>Dữ liệu &amp; Luyện tập</h2>
+                  <p>Dung lượng lưu trữ, liên kết chia sẻ công khai và kết quả luyện đàn Piano.</p>
+                </div>
 
-                  <div className="profile-storage-summary">
-                    <div>
-                      <strong>{storage ? `${storage.total_mb} MB` : "0 MB"}</strong>
-                      <span> / {storage?.quota_mb ?? 500} MB ({storagePct}%)</span>
-                    </div>
-                    <span className="profile-meta-caption">{storage?.total_files ?? 0} tệp</span>
-                  </div>
-
-                  <div className="profile-bar" aria-label="Phân bổ dung lượng lưu trữ">
-                    {hasStorageData &&
-                      storageSegments
-                        .filter(s => s.mb > 0)
-                        .map(seg => (
-                          <div
-                            key={seg.key}
-                            className={`profile-bar-seg ${seg.tone}`}
-                            style={{
-                              width: `${Math.max(4, Math.round((seg.mb / Math.max(0.01, storage!.total_mb)) * 100))}%`,
-                            }}
-                            title={`${seg.label}: ${seg.mb} MB`}
-                          />
-                        ))}
-                  </div>
-
-                  <div className="profile-storage-grid">
-                    {storageSegments.map(seg => (
-                      <div key={seg.key} className="profile-storage-item">
-                        <span className="profile-row-label">
-                          <i className={`profile-dot ${seg.tone}`} />
-                          {seg.label}
-                        </span>
-                        <b>{seg.mb} MB</b>
+                <div className="acct-card">
+                  <div className="acct-row">
+                    <div className="acct-row-copy">
+                      <strong>
+                        Lưu trữ đám mây · {storage ? `${storage.total_mb} MB` : "0 MB"} / {storage?.quota_mb ?? 500} MB
+                      </strong>
+                      <div className="acct-progress-track" aria-label="Dung lượng đã dùng">
+                        <div className="acct-progress-fill" style={{ width: `${Math.max(storagePct, storage?.total_mb ? 3 : 0)}%` }} />
                       </div>
-                    ))}
-                  </div>
-
-                  <div className="profile-surface-foot spread">
-                    <span className="profile-footnote-inline">Tự động dọn trên R2 khi xóa dự án</span>
+                      <p>Tự động dọn tệp cũ khi bạn xóa dự án · {storage?.total_files ?? 0} tệp đang lưu.</p>
+                    </div>
                     <button
                       type="button"
-                      className="profile-text-btn"
+                      className="acct-btn"
                       onClick={handleExportAccountData}
                     >
-                      Tải bản sao lưu (JSON)
+                      Sao lưu JSON
                     </button>
                   </div>
-                </article>
 
-                <article className="profile-surface">
-                  <div className="profile-surface-head">
-                    <div>
-                      <h2>Liên kết chia sẻ công khai</h2>
-                      <p>Các bản nhạc bạn đang mở cho người khác nghe không cần đăng nhập</p>
+                  <div className="acct-row-group">
+                    <div className="acct-row">
+                      <div className="acct-row-copy">
+                        <strong>Liên kết chia sẻ công khai ({myShares.length})</strong>
+                        <p>Các bản phối bạn đang mở cho người khác nghe mà không cần đăng nhập.</p>
+                      </div>
+                      {myShares.length > 0 ? (
+                        <button
+                          type="button"
+                          className="acct-btn"
+                          onClick={() => setSharesExpanded(v => !v)}
+                        >
+                          {sharesExpanded ? "Thu gọn" : "Quản lý"}
+                        </button>
+                      ) : (
+                        <span className="acct-muted-tag">Chưa có</span>
+                      )}
                     </div>
-                    <span className="profile-meta-caption">{myShares.length} liên kết</span>
+
+                    {sharesExpanded && myShares.length > 0 && (
+                      <div className="acct-sublist">
+                        {myShares.map(share => (
+                          <div key={share.token} className="acct-subitem">
+                            <div className="acct-subitem-copy">
+                              <strong>{share.title}</strong>
+                              <span>
+                                {share.subtitle || share.take_id} · {share.views} lượt xem
+                              </span>
+                            </div>
+                            <div className="acct-subitem-actions">
+                              <button
+                                type="button"
+                                className="profile-text-btn"
+                                onClick={() => void handleCopyShare(share.token)}
+                              >
+                                Sao chép
+                              </button>
+                              <button
+                                type="button"
+                                className="profile-text-btn danger"
+                                disabled={revokingToken === share.token}
+                                onClick={() => void handleRevokeShare(share.token, share.title)}
+                              >
+                                {revokingToken === share.token ? "Đang gỡ…" : "Thu hồi"}
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
-                  {myShares.length > 0 ? (
-                    <div className="profile-hairline-list">
-                      {myShares.map(share => (
-                        <div key={share.token} className="profile-hairline-row">
-                          <div className="profile-feed-copy">
-                            <strong>{share.title}</strong>
-                            <span>
-                              {share.subtitle || share.take_id} · {share.views} lượt xem
-                            </span>
-                          </div>
-                          <div className="profile-inline-actions">
-                            <button
-                              type="button"
-                              className="profile-text-btn"
-                              onClick={() => void handleCopyShare(share.token)}
-                            >
-                              Sao chép
-                            </button>
-                            <button
-                              type="button"
-                              className="profile-text-btn danger"
-                              disabled={revokingToken === share.token}
-                              onClick={() => void handleRevokeShare(share.token, share.title)}
-                            >
-                              {revokingToken === share.token ? "Đang gỡ..." : "Thu hồi"}
-                            </button>
-                          </div>
-                        </div>
-                      ))}
+                  <div className="acct-row-group">
+                    <div className="acct-row">
+                      <div className="acct-row-copy">
+                        <strong>Luyện tập AI Piano Coach</strong>
+                        <p>
+                          {practiceSummary && practiceSummary.total_sessions > 0
+                            ? `${practiceSummary.total_sessions} lượt tập · Cao nhất ${practiceSummary.best_score}/100 · Tổng ${formatDuration(practiceSummary.total_practice_sec)}`
+                            : "Chưa có lượt chấm điểm nào — mở Đàn Piano 88 phím để bắt đầu."}
+                        </p>
+                      </div>
+                      {recentSessions.length > 0 ? (
+                        <button
+                          type="button"
+                          className="acct-btn"
+                          onClick={() => setPracticeExpanded(v => !v)}
+                        >
+                          {practiceExpanded ? "Thu gọn" : "Xem gần đây"}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="acct-btn"
+                          onClick={() => navigate("/piano")}
+                        >
+                          Mở đàn Piano
+                        </button>
+                      )}
                     </div>
-                  ) : (
-                    <p className="profile-muted-note">
-                      Chưa có liên kết chia sẻ công khai nào. Khi bạn tạo liên kết chia sẻ trong Studio hoặc Piano,
-                      liên kết sẽ xuất hiện tại đây để bạn theo dõi lượt xem và thu hồi bất cứ lúc nào.
-                    </p>
-                  )}
 
-                  <div className="profile-surface-foot">
-                    <button
-                      type="button"
-                      className="profile-text-btn"
-                      onClick={() => navigate("/projects")}
-                    >
-                      Mở thư viện dự án →
-                    </button>
+                    {practiceExpanded && recentSessions.length > 0 && (
+                      <div className="acct-sublist">
+                        {recentSessions.slice(0, 5).map(s => (
+                          <div key={s.id} className="acct-subitem">
+                            <div className="acct-subitem-copy">
+                              <strong>{s.song_title || "Bài luyện Piano"}</strong>
+                              <span>
+                                {s.mode === "flow" ? "Giữ nhịp" : "Chờ đúng phím"} · {formatHandLabel(s.practice_hand)} ·{" "}
+                                {Math.round(s.speed * 100)}% · {formatDateOnly(s.created_at)}
+                              </span>
+                            </div>
+                            <span className="acct-score-pill">{s.score_total}/100</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                </article>
+                </div>
               </section>
             )}
-          </div>
-        )}
 
-        {/* =====================================================
-            TAB 3: SETTINGS (Calm Split-Section List — Linear / Apple Style)
-           ===================================================== */}
-        {tab === "settings" && (
-          <div className="profile-settings-flow">
-            {/* Section 1: Interface & Language */}
-            <section className="profile-setting-section">
-              <div className="profile-setting-intro">
-                <h2>Giao diện &amp; Trải nghiệm</h2>
-                <p>Thiết lập hiển thị thống nhất trên thanh điều hướng và không gian làm việc.</p>
+            {/* 4. Language & Practice Preferences */}
+            <section className="acct-section">
+              <div className="acct-section-info">
+                <h2>Tùy chỉnh &amp; Thiết bị</h2>
+                <p>Ngôn ngữ, cỡ bàn tay mặc định, tốc độ luyện đàn và kết nối đàn MIDI.</p>
               </div>
 
-              <div className="profile-setting-sheet">
-                <div className="profile-setting-row">
-                  <div className="profile-setting-label">
+              <div className="acct-card">
+                <div className="acct-row">
+                  <div className="acct-row-copy">
                     <strong>Ngôn ngữ giao diện</strong>
-                    <span>
-                      Toàn bộ giao diện Harmony Auralis sử dụng chuẩn Tiếng Việt (tách lời Songscription vẫn hỗ trợ đa
-                      ngôn ngữ Việt, Anh, Nhật, Hàn).
-                    </span>
+                    <p>Toàn bộ ứng dụng sử dụng Tiếng Việt thống nhất.</p>
                   </div>
-                  <span className="profile-inline-status">
-                    <i className="profile-status-dot ok" />
-                    Tiếng Việt (Chuẩn)
-                  </span>
+                  <span className="acct-verified-pill">Tiếng Việt (Chuẩn)</span>
                 </div>
 
-                <div className="profile-setting-row">
-                  <div className="profile-setting-label">
-                    <strong>Hiệu ứng nốt nhạc thanh điều hướng</strong>
-                    <span>Hiển thị gợn sóng nhẹ khi bấm các mục ở thanh bên trái</span>
-                  </div>
-                  <ToggleSwitch
-                    checked={prefs.navbarFeedbackEnabled}
-                    label="Bật hiệu ứng nốt nhạc thanh điều hướng"
-                    onToggle={() =>
-                      handlePrefChange(
-                        { navbarFeedbackEnabled: !prefs.navbarFeedbackEnabled },
-                        !prefs.navbarFeedbackEnabled ? "Đã bật hiệu ứng nốt nhạc." : "Đã tắt hiệu ứng nốt nhạc.",
-                      )
-                    }
-                  />
-                </div>
-              </div>
-            </section>
-
-            {/* Section 2: Piano Hardware & Practice */}
-            {!isAdminMode && (
-              <section className="profile-setting-section">
-                <div className="profile-setting-intro">
-                  <h2>Đàn Piano &amp; Luyện tập</h2>
-                  <p>Kiểm tra kết nối đàn MIDI thật và thiết lập nhịp độ khi bắt đầu tập đàn.</p>
-                </div>
-
-                <div className="profile-setting-sheet">
-                  <div className="profile-setting-row">
-                    <div className="profile-setting-label">
-                      <strong>Thiết bị đàn MIDI (USB / Bluetooth)</strong>
-                      <span>
-                        {midiProbe.devices.length > 0
-                          ? `Đang kết nối: ${midiProbe.devices.join(", ")}`
-                          : midiProbe.status === "unsupported"
-                            ? "Trình duyệt hiện tại không hỗ trợ Web MIDI"
-                            : midiProbe.status === "denied"
-                              ? "Trình duyệt đang chặn quyền truy cập MIDI"
-                              : "Cắm dây đàn MIDI vào máy rồi bấm Quét thiết bị"}
-                      </span>
-                    </div>
-                    <div className="profile-inline-actions">
-                      <button
-                        type="button"
-                        className="profile-text-btn"
-                        onClick={() => void scanMidiDevices()}
+                {!isAdminMode && (
+                  <>
+                    <div className="acct-row">
+                      <div className="acct-row-copy">
+                        <label htmlFor="pref-lyrics-lang">Ngôn ngữ tách lời (Songscription)</label>
+                        <p>Ngôn ngữ nhận diện lời hát mặc định khi tạo bài mới.</p>
+                      </div>
+                      <select
+                        id="pref-lyrics-lang"
+                        className="acct-select"
+                        value={prefs.defaultLyricsLang}
+                        onChange={e =>
+                          handlePrefChange(
+                            { defaultLyricsLang: e.target.value as LyricsDefaultLang },
+                            "Đã lưu ngôn ngữ tách lời mặc định.",
+                          )
+                        }
                       >
-                        Quét thiết bị
-                      </button>
-                      <span className="profile-sep" aria-hidden="true">·</span>
+                        {LYRICS_LANG_OPTIONS.map(opt => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="acct-row">
+                      <div className="acct-row-copy">
+                        <strong>Cỡ bàn tay mặc định</strong>
+                        <p>Dùng để tự động gợi ý số ngón tay (1–5) phù hợp tầm với.</p>
+                      </div>
+                      <div className="acct-seg" role="radiogroup" aria-label="Cỡ bàn tay mặc định">
+                        {HAND_OPTIONS.map(opt => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={prefs.defaultHandSize === opt.id}
+                            className={prefs.defaultHandSize === opt.id ? "active" : ""}
+                            onClick={() =>
+                              handlePrefChange(
+                                { defaultHandSize: opt.id },
+                                `Cỡ bàn tay mặc định: ${opt.label}`,
+                              )
+                            }
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="acct-row">
+                      <div className="acct-row-copy">
+                        <strong>Chế độ &amp; tốc độ luyện Piano</strong>
+                        <p>Thiết lập khởi tạo khi mở bài tập trên đàn 88 phím.</p>
+                      </div>
+                      <div className="acct-inline-controls">
+                        <div className="acct-seg" role="radiogroup" aria-label="Chế độ luyện mặc định">
+                          {COACH_MODE_OPTIONS.map(opt => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              role="radio"
+                              aria-checked={prefs.defaultCoachMode === opt.id}
+                              className={prefs.defaultCoachMode === opt.id ? "active" : ""}
+                              onClick={() =>
+                                handlePrefChange(
+                                  { defaultCoachMode: opt.id },
+                                  `Chế độ luyện: ${opt.label}`,
+                                )
+                              }
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                        <select
+                          aria-label="Tốc độ luyện mặc định"
+                          className="acct-select compact"
+                          value={prefs.defaultCoachSpeed}
+                          onChange={e =>
+                            handlePrefChange(
+                              { defaultCoachSpeed: Number(e.target.value) as CoachDefaultSpeed },
+                              `Tốc độ mặc định: ${Math.round(Number(e.target.value) * 100)}%`,
+                            )
+                          }
+                        >
+                          {COACH_SPEED_OPTIONS.map(opt => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="acct-row">
+                      <div className="acct-row-copy">
+                        <strong>Hiển thị số ngón tay (1–5) trên bản nhạc</strong>
+                        <p>Tự động gắn gợi ý ngón tay khi xem hoặc in bản nhạc.</p>
+                      </div>
+                      <ToggleSwitch
+                        checked={prefs.defaultShowFingering}
+                        label="Hiển thị số ngón tay trên bản nhạc"
+                        onToggle={() =>
+                          handlePrefChange(
+                            { defaultShowFingering: !prefs.defaultShowFingering },
+                            "Đã lưu tùy chọn số ngón tay.",
+                          )
+                        }
+                      />
+                    </div>
+
+                    <div className="acct-row">
+                      <div className="acct-row-copy">
+                        <strong>Đàn MIDI thật (USB / Bluetooth)</strong>
+                        <p>
+                          {midiProbe.devices.length > 0
+                            ? `Đang kết nối: ${midiProbe.devices.join(", ")}`
+                            : midiProbe.status === "unsupported"
+                              ? "Trình duyệt hiện tại không hỗ trợ Web MIDI."
+                              : midiProbe.status === "denied"
+                                ? "Trình duyệt đang chặn quyền MIDI."
+                                : "Cắm đàn điện qua USB rồi bấm Quét MIDI để kiểm tra."}
+                        </p>
+                      </div>
+                      <div className="acct-inline-controls">
+                        <button
+                          type="button"
+                          className="acct-btn"
+                          onClick={() => void scanMidiDevices()}
+                        >
+                          Quét MIDI
+                        </button>
+                        <button
+                          type="button"
+                          className="acct-btn acct-btn-ghost"
+                          onClick={() => {
+                            playTestPianoTone();
+                            setNotice("Đã phát thử nốt Đô (C4).");
+                          }}
+                        >
+                          Thử tiếng
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                <div className="acct-row">
+                  <div className="acct-row-copy">
+                    <strong>Hiệu ứng nốt nhạc thanh bên</strong>
+                    <p>Hiển thị gợn sóng nhẹ khi bấm chuyển trang trên menu.</p>
+                  </div>
+                  <div className="acct-inline-controls">
+                    {!isAdminMode && (
                       <button
                         type="button"
                         className="profile-text-btn muted"
                         onClick={() => {
-                          playTestPianoTone();
-                          setNotice("Đã phát thử nốt Đô (C4).");
+                          resetUserPreferences();
+                          setNotice("Đã khôi phục cài đặt mặc định.");
                         }}
                       >
-                        Thử tiếng đàn
+                        Mặc định
                       </button>
-                    </div>
-                  </div>
-
-                  <div className="profile-setting-row">
-                    <div className="profile-setting-label">
-                      <strong>Chế độ luyện mặc định</strong>
-                      <span>Chờ đúng phím giúp tập chính xác; Giữ nhịp rèn đều tempo</span>
-                    </div>
-                    <div className="profile-segmented" role="radiogroup" aria-label="Chế độ luyện mặc định">
-                      {COACH_MODE_OPTIONS.map(opt => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          role="radio"
-                          aria-checked={prefs.defaultCoachMode === opt.id}
-                          className={prefs.defaultCoachMode === opt.id ? "active" : ""}
-                          onClick={() =>
-                            handlePrefChange(
-                              { defaultCoachMode: opt.id },
-                              `Chế độ luyện mặc định: ${opt.label}`,
-                            )
-                          }
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="profile-setting-row">
-                    <div className="profile-setting-label">
-                      <strong>Tốc độ phát luyện tập</strong>
-                      <span>Tempo khởi tạo khi mở bài mới trên đàn 88 phím</span>
-                    </div>
-                    <div className="profile-segmented" role="radiogroup" aria-label="Tốc độ phát luyện tập">
-                      {COACH_SPEED_OPTIONS.map(opt => (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          role="radio"
-                          aria-checked={prefs.defaultCoachSpeed === opt.value}
-                          className={prefs.defaultCoachSpeed === opt.value ? "active" : ""}
-                          onClick={() =>
-                            handlePrefChange(
-                              { defaultCoachSpeed: opt.value },
-                              `Tốc độ luyện mặc định: ${opt.label}`,
-                            )
-                          }
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              </section>
-            )}
-
-            {/* Section 3: AI Arrangement & Songscription */}
-            {!isAdminMode && (
-              <section className="profile-setting-section">
-                <div className="profile-setting-intro">
-                  <h2>Phòng thu AI &amp; Tách lời</h2>
-                  <p>Giá trị khởi tạo sẵn mỗi khi bạn mở công cụ Chuyển soạn AI hoặc Songscription.</p>
-                </div>
-
-                <div className="profile-setting-sheet">
-                  <div className="profile-setting-row">
-                    <div className="profile-setting-label">
-                      <strong>Cỡ bàn tay mặc định</strong>
-                      <span>Tối ưu tầm với hợp âm và gợi ý xếp ngón 1–5</span>
-                    </div>
-                    <div className="profile-segmented" role="radiogroup" aria-label="Cỡ bàn tay mặc định">
-                      {HAND_OPTIONS.map(opt => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          role="radio"
-                          aria-checked={prefs.defaultHandSize === opt.id}
-                          className={prefs.defaultHandSize === opt.id ? "active" : ""}
-                          onClick={() =>
-                            handlePrefChange(
-                              { defaultHandSize: opt.id },
-                              `Cỡ bàn tay mặc định: ${opt.label}`,
-                            )
-                          }
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="profile-setting-row">
-                    <div className="profile-setting-label">
-                      <label htmlFor="pref-difficulty">Trình độ chuyển soạn</label>
-                      <span>Mức độ mặc định khi tạo bản phối thích ứng</span>
-                    </div>
-                    <select
-                      id="pref-difficulty"
-                      className="profile-select"
-                      value={prefs.defaultDifficultyLevel}
-                      onChange={e =>
-                        handlePrefChange(
-                          { defaultDifficultyLevel: e.target.value as DifficultyLevel },
-                          "Đã cập nhật trình độ chuyển soạn mặc định.",
-                        )
-                      }
-                    >
-                      {LEVEL_OPTIONS.map(opt => (
-                        <option key={opt.id} value={opt.id}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="profile-setting-row">
-                    <div className="profile-setting-label">
-                      <strong>Tự dịch về giọng ít phím đen (C / Am)</strong>
-                      <span>Ưu tiên giọng dễ chơi hơn khi chọn trình độ Nhập môn</span>
-                    </div>
+                    )}
                     <ToggleSwitch
-                      checked={prefs.defaultAutoTransposeEasyKey}
-                      label="Tự dịch về giọng ít phím đen"
+                      checked={prefs.navbarFeedbackEnabled}
+                      label="Hiệu ứng nốt nhạc thanh điều hướng"
                       onToggle={() =>
                         handlePrefChange(
-                          { defaultAutoTransposeEasyKey: !prefs.defaultAutoTransposeEasyKey },
-                          "Đã lưu tùy chọn dịch giọng dễ.",
-                        )
-                      }
-                    />
-                  </div>
-
-                  <div className="profile-setting-row">
-                    <div className="profile-setting-label">
-                      <strong>Hiển thị số ngón tay (1–5) trên bản nhạc</strong>
-                      <span>Tự động gắn gợi ý ngón tay Viterbi khi xem hoặc xuất Sheet</span>
-                    </div>
-                    <ToggleSwitch
-                      checked={prefs.defaultShowFingering}
-                      label="Hiển thị số ngón tay trên bản nhạc"
-                      onToggle={() =>
-                        handlePrefChange(
-                          { defaultShowFingering: !prefs.defaultShowFingering },
-                          "Đã lưu tùy chọn hiển thị số ngón tay.",
-                        )
-                      }
-                    />
-                  </div>
-
-                  <div className="profile-setting-row">
-                    <div className="profile-setting-label">
-                      <label htmlFor="pref-lyrics-lang">Ngôn ngữ tách lời (Songscription)</label>
-                      <span>Ngôn ngữ nhận diện lời hát khởi tạo sẵn</span>
-                    </div>
-                    <select
-                      id="pref-lyrics-lang"
-                      className="profile-select"
-                      value={prefs.defaultLyricsLang}
-                      onChange={e =>
-                        handlePrefChange(
-                          { defaultLyricsLang: e.target.value as LyricsDefaultLang },
-                          "Đã cập nhật ngôn ngữ tách lời mặc định.",
-                        )
-                      }
-                    >
-                      {LYRICS_LANG_OPTIONS.map(opt => (
-                        <option key={opt.id} value={opt.id}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="profile-setting-row">
-                    <div className="profile-setting-label">
-                      <strong>Tự động tách giọng hát thông minh</strong>
-                      <span>Lọc bỏ nhạc nền trước khi nhận diện lời để tăng độ chính xác</span>
-                    </div>
-                    <ToggleSwitch
-                      checked={prefs.defaultIsolateVocals}
-                      label="Tự động tách giọng hát thông minh"
-                      onToggle={() =>
-                        handlePrefChange(
-                          { defaultIsolateVocals: !prefs.defaultIsolateVocals },
-                          "Đã lưu tùy chọn tách giọng hát.",
+                          { navbarFeedbackEnabled: !prefs.navbarFeedbackEnabled },
+                          !prefs.navbarFeedbackEnabled ? "Đã bật hiệu ứng." : "Đã tắt hiệu ứng.",
                         )
                       }
                     />
                   </div>
                 </div>
-              </section>
-            )}
-
-            {!isAdminMode && (
-              <footer className="profile-settings-footer">
-                <span>Mọi thay đổi được tự động lưu trên thiết bị này.</span>
-                <button
-                  type="button"
-                  className="profile-text-btn muted"
-                  onClick={() => {
-                    resetUserPreferences();
-                    setNotice("Đã khôi phục cài đặt mặc định.");
-                  }}
-                >
-                  Khôi phục mặc định
-                </button>
-              </footer>
-            )}
+              </div>
+            </section>
           </div>
         )}
       </div>
+
+      {/* Clean Change Password Modal */}
+      {pwModalOpen && !isAdmin && !isAdminMode && (
+        <div
+          className="acct-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Đổi mật khẩu"
+          onClick={closePwModal}
+        >
+          <form className="acct-modal" onClick={e => e.stopPropagation()} onSubmit={e => void handleChangePassword(e)}>
+            <div className="acct-modal-head">
+              <div>
+                <h3>Đổi mật khẩu</h3>
+                <p>Sau khi đổi mật khẩu, các thiết bị khác sẽ tự động được đăng xuất.</p>
+              </div>
+              <button
+                type="button"
+                className="acct-modal-close"
+                disabled={pwBusy}
+                onClick={closePwModal}
+                aria-label="Đóng"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="acct-modal-body">
+              {pwError && <p className="profile-msg error" role="alert">{pwError}</p>}
+
+              <div className="profile-field">
+                <label htmlFor="pw-current">Mật khẩu hiện tại</label>
+                <div className="profile-pw-wrap">
+                  <input
+                    id="pw-current"
+                    className="profile-input"
+                    type={showCurrent ? "text" : "password"}
+                    value={currentPassword}
+                    onChange={e => setCurrentPassword(e.target.value)}
+                    autoComplete="current-password"
+                    placeholder="Nhập mật khẩu đang dùng"
+                    autoFocus
+                  />
+                  <button
+                    type="button"
+                    className="profile-eye-btn"
+                    aria-label={showCurrent ? "Ẩn mật khẩu hiện tại" : "Hiện mật khẩu hiện tại"}
+                    onClick={() => setShowCurrent(v => !v)}
+                  >
+                    <EyeIcon visible={showCurrent} />
+                  </button>
+                </div>
+              </div>
+
+              <div className="profile-field">
+                <label htmlFor="pw-new">Mật khẩu mới</label>
+                <div className="profile-pw-wrap">
+                  <input
+                    id="pw-new"
+                    className="profile-input"
+                    type={showNew ? "text" : "password"}
+                    value={newPassword}
+                    onChange={e => setNewPassword(e.target.value)}
+                    autoComplete="new-password"
+                    placeholder="Tối thiểu 8 ký tự"
+                  />
+                  <button
+                    type="button"
+                    className="profile-eye-btn"
+                    aria-label={showNew ? "Ẩn mật khẩu mới" : "Hiện mật khẩu mới"}
+                    onClick={() => setShowNew(v => !v)}
+                  >
+                    <EyeIcon visible={showNew} />
+                  </button>
+                </div>
+                <PasswordStrength password={newPassword} variant="compact" showCriteria />
+              </div>
+
+              <div className="profile-field">
+                <label htmlFor="pw-confirm">Xác nhận mật khẩu mới</label>
+                <div className="profile-pw-wrap">
+                  <input
+                    id="pw-confirm"
+                    className="profile-input"
+                    type={showConfirm ? "text" : "password"}
+                    value={confirmPassword}
+                    onChange={e => setConfirmPassword(e.target.value)}
+                    autoComplete="new-password"
+                    placeholder="Nhập lại mật khẩu mới"
+                  />
+                  <button
+                    type="button"
+                    className="profile-eye-btn"
+                    aria-label={showConfirm ? "Ẩn xác nhận mật khẩu" : "Hiện xác nhận mật khẩu"}
+                    onClick={() => setShowConfirm(v => !v)}
+                  >
+                    <EyeIcon visible={showConfirm} />
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="acct-modal-foot">
+              <button
+                type="button"
+                className="profile-text-btn muted"
+                onClick={() => {
+                  closePwModal();
+                  navigate("/auth?mode=login");
+                }}
+              >
+                Quên mật khẩu? Đặt lại qua OTP
+              </button>
+              <div className="acct-inline-controls">
+                <button type="button" className="acct-btn" disabled={pwBusy} onClick={closePwModal}>
+                  Hủy
+                </button>
+                <button type="submit" className="acct-btn acct-btn-primary" disabled={pwBusy}>
+                  {pwBusy ? "Đang lưu…" : "Lưu mật khẩu"}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }
