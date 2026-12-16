@@ -2278,6 +2278,12 @@
   gap: 22px;
 }
 
+.acct-shell.is-centered {
+  max-width: 1020px;
+  margin: 0 auto;
+  padding-top: clamp(24px, 3vh, 36px);
+}
+
 .acct-header {
   display: flex;
   align-items: center;
@@ -2286,6 +2292,11 @@
   flex-wrap: wrap;
   padding-bottom: var(--layout-header-pad-bottom);
   border-bottom: 1px solid var(--line);
+}
+
+.acct-shell.is-centered .acct-header {
+  border-bottom: 0;
+  padding-bottom: 4px;
 }
 
 .acct-header-left {
@@ -2322,7 +2333,6 @@
 
 .acct-sections {
   width: 100%;
-  max-width: 1120px;
   display: flex;
   flex-direction: column;
   gap: 28px;

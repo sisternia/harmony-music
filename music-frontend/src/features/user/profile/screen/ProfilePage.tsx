@@ -462,7 +462,7 @@ export function ProfilePage({
 
   return (
     <div className="profile-page">
-      <div className="acct-shell">
+      <div className={`acct-shell ${view === "billing" ? "is-billing" : "is-centered"}`}>
         {/* Clean Minimal Page Title Bar */}
         <header className="acct-header">
           <div className="acct-header-left">
