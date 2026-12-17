@@ -390,8 +390,10 @@ export function ComposeScreen({
     <div className="cmp-page">
       <header className="cmp-header">
         <div className="cmp-header-copy">
-          <span className="cmp-eyebrow">HARMONY AURALIS · SÁNG TÁC AI TỰ CHỦ</span>
-          <h1>Sáng tác Lời bài hát &amp; Giai điệu AI</h1>
+          <span className="cmp-eyebrow">HARMONY AURALIS · SÁNG TÁC AI</span>
+          <h1>
+            Sáng tác AI — <em>Lời bài hát &amp; Giai điệu</em>
+          </h1>
           <p>
             Viết lời đúng số câu, đúng ngôn ngữ bằng <strong>Qwen 3</strong> (Apache 2.0) và tự sinh bản nhạc,
             giai điệu, giọng hát đúng thời lượng bằng <strong>ACE-Step 1.5</strong> (MIT) — liên kết trực tiếp với{" "}
