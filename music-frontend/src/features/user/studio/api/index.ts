@@ -1149,7 +1149,8 @@ export function configureApiBase(base: string) {
   apiBase = base.replace(/\/$/, "");
 }
 
-const apiUrl = (path: string) => `${apiBase}${path}`;
+export const studioApiUrl = (path: string) => `${apiBase}${path}`;
+const apiUrl = studioApiUrl;
 
 function withAuthHeaders(init?: RequestInit, accessToken?: string | null): RequestInit {
   const token = accessToken ?? loadAuthSession()?.access ?? null;

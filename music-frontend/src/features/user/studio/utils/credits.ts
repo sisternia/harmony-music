@@ -5,7 +5,7 @@ export const DEFAULT_CREDIT_PRICING: CreditPricingMeta = {
   tier_unit_sec: 240,
   tier_unit_min: 4,
   max_tier: 10,
-  duration_scaled_kinds: ["generate", "score", "songscription", "transcribe"],
+  duration_scaled_kinds: ["compose_song", "generate", "score", "songscription", "transcribe"],
   costs: {
     transcribe: 5,
     generate: 3,
@@ -14,6 +14,8 @@ export const DEFAULT_CREDIT_PRICING: CreditPricingMeta = {
     lyrics: 3,
     songscription: 4,
     retranscribe: 2,
+    compose_lyrics: 1,
+    compose_song: 4,
   },
   generate_per_take: 2,
 };

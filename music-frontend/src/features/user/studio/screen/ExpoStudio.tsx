@@ -33,6 +33,7 @@ function App({ path }: { path: string }) {
       void qc.invalidateQueries({ queryKey: ["practice-sessions-me"] });
       void qc.invalidateQueries({ queryKey: ["explore-items"] });
       void qc.invalidateQueries({ queryKey: ["explore-detail"] });
+      void qc.invalidateQueries({ queryKey: ["compositions"] });
       void qc.invalidateQueries({ queryKey: ["admin-usage"] });
       void qc.invalidateQueries({ queryKey: ["admin-accounts"] });
       void qc.invalidateQueries({ queryKey: ["admin-jobs"] });

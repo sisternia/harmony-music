@@ -8,6 +8,7 @@ import { useT } from "../../../../i18n";
 import PianoKeyboard from "../../piano/screen/PianoKeyboard";
 import { requestPianoPractice } from "../../piano/utils/projectMidiSong";
 import { ExploreScreen } from "../../explore";
+import { ComposeScreen } from "../../compose";
 import { ProfilePage } from "../../profile";
 import { AdminOverviewScreen } from "../../../admin/overview";
 import { AdminUsersScreen } from "../../../admin/users";
@@ -208,6 +209,7 @@ export function Library({
   const openProject = (project: ProjectSummary) => navigate(`/p/${encodeURIComponent(project.id)}`);
   const isSongscriptionRoute = !isAdminSession && (path === "/songscription" || path.startsWith("/songscription/"));
   const isExploreRoute = !isAdminSession && (path === "/explore" || path.startsWith("/explore/"));
+  const isComposeRoute = !isAdminSession && (path === "/compose" || path.startsWith("/compose/"));
   const isAdminRoute = isAdminSession || path === "/admin" || path.startsWith("/admin/");
   const isProfileRoute = !isAdminSession && (path === "/profile" || path.startsWith("/profile/"));
 
@@ -240,6 +242,11 @@ export function Library({
           ) : isExploreRoute ? (
             <ExploreScreen
               projects={allProjects}
+              navigate={navigate}
+              onAuth={() => navigate("/auth?mode=login")}
+            />
+          ) : isComposeRoute ? (
+            <ComposeScreen
               navigate={navigate}
               onAuth={() => navigate("/auth?mode=login")}
             />
@@ -405,6 +412,14 @@ export function Library({
                 </button>
               </div>
               <div className="studio-starter-chips">
+                <button
+                  type="button"
+                  className="studio-starter-chip"
+                  onClick={() => navigate("/compose")}
+                >
+                  <span>✦ Sáng tác bài hát AI</span>
+                  <small>Qwen 3 + ACE-Step</small>
+                </button>
                 {STARTER_CLASSICS.map(item => (
                   <button
                     key={item.id}

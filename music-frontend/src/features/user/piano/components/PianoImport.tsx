@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { type PianoSong } from '../utils/transcription';
 import { parseMidi } from '../utils/parseMidi';
-import { sourceProjectMidi, takeProjectMidi } from '../utils/projectMidiSong';
+import { loadCompositionIntoPianoSong, sourceProjectMidi, takeProjectMidi } from '../utils/projectMidiSong';
 import { api, type ProjectDetail, type ProjectSummary } from '../../studio/api';
+import { composeApi, type CompositionItem } from '../../compose/api';
 
 type Props = { open: boolean; embedded?: boolean; onClose: () => void; onImported: (song: PianoSong) => void };
 
@@ -23,6 +24,8 @@ export default function PianoImport({ open, embedded = false, onClose, onImporte
   const [error, setError] = useState('');
   const [midiBusy, setMidiBusy] = useState(false);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const [compositions, setCompositions] = useState<CompositionItem[]>([]);
+  const [selectedComposition, setSelectedComposition] = useState('');
   const [selectedProject, setSelectedProject] = useState('');
   const [projectDetail, setProjectDetail] = useState<ProjectDetail | null>(null);
   const [projectLoading, setProjectLoading] = useState(false);
@@ -41,6 +44,11 @@ export default function PianoImport({ open, embedded = false, onClose, onImporte
       if (!cancelled) setProjects(items.filter(item => item.has_source || item.takes > 0));
     }).catch(reason => {
       if (!cancelled) setError(reason instanceof Error ? reason.message : 'Không tải được Projects.');
+    });
+    void composeApi.list().then(items => {
+      if (!cancelled) setCompositions(items.filter(item => item.state === 'done' || item.state === 'draft'));
+    }).catch(() => {
+      // Guest or unauthenticated users may have no saved compositions
     });
     return () => { cancelled = true; };
   }, [open]);
@@ -85,6 +93,19 @@ export default function PianoImport({ open, embedded = false, onClose, onImporte
       close.current();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Không mở được MIDI từ Project.');
+    } finally { setMidiBusy(false); }
+  };
+
+  const openCompositionPiano = async () => {
+    if (!selectedComposition || midiBusy || busy) return;
+    setMidiBusy(true);
+    setError('');
+    try {
+      const song = await loadCompositionIntoPianoSong(selectedComposition);
+      imported.current(song);
+      close.current();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Không mở được tác phẩm Sáng tác AI.');
     } finally { setMidiBusy(false); }
   };
 
@@ -246,6 +267,35 @@ export default function PianoImport({ open, embedded = false, onClose, onImporte
           </label>}
           {projectDetail && <button type="button" className="piano-primary" disabled={!midiChoice || midiBusy || busy} onClick={() => void openProjectMidi()}>Mở MIDI từ Project</button>}
         </div>
+        {compositions.length > 0 && (
+          <div className="piano-midi-project">
+            <div>
+              <select
+                aria-label="Chọn tác phẩm Sáng tác AI"
+                disabled={midiBusy || busy}
+                onChange={event => setSelectedComposition(event.target.value)}
+                value={selectedComposition}
+              >
+                <option value="">Chọn tác phẩm Sáng tác AI ({compositions.length})</option>
+                {compositions.map(comp => (
+                  <option key={comp.id} value={comp.id}>
+                    {comp.title} · {comp.bpm} BPM · {comp.key_label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {selectedComposition && (
+              <button
+                type="button"
+                className="piano-primary"
+                disabled={midiBusy || busy}
+                onClick={() => void openCompositionPiano()}
+              >
+                Mở tác phẩm Sáng tác AI
+              </button>
+            )}
+          </div>
+        )}
         {midiBusy && <p role="status">Đang đọc MIDI…</p>}
         {error && <p className="piano-import-error" role="alert">{error}</p>}
         </div>}

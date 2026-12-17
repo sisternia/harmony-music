@@ -17,6 +17,7 @@ import { PianoKeyButton, PIANO_QWERTY_MAP } from '@/components/piano/PianoKeyBut
 import { configurePianoApi, type PianoSong } from '../utils/transcription';
 import {
   consumePendingPianoLaunch,
+  loadCompositionIntoPianoSong,
   loadExploreIntoPianoSong,
   loadProjectIntoPianoSong,
   loadSharedIntoPianoSong,
@@ -82,11 +83,13 @@ export default function PianoKeyboard({ apiUrl, nativeHost = false, initialSong 
     const reqKey = (req: PianoLaunchRequest) =>
       req.exploreId
         ? `explore:${req.exploreId}:${req.handSize ?? ''}`
-        : req.shareToken
-          ? `share:${req.shareToken}`
-          : req.projectId
-            ? `project:${req.projectId}:${req.takeId ?? ''}`
-            : '';
+        : req.compositionId
+          ? `compose:${req.compositionId}:${req.handSize ?? ''}`
+          : req.shareToken
+            ? `share:${req.shareToken}`
+            : req.projectId
+              ? `project:${req.projectId}:${req.takeId ?? ''}`
+              : '';
 
     const loadLaunch = async (req: PianoLaunchRequest, force = false) => {
       const key = reqKey(req);
@@ -101,11 +104,13 @@ export default function PianoKeyboard({ apiUrl, nativeHost = false, initialSong 
       try {
         const loaded = req.exploreId
           ? await loadExploreIntoPianoSong(req.exploreId, req.handSize)
-          : req.shareToken
-            ? await loadSharedIntoPianoSong(req.shareToken)
-            : req.projectId
-              ? await loadProjectIntoPianoSong(req.projectId, req.takeId)
-              : null;
+          : req.compositionId
+            ? await loadCompositionIntoPianoSong(req.compositionId, req.handSize)
+            : req.shareToken
+              ? await loadSharedIntoPianoSong(req.shareToken)
+              : req.projectId
+                ? await loadProjectIntoPianoSong(req.projectId, req.takeId)
+                : null;
         if (!loaded || !active || seq !== launchSeqRef.current) return;
         lastLaunchKeyRef.current = key;
         allOff();
@@ -125,7 +130,12 @@ export default function PianoKeyboard({ apiUrl, nativeHost = false, initialSong 
     if (pending) void loadLaunch(pending, false);
     const onLaunch = (event: Event) => {
       const custom = event as CustomEvent<PianoLaunchRequest>;
-      if (custom.detail?.exploreId || custom.detail?.projectId || custom.detail?.shareToken) {
+      if (
+        custom.detail?.exploreId ||
+        custom.detail?.compositionId ||
+        custom.detail?.projectId ||
+        custom.detail?.shareToken
+      ) {
         void loadLaunch(custom.detail, true);
       }
     };

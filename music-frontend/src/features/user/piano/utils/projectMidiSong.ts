@@ -1,5 +1,6 @@
 import { api, type CoverView, type HandSize, type SourceView } from '../../studio/api';
 import { exploreApi } from '../../explore/api';
+import { composeApi } from '../../compose/api';
 import type { PianoSong, SongNote } from './transcription';
 import { normalizeMidiNotes } from './normalizeMidiNotes';
 import { assignPianoHands } from './assignPianoHands';
@@ -12,6 +13,7 @@ export type PianoLaunchRequest = {
   takeId?: string | null;
   shareToken?: string;
   exploreId?: string;
+  compositionId?: string;
   handSize?: HandSize;
 };
 
@@ -37,6 +39,14 @@ export function consumePendingPianoLaunch(): PianoLaunchRequest | null {
         qHand === 'small' || qHand === 'medium' || qHand === 'large' ? qHand : undefined;
       return { exploreId: qExplore, handSize };
     }
+    const qCompose = params.get('composition');
+    if (qCompose) {
+      window.sessionStorage.removeItem(PIANO_LAUNCH_STORAGE_KEY);
+      const qHand = params.get('hand');
+      const handSize: HandSize | undefined =
+        qHand === 'small' || qHand === 'medium' || qHand === 'large' ? qHand : undefined;
+      return { compositionId: qCompose, handSize };
+    }
     const qShare = params.get('share');
     if (qShare) {
       window.sessionStorage.removeItem(PIANO_LAUNCH_STORAGE_KEY);
@@ -55,6 +65,9 @@ export function consumePendingPianoLaunch(): PianoLaunchRequest | null {
     if (parsed && typeof parsed.exploreId === 'string' && parsed.exploreId) {
       return { exploreId: parsed.exploreId, handSize: parsed.handSize };
     }
+    if (parsed && typeof parsed.compositionId === 'string' && parsed.compositionId) {
+      return { compositionId: parsed.compositionId, handSize: parsed.handSize };
+    }
     if (parsed && typeof parsed.shareToken === 'string' && parsed.shareToken) {
       return { shareToken: parsed.shareToken };
     }
@@ -65,6 +78,43 @@ export function consumePendingPianoLaunch(): PianoLaunchRequest | null {
     return null;
   }
   return null;
+}
+
+export async function loadCompositionIntoPianoSong(
+  compositionId: string,
+  handSize?: HandSize,
+): Promise<PianoSong> {
+  const bundle = await composeApi.play(compositionId, handSize);
+  const srcView: SourceView | null = bundle.source
+    ? {
+        duration: bundle.cover.duration,
+        groups: [],
+        notes: [],
+        beats: bundle.source.beats ?? [],
+        downbeats: bundle.source.downbeats ?? [],
+        chords: bundle.source.chords ?? [],
+      }
+    : null;
+  const comp = bundle.composition;
+  const sourceTag =
+    bundle.midi_source === 'studio_take'
+      ? 'Bản phối Studio'
+      : bundle.midi_source === 'studio_source'
+        ? 'MIDI Studio'
+        : 'Đệm Piano AI';
+  const song = takeProjectMidi(
+    `${comp.title} · ${sourceTag}`,
+    bundle.cover,
+    srcView,
+    bundle.musicxml ?? undefined,
+  );
+  return {
+    ...song,
+    id: `compose-${comp.id}-${Date.now()}`,
+    bpm: comp.bpm || song.bpm,
+    key: comp.key_label || song.key,
+    projectId: comp.linked_project_id || null,
+  };
 }
 
 export async function loadExploreIntoPianoSong(
