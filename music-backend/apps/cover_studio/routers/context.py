@@ -22,6 +22,7 @@ from ..auth_guard import (
     is_guest_gpu_allowed,
     is_production_env,
 )
+from ..composition_store import CompositionStore
 from ..db import Database
 from ..engine import Engine
 from ..explore_store import ExploreStore
@@ -88,6 +89,7 @@ class AppContext:
         self.metadata = StudioMetadataStore(self.db)
         self.job_store = DurableJobStore(self.db)
         self.explore = ExploreStore(self.db, self.root)
+        self.compositions = CompositionStore(self.db, self.root)
 
         resolved_redis = resolve_redis_url(redis_url)
         if redis_url is not None:
@@ -134,6 +136,7 @@ class AppContext:
         active_takes_by_pid: dict[str, set[str]] = {}
         active_sids: set[str] = set()
         active_style_ids: set[str] = set()
+        active_comp_ids: set[str] = set()
         for j in active_jobs:
             if j.kind in ("generate", "score") and j.project:
                 active_takes_by_pid.setdefault(j.project, set()).update(j.takes)
@@ -141,6 +144,8 @@ class AppContext:
                 active_sids.add(j.takes[0])
             elif j.kind == "style" and j.takes:
                 active_style_ids.add(j.takes[0])
+            elif j.kind == "compose_song" and j.takes:
+                active_comp_ids.add(j.takes[0])
 
         for p in projects(self.root, metadata_store=self.metadata):
             p.recover(
@@ -149,6 +154,7 @@ class AppContext:
             )
         self.styles.recover(active_style_ids=active_style_ids)
         self.songscriptions.recover(active_sids=active_sids)
+        self.compositions.recover(active_ids=active_comp_ids)
 
     def download_youtube_audio(self, url: str, target_dir: Path) -> tuple[Path, str]:
         if self._youtube_downloader is not None:
@@ -248,6 +254,81 @@ class AppContext:
     def _handle_job(self, job: Job) -> None:
         def progress(value: float | None, message: str) -> None:
             job.sync_progress(value, message)
+
+        if job.kind == "compose_song":
+            from ..modal_client import ModalConfigurationError, is_modal_enabled, modal_generate_song
+            from ..song_composer import build_composition_piano_midi
+
+            cid = job.takes[0]
+            comp = self.compositions.update(cid, state="running", error=None)
+            progress(0.08, "Đang kết nối GPU đám mây ACE-Step 1.5…")
+            job.add_log(f"Bắt đầu sinh bản nhạc '{comp['title']}' ({comp['duration_sec']}s, {comp['bpm']} BPM).")
+            if not is_modal_enabled():
+                raise ModalConfigurationError(
+                    "Tính năng sinh nhạc AI (ACE-Step 1.5) cần bật Modal GPU (USE_MODAL_GPU=true và MODAL_TOKEN_ID/SECRET)."
+                )
+
+            def _on_wait(elapsed: float) -> None:
+                if elapsed < 25:
+                    progress(0.18, f"Đang khởi động GPU ACE-Step 1.5 ({int(elapsed)}s)…")
+                elif elapsed < 90:
+                    progress(0.45, f"AI đang sáng tác giai điệu, hòa âm & giọng hát ({int(elapsed)}s)…")
+                else:
+                    progress(0.75, f"Đang tinh chỉnh bản phối & nén âm thanh ({int(elapsed)}s)…")
+
+            result = modal_generate_song(
+                caption=comp.get("style_tags") or "",
+                lyrics=comp.get("lyrics_text") or "[Instrumental]",
+                duration_sec=float(comp.get("duration_sec") or 90),
+                vocal_language=str(comp.get("language") or "vi"),
+                bpm=int(comp.get("bpm") or 90),
+                keyscale=str(comp.get("key_label") or ""),
+                instrumental=bool(comp.get("instrumental")),
+                seed=int(comp.get("seed") if comp.get("seed") is not None else -1),
+                audio_format="mp3",
+                should_stop=job._stop.is_set,
+                on_wait=_on_wait,
+            )
+            progress(0.88, "Đang lưu tệp âm thanh & tạo bản đệm Piano tương tác…")
+            comp_dir = self.compositions.item_dir(cid)
+            comp_dir.mkdir(parents=True, exist_ok=True)
+            ext = str(result.get("audio_ext") or ".mp3").lower()
+            if not ext.startswith("."):
+                ext = f".{ext}"
+            audio_fname = f"song{ext}"
+            audio_file = comp_dir / audio_fname
+            audio_file.write_bytes(result["audio_bytes"])
+
+            actual_dur = float(result.get("duration_sec") or comp.get("duration_sec") or 90.0)
+            final_bpm = int(result.get("bpm") or comp.get("bpm") or 90)
+            final_key = str(result.get("keyscale") or comp.get("key_label") or "C major").strip() or "C major"
+            midi_fname = "piano_guide.mid"
+            midi_file = comp_dir / midi_fname
+            build_composition_piano_midi(
+                midi_file,
+                bpm=final_bpm,
+                key_label=final_key,
+                chords=list(comp.get("chords") or []),
+                duration_sec=actual_dur,
+                genre=str(comp.get("genre") or "ballad"),
+                seed_text=f"{cid}:{comp.get('title')}:{result.get('seed', 0)}",
+            )
+
+            self.compositions.update(
+                cid,
+                state="done",
+                error=None,
+                audio_filename=audio_fname,
+                piano_midi_filename=midi_fname,
+                actual_duration_sec=actual_dur,
+                bpm=final_bpm,
+                key_label=final_key,
+                seed=int(result.get("seed", comp.get("seed", -1))),
+                music_model=str(result.get("model_id") or "ACE-Step/Ace-Step1.5"),
+            )
+            progress(1.0, "Hoàn tất sáng tác bản nhạc!")
+            job.add_log(f"Hoàn tất sinh âm thanh ({actual_dur:.1f}s) và bản đệm Piano.")
+            return
 
         if job.kind == "songscription":
             sid = job.takes[0]
@@ -371,6 +452,17 @@ class AppContext:
             )
         except Exception:
             job_log.exception("Failed to evaluate observability monitor for job %s", job.id)
+        if job.kind == "compose_song":
+            try:
+                comp = self.compositions.get(job.takes[0])
+            except KeyError:
+                return
+            if comp.get("state") in ("queued", "running"):
+                state = "cancelled" if job.state == "cancelled" else "error"
+                self.compositions.update(comp["id"], state=state, error=job.error)
+            elif job.state == "done":
+                self.media.sync_dir_async(self.compositions.item_dir(comp["id"]))
+            return
         if job.kind == "songscription":
             try:
                 item = self.songscriptions.get(job.takes[0])

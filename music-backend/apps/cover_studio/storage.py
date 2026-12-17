@@ -258,6 +258,12 @@ class MediaStorage:
             sid = parts[1]
             owner = self._resolve_owner_folder(self.root / ".songscriptions" / sid / "item.json")
             return f"{owner}/songscriptions/{'/'.join(parts[1:])}"
+        if head == ".compositions":
+            if len(parts) < 3:
+                return None
+            cid = parts[1]
+            owner = self._resolve_owner_folder(self.root / ".compositions" / cid / "item.json")
+            return f"{owner}/compositions/{'/'.join(parts[1:])}"
         if head == ".lyrics_cache":
             # Shared SHA-1 stem caches live under cache/ (eligible for lifecycle TTL)
             if len(parts) >= 3 and parts[1] in ("vocals", "instrumentals"):
@@ -289,6 +295,12 @@ class MediaStorage:
             sid = parts[1]
             owner = self._resolve_owner_folder(self.root / ".songscriptions" / sid / "item.json")
             return f"{owner}/songscriptions/{'/'.join(parts[1:])}/"
+        if head == ".compositions":
+            if len(parts) < 2:
+                return None
+            cid = parts[1]
+            owner = self._resolve_owner_folder(self.root / ".compositions" / cid / "item.json")
+            return f"{owner}/compositions/{'/'.join(parts[1:])}/"
         if head == ".styles":
             if len(parts) < 2:
                 return None

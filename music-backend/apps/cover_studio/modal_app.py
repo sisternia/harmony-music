@@ -3,11 +3,13 @@
 Deploy with:
     modal deploy music-backend/apps/cover_studio/modal_app.py
 
-Hosts ALL AI models for Harmony Auralis on pay-per-second NVIDIA L4 GPUs:
+Hosts ALL AI models for Harmony Auralis on pay-per-second NVIDIA L4 GPUs using ONLY 2 workers:
   1. LyricsGPUWorker:
      - BS-RoFormer vocal stem separation (FP16, batch_size=4)
      - Qwen3-ASR 1.7B singing recognition and Whisper Large v3 alignment
      - Precision line re-transcription (`retranscribe_flagged`)
+     - AI Song Lyricist (`generate_lyrics` via Qwen3, default `Qwen/Qwen3-8B`, Apache 2.0)
+     - AI Song & Melody Synthesizer (`generate_song` via ACE-Step 1.5, MIT)
   2. CoverGPUWorker:
      - Tsumugi stem-separated audio-to-MIDI transcription (`instrument_agnostic_amt`)
      - SheetSage2-Refined beat & melody annotation + audio frame feature extraction
@@ -40,13 +42,19 @@ BACKEND_APPS_DIR = Path(__file__).resolve().parent.parent  # music-backend/apps
 
 app = modal.App(APP_NAME)
 model_volume = modal.Volume.from_name(VOLUME_NAME, create_if_missing=True)
+HF_SECRET = modal.Secret.from_name("huggingface-secret")
+DEFAULT_LYRICS_GEN_MODEL = "Qwen/Qwen3-8B"
+ACESTEP_HF_REPO = "ACE-Step/Ace-Step1.5"
+ACESTEP_ROOT = "/opt/ace-step"
 
 COMMON_ENV = {
-    "PYTHONPATH": "/app/apps:/opt/tsumugi",
+    "PYTHONPATH": f"/app/apps:/opt/tsumugi:{ACESTEP_ROOT}",
     "PYTHONUNBUFFERED": "1",
+    "TOKENIZERS_PARALLELISM": "false",
+    "ACESTEP_PROJECT_ROOT": ACESTEP_ROOT,
 }
 
-# ------------------------------------------------------------------ Image 1: Songscription (BS-RoFormer + Whisper + Qwen3-ASR)
+# ------------------------------------------------------------------ Image 1: Lyrics + AI Song Composer (BS-RoFormer + Whisper + Qwen3-ASR + Qwen3 + ACE-Step 1.5)
 lyrics_image = (
     modal.Image.debian_slim(python_version="3.11")
     .apt_install("ffmpeg", "libsndfile1", "git", "sox")
@@ -62,12 +70,30 @@ lyrics_image = (
         "soundfile",
         "transformers==4.57.6",
         "accelerate==1.12.0",
+        "bitsandbytes>=0.45.0",
+        "diffusers>=0.37.0",
         "safetensors",
         "sentencepiece",
         "stem-splitter==0.0.8",
-        "huggingface_hub",
+        "huggingface_hub>=0.28.0",
         "qwen-asr==0.0.6",
         "pykakasi",
+        "loguru>=0.7.3",
+        "einops>=0.8.1",
+        "diskcache",
+        "numba>=0.63.1",
+        "vector-quantize-pytorch>=1.27.15",
+        "peft>=0.18.0",
+        "matplotlib>=3.7.5",
+        "pytorch-wavelets>=1.3.0",
+        "pywavelets>=1.9.0",
+        "modelscope",
+        "toml",
+        "typer-slim>=0.21.1",
+        "setuptools<72",
+    )
+    .run_commands(
+        f"git clone --depth 1 https://github.com/ace-step/ACE-Step-1.5.git {ACESTEP_ROOT}",
     )
     .env(COMMON_ENV)
     .add_local_dir(
@@ -115,12 +141,43 @@ cover_image = (
 )
 
 
+def _strip_thinking_and_extract_json(raw: str) -> dict[str, Any]:
+    """Strip optional `<think>...</think>` blocks or markdown fences and parse JSON."""
+    import re
+
+    cleaned = re.sub(r"<think>[\s\S]*?</think>", "", raw or "", flags=re.IGNORECASE).strip()
+    cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s*```$", "", cleaned).strip()
+    start = cleaned.find("{")
+    end = cleaned.rfind("}")
+    if start != -1 and end > start:
+        cleaned = cleaned[start : end + 1]
+    data = json.loads(cleaned)
+    if not isinstance(data, dict):
+        raise ValueError("Model returned non-object JSON payload.")
+    return data
+
+
+def _needs_4bit_for_l4(model_id: str) -> bool:
+    low = (model_id or "").lower()
+    return any(tag in low for tag in ("14b", "27b", "32b", "30b", "35b", "70b", "72b"))
+
+
 def _setup_cache_dirs() -> None:
     os.environ["HF_HOME"] = f"{CACHE_MOUNT}/hf"
     os.environ["HUGGINGFACE_HUB_CACHE"] = f"{CACHE_MOUNT}/hf/hub"
     os.environ["TORCH_HOME"] = f"{CACHE_MOUNT}/torch"
     os.environ["XDG_CACHE_HOME"] = f"{CACHE_MOUNT}/xdg"
-    for sub in ("hf", "hf/hub", "torch", "xdg", "audio_separator", "tsumugi_checkpoints", "tsumugi_beat_chord"):
+    for sub in (
+        "hf",
+        "hf/hub",
+        "torch",
+        "xdg",
+        "audio_separator",
+        "tsumugi_checkpoints",
+        "tsumugi_beat_chord",
+        "acestep_checkpoints",
+    ):
         Path(CACHE_MOUNT, sub).mkdir(parents=True, exist_ok=True)
     # Symlink Tsumugi checkpoint folders to persistent Modal Volume
     tsumugi_root = Path("/opt/tsumugi")
@@ -133,6 +190,19 @@ def _setup_cache_dirs() -> None:
             link = tsumugi_root / local_name
             if link.is_symlink():
                 continue
+            if link.is_dir():
+                for child in link.iterdir():
+                    dst = target / child.name
+                    if not dst.exists():
+                        shutil.move(str(child), str(dst))
+                shutil.rmtree(link, ignore_errors=True)
+            link.symlink_to(target)
+    # Symlink ACE-Step 1.5 checkpoints to persistent Modal Volume
+    acestep_root = Path(ACESTEP_ROOT)
+    if acestep_root.is_dir():
+        target = Path(CACHE_MOUNT, "acestep_checkpoints")
+        link = acestep_root / "checkpoints"
+        if not link.is_symlink():
             if link.is_dir():
                 for child in link.iterdir():
                     dst = target / child.name
@@ -206,24 +276,409 @@ def _run_bs_roformer_l4(
                 torch.cuda.empty_cache()
 
 
-# ================================================================== Worker 1: Songscription / Lyrics AI
+# ================================================================== Worker 1: Songscription + AI Song Composer (Qwen3 + ACE-Step 1.5)
 @app.cls(
     image=lyrics_image,
     gpu=LYRICS_GPU_TYPES,
     cpu=4.0,
-    memory=16384,
+    memory=24576,
+    secrets=[HF_SECRET],
     volumes={CACHE_MOUNT: model_volume},
-    scaledown_window=120,
-    timeout=600,
+    scaledown_window=180,
+    timeout=900,
 )
 class LyricsGPUWorker:
     @modal.enter()
     def startup(self) -> None:
         print("[LyricsGPUWorker] startup begin", flush=True)
         _setup_cache_dirs()
-        if "/app/apps" not in sys.path:
-            sys.path.insert(0, "/app/apps")
+        for p in ("/app/apps", ACESTEP_ROOT):
+            if p not in sys.path:
+                sys.path.insert(0, p)
+        self._lyrics_llm_id: str | None = None
+        self._lyrics_llm_tokenizer: Any = None
+        self._lyrics_llm_model: Any = None
+        self._acestep_dit: Any = None
+        self._acestep_lm: Any = None
+        self._acestep_ready = False
         print("[LyricsGPUWorker] startup complete", flush=True)
+
+    def _release_vram(self, keep: str = "") -> None:
+        """Unload idle compose models cleanly so ASR, Qwen3, and ACE-Step 1.5 never compete for 24GB L4 VRAM."""
+        import torch
+
+        if keep != "lyrics_llm" and self._lyrics_llm_model is not None:
+            del self._lyrics_llm_model
+            del self._lyrics_llm_tokenizer
+            self._lyrics_llm_model = None
+            self._lyrics_llm_tokenizer = None
+            self._lyrics_llm_id = None
+        if keep != "acestep" and (self._acestep_dit is not None or self._acestep_lm is not None):
+            del self._acestep_dit
+            del self._acestep_lm
+            self._acestep_dit = None
+            self._acestep_lm = None
+            self._acestep_ready = False
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+
+    def _ensure_lyrics_llm(self, model_id: str) -> tuple[Any, Any]:
+        import torch
+        from transformers import AutoModelForCausalLM, AutoTokenizer
+
+        target = (model_id or DEFAULT_LYRICS_GEN_MODEL).strip() or DEFAULT_LYRICS_GEN_MODEL
+        if self._lyrics_llm_id == target and self._lyrics_llm_model is not None and self._lyrics_llm_tokenizer is not None:
+            return self._lyrics_llm_tokenizer, self._lyrics_llm_model
+
+        self._release_vram(keep="")
+        token = os.environ.get("HF_TOKEN") or None
+        tokenizer = AutoTokenizer.from_pretrained(target, trust_remote_code=True, token=token)
+        load_kwargs: dict[str, Any] = {
+            "device_map": "auto",
+            "trust_remote_code": True,
+            "token": token,
+        }
+        if _needs_4bit_for_l4(target):
+            from transformers import BitsAndBytesConfig
+
+            load_kwargs["quantization_config"] = BitsAndBytesConfig(
+                load_in_4bit=True,
+                bnb_4bit_quant_type="nf4",
+                bnb_4bit_use_double_quant=True,
+                bnb_4bit_compute_dtype=torch.bfloat16,
+            )
+        else:
+            load_kwargs["torch_dtype"] = torch.bfloat16
+
+        model = AutoModelForCausalLM.from_pretrained(target, **load_kwargs)
+        model.eval()
+        self._lyrics_llm_id = target
+        self._lyrics_llm_tokenizer = tokenizer
+        self._lyrics_llm_model = model
+        model_volume.commit()
+        return tokenizer, model
+
+    def _chat_generate(self, tokenizer: Any, model: Any, messages: list[dict[str, str]], max_new_tokens: int) -> str:
+        import torch
+
+        try:
+            prompt_text = tokenizer.apply_chat_template(
+                messages,
+                tokenize=False,
+                add_generation_prompt=True,
+                enable_thinking=False,
+            )
+        except TypeError:
+            prompt_text = tokenizer.apply_chat_template(
+                messages,
+                tokenize=False,
+                add_generation_prompt=True,
+            )
+
+        inputs = tokenizer([prompt_text], return_tensors="pt").to(model.device)
+        with torch.inference_mode():
+            output_ids = model.generate(
+                **inputs,
+                max_new_tokens=max_new_tokens,
+                do_sample=True,
+                temperature=0.82,
+                top_p=0.92,
+                repetition_penalty=1.08,
+            )
+        gen_tokens = output_ids[0][inputs.input_ids.shape[1] :]
+        return tokenizer.decode(gen_tokens, skip_special_tokens=True)
+
+    def _ensure_acestep_checkpoints(self) -> Path:
+        from huggingface_hub import snapshot_download
+
+        ckpt_dir = Path(CACHE_MOUNT, "acestep_checkpoints")
+        ckpt_dir.mkdir(parents=True, exist_ok=True)
+        required = (
+            ckpt_dir / "acestep-v15-turbo" / "model.safetensors",
+            ckpt_dir / "acestep-5Hz-lm-1.7B" / "model.safetensors",
+            ckpt_dir / "vae",
+            ckpt_dir / "Qwen3-Embedding-0.6B",
+        )
+        missing = [p for p in required if not p.exists()]
+        if missing:
+            token = os.environ.get("HF_TOKEN") or None
+            snapshot_download(
+                repo_id=ACESTEP_HF_REPO,
+                local_dir=str(ckpt_dir),
+                allow_patterns=[
+                    "acestep-v15-turbo/*",
+                    "acestep-5Hz-lm-1.7B/*",
+                    "Qwen3-Embedding-0.6B/*",
+                    "vae/*",
+                    "config.json",
+                ],
+                token=token,
+            )
+            model_volume.commit()
+        return ckpt_dir
+
+    def _ensure_acestep_handlers(self) -> tuple[Any, Any]:
+        if self._acestep_ready and self._acestep_dit is not None and self._acestep_lm is not None:
+            return self._acestep_dit, self._acestep_lm
+
+        self._release_vram(keep="")
+        ckpt_dir = self._ensure_acestep_checkpoints()
+        if ACESTEP_ROOT not in sys.path:
+            sys.path.insert(0, ACESTEP_ROOT)
+        from acestep.handler import AceStepHandler
+        from acestep.llm_inference import LLMHandler
+
+        dit = AceStepHandler()
+        dit_msg, dit_ok = dit.initialize_service(
+            project_root=ACESTEP_ROOT,
+            config_path="acestep-v15-turbo",
+            device="cuda",
+            use_flash_attention=False,
+            compile_model=False,
+            offload_to_cpu=False,
+            use_mlx_dit=False,
+        )
+        if not dit_ok:
+            raise RuntimeError(f"Không khởi tạo được ACE-Step 1.5 DiT: {dit_msg}")
+
+        llm = LLMHandler()
+        llm_msg, llm_ok = llm.initialize(
+            checkpoint_dir=str(ckpt_dir),
+            lm_model_path="acestep-5Hz-lm-1.7B",
+            backend="pt",
+            device="cuda",
+            offload_to_cpu=False,
+        )
+        if not llm_ok:
+            raise RuntimeError(f"Không khởi tạo được ACE-Step 1.5 5Hz LM: {llm_msg}")
+
+        self._acestep_dit = dit
+        self._acestep_lm = llm
+        self._acestep_ready = True
+        model_volume.commit()
+        return dit, llm
+
+    @modal.method()
+    def generate_lyrics(
+        self,
+        topic: str,
+        language: str = "vi",
+        line_count: int = 12,
+        genre: str = "ballad",
+        mood: str = "emotional",
+        vocal_style: str = "female_warm",
+        instrumental: bool = False,
+        duration_sec: int = 90,
+        model_id: str = DEFAULT_LYRICS_GEN_MODEL,
+    ) -> dict[str, Any]:
+        from cover_studio.song_composer import (
+            build_lyricist_messages,
+            normalize_lyrics_payload,
+        )
+
+        tokenizer, model = self._ensure_lyrics_llm(model_id)
+        messages = build_lyricist_messages(
+            topic=topic,
+            language=language,
+            line_count=line_count,
+            genre=genre,
+            mood=mood,
+            vocal_style=vocal_style,
+            instrumental=instrumental,
+            duration_sec=duration_sec,
+        )
+        max_tokens = min(2048, max(512, int(line_count) * 48 + 384))
+        raw = self._chat_generate(tokenizer, model, messages, max_new_tokens=max_tokens)
+        try:
+            parsed = _strip_thinking_and_extract_json(raw)
+        except Exception:
+            repair_messages = [
+                *messages,
+                {"role": "assistant", "content": raw[:1500]},
+                {
+                    "role": "user",
+                    "content": (
+                        "Return ONLY valid JSON with keys: title, style_tags, bpm, key_label, chords, sections. "
+                        f"No prose, no markdown fences. Total lyric lines across all sections MUST equal {0 if instrumental else line_count}."
+                    ),
+                },
+            ]
+            raw2 = self._chat_generate(tokenizer, model, repair_messages, max_new_tokens=max_tokens)
+            parsed = _strip_thinking_and_extract_json(raw2)
+
+        normalized = normalize_lyrics_payload(
+            parsed,
+            topic=topic,
+            language=language,
+            target_lines=0 if instrumental else int(line_count),
+            genre=genre,
+            mood=mood,
+            vocal_style=vocal_style,
+            instrumental=instrumental,
+        )
+        if not instrumental and normalized["line_count"] < int(line_count):
+            missing = int(line_count) - normalized["line_count"]
+            expand_messages = [
+                *messages,
+                {"role": "assistant", "content": json.dumps(parsed, ensure_ascii=False)},
+                {
+                    "role": "user",
+                    "content": (
+                        f"Your previous draft had {normalized['line_count']} lyric lines, which is {missing} lines short. "
+                        f"Rewrite the JSON so the total count of lyric lines across all sections is EXACTLY {int(line_count)} lines. "
+                        "Return ONLY valid JSON."
+                    ),
+                },
+            ]
+            try:
+                raw_exp = self._chat_generate(tokenizer, model, expand_messages, max_new_tokens=max_tokens)
+                parsed_exp = _strip_thinking_and_extract_json(raw_exp)
+                cand = normalize_lyrics_payload(
+                    parsed_exp,
+                    topic=topic,
+                    language=language,
+                    target_lines=int(line_count),
+                    genre=genre,
+                    mood=mood,
+                    vocal_style=vocal_style,
+                    instrumental=False,
+                )
+                if cand["line_count"] >= normalized["line_count"]:
+                    normalized = cand
+            except Exception:
+                pass
+
+        normalized["model_id"] = self._lyrics_llm_id or model_id
+        return normalized
+
+    @modal.method()
+    def generate_song(
+        self,
+        caption: str,
+        lyrics: str,
+        duration_sec: float = 90.0,
+        vocal_language: str = "vi",
+        bpm: int | None = None,
+        keyscale: str = "",
+        instrumental: bool = False,
+        seed: int = -1,
+        inference_steps: int = 8,
+        audio_format: str = "mp3",
+    ) -> dict[str, Any]:
+        import subprocess
+
+        dit_handler, llm_handler = self._ensure_acestep_handlers()
+        if ACESTEP_ROOT not in sys.path:
+            sys.path.insert(0, ACESTEP_ROOT)
+        from acestep.constants import VALID_KEYSCALES, VALID_LANGUAGES
+        from acestep.inference import GenerationConfig, GenerationParams, generate_music
+
+        dur = max(10.0, min(600.0, float(duration_sec or 90.0)))
+        lang = (vocal_language or "unknown").strip().lower()
+        if lang not in VALID_LANGUAGES:
+            lang = "unknown"
+
+        ks = (keyscale or "").strip()
+        if ks:
+            parts = ks.split()
+            if len(parts) == 2:
+                ks = f"{parts[0]} {parts[1].lower()}"
+            if ks not in VALID_KEYSCALES:
+                ks = ""
+
+        clean_lyrics = "[Instrumental]" if instrumental else ((lyrics or "").strip() or "[Instrumental]")
+        clean_caption = (caption or "melodic acoustic pop song, expressive piano, studio master").strip()[:500]
+        bpm_val = int(bpm) if (bpm is not None and 30 <= int(bpm) <= 300) else None
+        use_seed = int(seed) if seed is not None else -1
+
+        params = GenerationParams(
+            caption=clean_caption,
+            lyrics=clean_lyrics[:4000],
+            instrumental=bool(instrumental),
+            bpm=bpm_val,
+            keyscale=ks,
+            timesignature="4",
+            vocal_language="unknown" if instrumental else lang,
+            duration=dur,
+            inference_steps=max(4, min(32, int(inference_steps or 8))),
+            shift=3.0,
+            seed=use_seed,
+            thinking=True,
+            task_type="text2music",
+        )
+        req_fmt = (audio_format or "mp3").strip().lower()
+        if req_fmt not in ("mp3", "wav", "flac"):
+            req_fmt = "mp3"
+        config = GenerationConfig(
+            batch_size=1,
+            allow_lm_batch=False,
+            use_random_seed=(use_seed < 0),
+            seeds=None if use_seed < 0 else [use_seed],
+            audio_format=req_fmt,
+            mp3_bitrate="192k",
+            mp3_sample_rate=48000,
+        )
+
+        with tempfile.TemporaryDirectory(prefix="modal-acestep-") as tmp:
+            result = generate_music(
+                dit_handler=dit_handler,
+                llm_handler=llm_handler,
+                params=params,
+                config=config,
+                save_dir=tmp,
+            )
+            if not result.success or not result.audios:
+                raise RuntimeError(result.error or result.status_message or "ACE-Step 1.5 không sinh được âm thanh.")
+
+            audio_info = result.audios[0]
+            out_path = Path(audio_info["path"])
+            if not out_path.is_file():
+                raise RuntimeError("Không tìm thấy tệp âm thanh đầu ra từ ACE-Step 1.5.")
+
+            final_path = out_path
+            if req_fmt == "mp3" and out_path.suffix.lower() != ".mp3":
+                mp3_path = Path(tmp) / "composed.mp3"
+                proc = subprocess.run(
+                    ["ffmpeg", "-y", "-i", str(out_path), "-b:a", "192k", "-ar", "48000", str(mp3_path)],
+                    capture_output=True,
+                    check=False,
+                )
+                if proc.returncode == 0 and mp3_path.is_file():
+                    final_path = mp3_path
+
+            actual_dur = dur
+            try:
+                probe = subprocess.run(
+                    [
+                        "ffprobe",
+                        "-v",
+                        "error",
+                        "-show_entries",
+                        "format=duration",
+                        "-of",
+                        "default=noprint_wrappers=1:nokey=1",
+                        str(final_path),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                if probe.returncode == 0 and probe.stdout.strip():
+                    actual_dur = round(float(probe.stdout.strip()), 2)
+            except Exception:
+                pass
+
+            used_params = audio_info.get("params") or {}
+            return {
+                "audio_bytes": final_path.read_bytes(),
+                "audio_ext": final_path.suffix.lower() or ".mp3",
+                "duration_sec": actual_dur,
+                "seed": int(used_params.get("seed", use_seed if use_seed >= 0 else 0)),
+                "bpm": used_params.get("bpm") or bpm_val,
+                "keyscale": used_params.get("keyscale") or ks,
+                "model_id": "ACE-Step/Ace-Step1.5 (acestep-v15-turbo)",
+            }
 
     @modal.method()
     def ping(self) -> dict[str, Any]:
@@ -258,6 +713,7 @@ class LyricsGPUWorker:
     ) -> dict[str, Any]:
         """Run BS-RoFormer 6-stem on NVIDIA L4 to produce a studio-grade 44.1kHz stereo instrumental
         (`bass + drums + other + guitar + piano`, completely free of lead & stereo backing vocals)."""
+        self._release_vram(keep="asr")
         logs: list[str] = []
         with tempfile.TemporaryDirectory(prefix="modal-inst-") as tmp:
             tmp_dir = Path(tmp)
@@ -290,6 +746,7 @@ class LyricsGPUWorker:
         track_title: str = "",
         **_ignored_kwargs: Any,
     ) -> dict[str, Any]:
+        self._release_vram(keep="asr")
         import numpy as np
 
         from cover_studio.lyrics_schema import (
@@ -511,6 +968,7 @@ class LyricsGPUWorker:
         isolate_vocals: bool = True,
         **_ignored_kwargs: Any,
     ) -> dict[str, Any]:
+        self._release_vram(keep="asr")
         from cover_studio.lyrics_service import (
             _blend_vocal_with_mix,
             _normalize_vocal_rms,
@@ -917,3 +1375,5 @@ class CoverGPUWorker:
                 "musicxml": xml_path.read_text(encoding="utf-8"),
                 "measures": len(measures),
             }
+
+

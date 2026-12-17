@@ -53,12 +53,14 @@ JOB_CREDIT_COSTS: dict[str, int] = {
     "lyrics": 3,
     "songscription": 4,
     "retranscribe": 2,
+    "compose_lyrics": 1,
+    "compose_song": 4,
 }
 
 # P1-02: Duration-based credit scaling (every 4 minutes = +1x tier)
 CREDIT_DURATION_UNIT_SEC = 240.0
 MAX_DURATION_TIER = 10
-DURATION_SCALED_KINDS = frozenset({"transcribe", "generate", "score", "songscription"})
+DURATION_SCALED_KINDS = frozenset({"transcribe", "generate", "score", "songscription", "compose_song"})
 VND_PER_USD = 25_500.0
 
 # Estimated compute cost per second in USD (Modal NVIDIA L4 ~$0.80/hr = $0.000222/sec)

@@ -287,3 +287,73 @@ def modal_generate_score(
         on_wait=on_wait,
     )
 
+
+def modal_generate_lyrics(
+    *,
+    topic: str,
+    language: str = "vi",
+    line_count: int = 12,
+    genre: str = "ballad",
+    mood: str = "emotional",
+    vocal_style: str = "female_warm",
+    instrumental: bool = False,
+    duration_sec: int = 90,
+    model_id: str | None = None,
+    should_stop: Callable[[], bool] | None = None,
+    on_wait: Callable[[float], None] | None = None,
+) -> dict[str, Any]:
+    _load_backend_dotenv()
+    resolved_model = (
+        (model_id or os.environ.get("LYRICS_GEN_MODEL", "")).strip() or "Qwen/Qwen3-8B"
+    )
+    return _invoke_modal(
+        _lyrics_worker().generate_lyrics,
+        {
+            "topic": topic,
+            "language": language,
+            "line_count": int(line_count),
+            "genre": genre,
+            "mood": mood,
+            "vocal_style": vocal_style,
+            "instrumental": bool(instrumental),
+            "duration_sec": int(duration_sec),
+            "model_id": resolved_model,
+        },
+        should_stop=should_stop,
+        on_wait=on_wait,
+    )
+
+
+def modal_generate_song(
+    *,
+    caption: str,
+    lyrics: str,
+    duration_sec: float = 90.0,
+    vocal_language: str = "vi",
+    bpm: int | None = None,
+    keyscale: str = "",
+    instrumental: bool = False,
+    seed: int = -1,
+    inference_steps: int = 8,
+    audio_format: str = "mp3",
+    should_stop: Callable[[], bool] | None = None,
+    on_wait: Callable[[float], None] | None = None,
+) -> dict[str, Any]:
+    return _invoke_modal(
+        _lyrics_worker().generate_song,
+        {
+            "caption": caption,
+            "lyrics": lyrics,
+            "duration_sec": float(duration_sec),
+            "vocal_language": vocal_language,
+            "bpm": bpm,
+            "keyscale": keyscale,
+            "instrumental": bool(instrumental),
+            "seed": int(seed),
+            "inference_steps": int(inference_steps),
+            "audio_format": audio_format,
+        },
+        should_stop=should_stop,
+        on_wait=on_wait,
+    )
+

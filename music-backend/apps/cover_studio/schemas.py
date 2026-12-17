@@ -205,3 +205,71 @@ class ExplorePublishIn(BaseModel):
     genre: str = "other"
     allow_clone: bool = True
 
+
+class ComposeLyricsIn(BaseModel):
+    topic: str = Field(min_length=1, max_length=1000)
+    language: str = "vi"
+    line_count: int = Field(default=12, ge=4, le=48)
+    genre: str = "ballad"
+    mood: str = "emotional"
+    vocal_style: str = "female_warm"
+    instrumental: bool = False
+    duration_sec: int = Field(default=90, ge=15, le=300)
+    composition_id: str | None = None
+
+
+class CompositionCreateIn(BaseModel):
+    title: str = Field(default="", max_length=140)
+    topic: str = Field(default="", max_length=1000)
+    language: str = "vi"
+    line_count: int = Field(default=12, ge=0, le=64)
+    genre: str = "ballad"
+    mood: str = "emotional"
+    vocal_style: str = "female_warm"
+    instrumental: bool = False
+    duration_sec: int = Field(default=90, ge=15, le=300)
+    bpm: int = Field(default=90, ge=50, le=200)
+    key_label: str = "C major"
+    chords: list[str] = Field(default_factory=list)
+    style_tags: str = Field(default="", max_length=600)
+    lyrics_text: str = Field(default="", max_length=8000)
+
+
+class CompositionPatchIn(BaseModel):
+    title: str | None = None
+    topic: str | None = None
+    language: str | None = None
+    genre: str | None = None
+    mood: str | None = None
+    vocal_style: str | None = None
+    instrumental: bool | None = None
+    duration_sec: int | None = Field(default=None, ge=15, le=300)
+    bpm: int | None = Field(default=None, ge=50, le=200)
+    key_label: str | None = None
+    chords: list[str] | None = None
+    style_tags: str | None = None
+    lyrics_text: str | None = None
+
+
+class CompositionGenerateIn(BaseModel):
+    title: str | None = None
+    lyrics_text: str | None = None
+    style_tags: str | None = None
+    language: str | None = None
+    genre: str | None = None
+    mood: str | None = None
+    vocal_style: str | None = None
+    instrumental: bool | None = None
+    duration_sec: int | None = Field(default=None, ge=15, le=300)
+    bpm: int | None = Field(default=None, ge=50, le=200)
+    key_label: str | None = None
+    chords: list[str] | None = None
+    seed: int = -1
+    inference_steps: int = Field(default=8, ge=4, le=32)
+
+
+class CompositionSendStudioIn(BaseModel):
+    auto_transcribe: bool = True
+    force_new: bool = False
+
+
