@@ -230,7 +230,7 @@ export function ComposeScreen({
       return;
     }
     setWritingLyrics(true);
-    setLyricsStatusMsg("Đang gửi yêu cầu viết lời lên GPU Qwen 3…");
+    setLyricsStatusMsg("Đang viết lời bài hát…");
     setLyricsJobId(null);
     setErrorMsg("");
     setOkMsg("");
@@ -261,7 +261,6 @@ export function ComposeScreen({
             const latest = await composeApi.get(finalComp.id);
             finalComp = latest;
             if (latest.job?.id) setLyricsJobId(latest.job.id);
-            if (latest.job?.message) setLyricsStatusMsg(latest.job.message);
             if (latest.state !== "writing_lyrics") break;
           } catch {
             // Transient poll error — keep retrying until deadline
@@ -271,17 +270,17 @@ export function ComposeScreen({
 
       if (!mountedRef.current) return;
       if (finalComp.state === "error") {
-        setErrorMsg(finalComp.error || "Không thể viết lời bài hát bằng Qwen 3 (đã hoàn lại 1 credit).");
+        setErrorMsg(finalComp.error || "Không thể viết lời bài hát (đã hoàn lại 1 credit).");
       } else if (finalComp.state === "cancelled") {
         setOkMsg("Đã hủy tác vụ viết lời và hoàn lại 1 credit.");
       } else if (finalComp.state === "writing_lyrics") {
-        setOkMsg("Qwen 3 vẫn đang xử lý ở nền — kết quả sẽ tự hiển thị trong danh sách tác phẩm khi hoàn tất.");
+        setOkMsg("Tác phẩm vẫn đang được xử lý — kết quả sẽ tự hiển thị trong danh sách khi hoàn tất.");
       } else {
         hydrateFromItem(finalComp);
         setOkMsg(
           instrumental
-            ? "Đã tạo ý tưởng hòa âm & bộ thẻ phong cách bằng Qwen 3."
-            : `Đã tạo lời bài hát gồm đúng ${finalComp.line_count} câu bằng Qwen 3! Bạn có thể chỉnh sửa tự do trước khi sinh nhạc.`,
+            ? "Đã tạo ý tưởng hòa âm & bộ thẻ phong cách."
+            : `Đã tạo lời bài hát gồm đúng ${finalComp.line_count} câu! Bạn có thể chỉnh sửa tự do trước khi sinh nhạc.`,
         );
       }
       await Promise.all([
@@ -351,7 +350,7 @@ export function ComposeScreen({
       });
       setActiveId(res.composition.id);
       setOkMsg(
-        `Đã gửi yêu cầu sinh bản nhạc ${formatDurationBadge(durationSec)} lên GPU ACE-Step 1.5. Tiến trình hiển thị trực tiếp bên phải!`,
+        `Đã gửi yêu cầu sinh bản nhạc ${formatDurationBadge(durationSec)}. Tiến trình hiển thị trực tiếp bên phải!`,
       );
       await Promise.all([
         qc.invalidateQueries({ queryKey: ["compositions"] }),
@@ -445,17 +444,9 @@ export function ComposeScreen({
           <h1>
             Sáng tác AI — <em>Lời bài hát &amp; Giai điệu</em>
           </h1>
-          <p>
-            Viết lời đúng số câu, đúng ngôn ngữ bằng <strong>Qwen 3</strong> (Apache 2.0) và tự sinh bản nhạc,
-            giai điệu, giọng hát đúng thời lượng bằng <strong>ACE-Step 1.5</strong> (MIT) — liên kết trực tiếp với{" "}
-            <strong>Đàn Piano 88 phím</strong> &amp; <strong>Phòng thu Studio</strong>.
-          </p>
+          <p>Tạo lời bài hát và giai điệu từ ý tưởng của bạn.</p>
         </div>
         <div className="cmp-header-meta">
-          <span className="cmp-model-pill">
-            <span className="cmp-model-dot" aria-hidden="true" />
-            Qwen 3 + ACE-Step 1.5 · Modal L4
-          </span>
           {creditsBalance != null && (
             <span className="cmp-credit-pill">{creditsBalance} credit khả dụng</span>
           )}
@@ -470,8 +461,8 @@ export function ComposeScreen({
       {!authUser && (
         <div className="cmp-auth-banner" role="region" aria-label="Đăng nhập để sáng tác AI">
           <div>
-            <strong>Đăng nhập để sử dụng GPU sáng tác bài hát</strong>
-            <span>Tài khoản mới nhận sẵn 50 credit miễn phí để viết lời bằng Qwen 3 và sinh nhạc bằng ACE-Step 1.5.</span>
+            <strong>Đăng nhập để sáng tác bài hát</strong>
+            <span>Tài khoản mới nhận sẵn 50 credit miễn phí để bắt đầu sáng tác.</span>
           </div>
           <button type="button" className="cmp-btn-primary" onClick={onAuth}>
             Đăng nhập ngay
@@ -500,21 +491,18 @@ export function ComposeScreen({
       <div className="cmp-workspace">
         {/* LEFT COLUMN: 2-Step AI Song Creation Controls */}
         <div className="cmp-col">
-          {/* STEP 1: Lyrics Writer */}
+          {/* STEP 1: Idea and lyrics */}
           <section className="cmp-card" aria-label="Bước 1: Chủ đề và viết lời AI">
             <div className="cmp-card-head">
               <div>
-                <span className="cmp-step-tag">Bước 1 · Qwen 3</span>
-                <h2>Ý tưởng &amp; Viết lời bài hát theo yêu cầu</h2>
-                <p>Nhập chủ đề, ngôn ngữ và số câu chính xác — AI sẽ chia bố cục Verse / Chorus tự nhiên.</p>
+                <span className="cmp-step-tag">1 · Ý tưởng</span>
+                <h2>Bắt đầu từ một ý tưởng</h2>
+                <p>Mô tả câu chuyện hoặc cảm xúc bạn muốn gửi gắm.</p>
               </div>
             </div>
 
             <div className="cmp-field">
-              <div className="cmp-label-row">
-                <label htmlFor="cmp-topic">Chủ đề / Câu chuyện bài hát</label>
-                <span className="cmp-label-hint">Gợi ý nhanh bên dưới</span>
-              </div>
+              <label className="cmp-label-row" htmlFor="cmp-topic">Ý tưởng bài hát</label>
               <textarea
                 id="cmp-topic"
                 className="cmp-textarea"
@@ -538,7 +526,9 @@ export function ComposeScreen({
               )}
             </div>
 
-            <div className="cmp-grid-3">
+              <details className="cmp-advanced">
+                <summary>Tùy chỉnh lời và phong cách</summary>
+              <div className="cmp-grid-3">
               <div className="cmp-field">
                 <label className="cmp-label-row" htmlFor="cmp-lang">Ngôn ngữ lời</label>
                 <select
@@ -657,14 +647,14 @@ export function ComposeScreen({
               </div>
             )}
 
+              </details>
+
             <div className="cmp-actions-row">
               <span className="cmp-label-hint">
                 {writingLyrics && lyricsStatusMsg ? (
                   <strong>{lyricsStatusMsg}</strong>
                 ) : (
-                  <>
-                    Chi phí viết lời: <strong>{baseLyricsCredit} credit</strong> (Qwen 3 · tự động hoàn nếu lỗi)
-                  </>
+                  <>Chi phí viết lời: <strong>{baseLyricsCredit} credit</strong></>
                 )}
               </span>
               <div className="cmp-header-meta">
@@ -685,7 +675,7 @@ export function ComposeScreen({
                   onClick={() => void handleGenerateLyrics()}
                 >
                   {writingLyrics
-                    ? "Qwen 3 đang sáng tác lời…"
+                    ? "AI đang sáng tác lời…"
                     : instrumental
                       ? "Tạo ý tưởng hòa âm bằng AI"
                       : `Viết ${lineCount} câu lời bằng AI (${baseLyricsCredit} credit)`}
@@ -694,13 +684,13 @@ export function ComposeScreen({
             </div>
           </section>
 
-          {/* STEP 2: Lyrics Editor + Duration / Melody Controls -> ACE-Step 1.5 */}
+          {/* STEP 2: Lyrics and music */}
           <section className="cmp-card" aria-label="Bước 2: Chỉnh lời và sinh bản nhạc">
             <div className="cmp-card-head">
               <div>
-                <span className="cmp-step-tag">Bước 2 · ACE-Step 1.5</span>
-                <h2>Tinh chỉnh Lời, Thời lượng &amp; Sinh Bản nhạc</h2>
-                <p>Chỉnh sửa từng câu chữ, chọn thời lượng chính xác (15s – 5 phút), BPM &amp; giọng rồi bấm sinh nhạc.</p>
+                <span className="cmp-step-tag">2 · Hoàn thiện</span>
+                <h2>Lời bài hát và giai điệu</h2>
+                <p>Chỉnh lời nếu muốn, rồi chọn thời lượng để tạo bài hát.</p>
               </div>
             </div>
 
@@ -728,6 +718,8 @@ export function ComposeScreen({
                     Hiện có: {actualLineCount} câu{actualLineCount === lineCount ? " ✓" : ` / mục tiêu ${lineCount}`}
                   </span>
                 </div>
+                <details className="cmp-advanced cmp-section-tools">
+                  <summary>Chèn nhãn phân đoạn (Verse, Chorus…)</summary>
                 <div className="cmp-chips">
                   {SECTION_TAGS.map(tag => (
                     <button
@@ -740,6 +732,7 @@ export function ComposeScreen({
                     </button>
                   ))}
                 </div>
+                </details>
                 <textarea
                   ref={lyricsTextareaRef}
                   id="cmp-lyrics"
@@ -753,21 +746,8 @@ export function ComposeScreen({
 
             <div className="cmp-field">
               <div className="cmp-label-row">
-                <label htmlFor="cmp-duration">Thời lượng bản nhạc mong muốn</label>
+                <span>Thời lượng bản nhạc</span>
                 <span className="cmp-label-hint">15 giây – 5 phút (300s)</span>
-              </div>
-              <div className="cmp-slider-row">
-                <input
-                  id="cmp-duration"
-                  className="cmp-range"
-                  type="range"
-                  min={15}
-                  max={300}
-                  step={5}
-                  value={durationSec}
-                  onChange={e => setDurationSec(Number(e.target.value))}
-                />
-                <span className="cmp-range-value">{formatDurationBadge(durationSec)}</span>
               </div>
               <div className="cmp-chips">
                 {DURATION_PRESETS.map(sec => (
@@ -783,6 +763,8 @@ export function ComposeScreen({
               </div>
             </div>
 
+            <details className="cmp-advanced">
+              <summary>Tùy chỉnh nhịp, giọng và nhạc cụ</summary>
             <div className="cmp-grid-3">
               <div className="cmp-field">
                 <div className="cmp-label-row">
@@ -832,7 +814,7 @@ export function ComposeScreen({
 
             <div className="cmp-field">
               <div className="cmp-label-row">
-                <label htmlFor="cmp-style-tags">Mô tả nhạc cụ &amp; phong cách (cho ACE-Step 1.5)</label>
+                <label htmlFor="cmp-style-tags">Mô tả nhạc cụ &amp; phong cách</label>
                 <span className="cmp-label-hint">Tiếng Anh cho độ chính xác cao nhất</span>
               </div>
               <input
@@ -844,6 +826,7 @@ export function ComposeScreen({
                 onChange={e => setStyleTags(e.target.value)}
               />
             </div>
+            </details>
 
             <div className="cmp-actions-row">
               <span className="cmp-label-hint">
@@ -856,7 +839,7 @@ export function ComposeScreen({
                 onClick={() => void handleGenerateSong()}
               >
                 {startingSong
-                  ? "Đang gửi lên GPU…"
+                  ? "Đang gửi yêu cầu…"
                   : `Sinh bản nhạc & Giai điệu (${estSongCredits} credit)`}
               </button>
             </div>
