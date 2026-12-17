@@ -20,6 +20,7 @@ function formatSeconds(sec: number | null | undefined): string {
 }
 
 function statusMeta(state: CompositionItem["state"]): { label: string; tone: string } {
+  if (state === "writing_lyrics") return { label: "Qwen 3 đang viết lời…", tone: "running" };
   if (state === "queued") return { label: "Đang xếp hàng GPU", tone: "running" };
   if (state === "running") return { label: "AI đang sáng tác…", tone: "running" };
   if (state === "done") return { label: "Sẵn sàng nghe & tập đàn", tone: "done" };
@@ -76,7 +77,7 @@ export function CompositionPlayerCard({
   }
 
   const badge = statusMeta(item.state);
-  const isBusy = item.state === "queued" || item.state === "running";
+  const isBusy = item.state === "queued" || item.state === "running" || item.state === "writing_lyrics";
   const pct =
     item.job?.progress != null ? Math.max(5, Math.min(100, Math.round(item.job.progress * 100))) : isBusy ? 18 : 0;
   const linkedProj = item.linked_project;

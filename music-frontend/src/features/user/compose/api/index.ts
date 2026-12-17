@@ -17,6 +17,7 @@ export type CompositionSection = {
 
 export type CompositionJobInfo = {
   id: string;
+  kind?: "compose_song" | "compose_lyrics" | string;
   state: "queued" | "running" | "done" | "error" | "cancelled";
   progress: number | null;
   message: string;
@@ -62,7 +63,7 @@ export type CompositionItem = {
   seed: number;
   lyrics_model: string;
   music_model: string;
-  state: "draft" | "queued" | "running" | "done" | "error" | "cancelled";
+  state: "draft" | "writing_lyrics" | "queued" | "running" | "done" | "error" | "cancelled";
   error: string | null;
   linked_project_id: string;
   linked_songscription_id: string;
@@ -233,7 +234,12 @@ export const composeApi = {
     studioRequest<CompositionItem>(`/api/compositions/${encodeURIComponent(cid)}`),
 
   generateLyrics: (body: ComposeLyricsInput) =>
-    studioRequest<{ composition: CompositionItem; lyrics_result: Record<string, unknown> }>(
+    studioRequest<{
+      pending?: boolean;
+      job?: string;
+      composition: CompositionItem;
+      lyrics_result?: Record<string, unknown>;
+    }>(
       "/api/compositions/lyrics",
       studioJson("POST", body),
     ),

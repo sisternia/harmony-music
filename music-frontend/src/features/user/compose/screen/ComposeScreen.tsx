@@ -77,7 +77,9 @@ export function ComposeScreen({
     queryKey: ["compositions", authUser?.user_id ?? "guest"],
     queryFn: composeApi.list,
     refetchInterval: q =>
-      q.state.data?.some(c => c.state === "queued" || c.state === "running") ? 2500 : false,
+      q.state.data?.some(c => c.state === "queued" || c.state === "running" || c.state === "writing_lyrics")
+        ? 2500
+        : false,
   });
 
   const presets = presetsQuery.data;
@@ -110,6 +112,15 @@ export function ComposeScreen({
 
   // Action states
   const [writingLyrics, setWritingLyrics] = useState(false);
+  const [lyricsStatusMsg, setLyricsStatusMsg] = useState("");
+  const [lyricsJobId, setLyricsJobId] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const [startingSong, setStartingSong] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [bridgingStudio, setBridgingStudio] = useState(false);
@@ -219,6 +230,8 @@ export function ComposeScreen({
       return;
     }
     setWritingLyrics(true);
+    setLyricsStatusMsg("Đang gửi yêu cầu viết lời lên GPU Qwen 3…");
+    setLyricsJobId(null);
     setErrorMsg("");
     setOkMsg("");
     try {
@@ -233,20 +246,58 @@ export function ComposeScreen({
         duration_sec: durationSec,
         composition_id: activeId,
       });
-      hydrateFromItem(res.composition);
-      setOkMsg(
-        instrumental
-          ? "Đã tạo ý tưởng hòa âm & bộ thẻ phong cách bằng Qwen 3."
-          : `Đã tạo lời bài hát gồm đúng ${res.composition.line_count} câu bằng Qwen 3! Bạn có thể chỉnh sửa tự do trước khi sinh nhạc.`,
-      );
+      setActiveId(res.composition.id);
+      if (res.job) setLyricsJobId(res.job);
+      void qc.invalidateQueries({ queryKey: ["compositions"] });
+      void qc.invalidateQueries({ queryKey: ["usage-me"] });
+
+      let finalComp = res.composition;
+      if (res.pending || finalComp.state === "writing_lyrics") {
+        const deadline = Date.now() + 8 * 60 * 1000;
+        while (mountedRef.current && Date.now() < deadline) {
+          await new Promise(resolve => window.setTimeout(resolve, 2000));
+          if (!mountedRef.current) return;
+          try {
+            const latest = await composeApi.get(finalComp.id);
+            finalComp = latest;
+            if (latest.job?.id) setLyricsJobId(latest.job.id);
+            if (latest.job?.message) setLyricsStatusMsg(latest.job.message);
+            if (latest.state !== "writing_lyrics") break;
+          } catch {
+            // Transient poll error — keep retrying until deadline
+          }
+        }
+      }
+
+      if (!mountedRef.current) return;
+      if (finalComp.state === "error") {
+        setErrorMsg(finalComp.error || "Không thể viết lời bài hát bằng Qwen 3 (đã hoàn lại 1 credit).");
+      } else if (finalComp.state === "cancelled") {
+        setOkMsg("Đã hủy tác vụ viết lời và hoàn lại 1 credit.");
+      } else if (finalComp.state === "writing_lyrics") {
+        setOkMsg("Qwen 3 vẫn đang xử lý ở nền — kết quả sẽ tự hiển thị trong danh sách tác phẩm khi hoàn tất.");
+      } else {
+        hydrateFromItem(finalComp);
+        setOkMsg(
+          instrumental
+            ? "Đã tạo ý tưởng hòa âm & bộ thẻ phong cách bằng Qwen 3."
+            : `Đã tạo lời bài hát gồm đúng ${finalComp.line_count} câu bằng Qwen 3! Bạn có thể chỉnh sửa tự do trước khi sinh nhạc.`,
+        );
+      }
       await Promise.all([
         qc.invalidateQueries({ queryKey: ["compositions"] }),
         qc.invalidateQueries({ queryKey: ["usage-me"] }),
       ]);
     } catch (reason) {
-      setErrorMsg(reason instanceof Error ? reason.message : "Không thể viết lời bài hát lúc này.");
+      if (mountedRef.current) {
+        setErrorMsg(reason instanceof Error ? reason.message : "Không thể viết lời bài hát lúc này.");
+      }
     } finally {
-      setWritingLyrics(false);
+      if (mountedRef.current) {
+        setWritingLyrics(false);
+        setLyricsStatusMsg("");
+        setLyricsJobId(null);
+      }
     }
   };
 
@@ -608,20 +659,38 @@ export function ComposeScreen({
 
             <div className="cmp-actions-row">
               <span className="cmp-label-hint">
-                Chi phí viết lời: <strong>{baseLyricsCredit} credit</strong> (Qwen 3 · tự động hoàn nếu lỗi)
+                {writingLyrics && lyricsStatusMsg ? (
+                  <strong>{lyricsStatusMsg}</strong>
+                ) : (
+                  <>
+                    Chi phí viết lời: <strong>{baseLyricsCredit} credit</strong> (Qwen 3 · tự động hoàn nếu lỗi)
+                  </>
+                )}
               </span>
-              <button
-                type="button"
-                className="cmp-btn-primary"
-                disabled={writingLyrics || !topic.trim()}
-                onClick={() => void handleGenerateLyrics()}
-              >
-                {writingLyrics
-                  ? "Qwen 3 đang sáng tác lời…"
-                  : instrumental
-                    ? "Tạo ý tưởng hòa âm bằng AI"
-                    : `Viết ${lineCount} câu lời bằng AI (${baseLyricsCredit} credit)`}
-              </button>
+              <div className="cmp-header-meta">
+                {writingLyrics && lyricsJobId && (
+                  <button
+                    type="button"
+                    className="cmp-btn-danger"
+                    disabled={cancelling}
+                    onClick={() => void handleCancelJob(lyricsJobId)}
+                  >
+                    {cancelling ? "Đang hủy…" : "Hủy"}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="cmp-btn-primary"
+                  disabled={writingLyrics || !topic.trim()}
+                  onClick={() => void handleGenerateLyrics()}
+                >
+                  {writingLyrics
+                    ? "Qwen 3 đang sáng tác lời…"
+                    : instrumental
+                      ? "Tạo ý tưởng hòa âm bằng AI"
+                      : `Viết ${lineCount} câu lời bằng AI (${baseLyricsCredit} credit)`}
+                </button>
+              </div>
             </div>
           </section>
 
@@ -825,7 +894,8 @@ export function ComposeScreen({
               <div className="cmp-list">
                 {compositions.map(item => {
                   const isSel = selectedItem?.id === item.id;
-                  const isBusy = item.state === "queued" || item.state === "running";
+                  const isBusy =
+                    item.state === "queued" || item.state === "running" || item.state === "writing_lyrics";
                   return (
                     <div
                       key={item.id}
@@ -854,13 +924,15 @@ export function ComposeScreen({
                                     : "draft"
                             }`}
                           >
-                            {isBusy
-                              ? "Đang sinh…"
-                              : item.state === "done"
-                                ? "Hoàn tất"
-                                : item.state === "error"
-                                  ? "Lỗi"
-                                  : "Bản nháp"}
+                            {item.state === "writing_lyrics"
+                              ? "Đang viết lời…"
+                              : isBusy
+                                ? "Đang sinh…"
+                                : item.state === "done"
+                                  ? "Hoàn tất"
+                                  : item.state === "error"
+                                    ? "Lỗi"
+                                    : "Bản nháp"}
                           </span>
                         </div>
                         <div className="cmp-item-meta">
