@@ -20,8 +20,8 @@ function formatSeconds(sec: number | null | undefined): string {
 }
 
 function statusMeta(state: CompositionItem["state"]): { label: string; tone: string } {
-  if (state === "writing_lyrics") return { label: "Qwen 3 đang viết lời…", tone: "running" };
-  if (state === "queued") return { label: "Đang xếp hàng GPU", tone: "running" };
+  if (state === "writing_lyrics") return { label: "AI đang viết lời…", tone: "running" };
+  if (state === "queued") return { label: "Đang chuẩn bị sáng tác…", tone: "running" };
   if (state === "running") return { label: "AI đang sáng tác…", tone: "running" };
   if (state === "done") return { label: "Sẵn sàng nghe & tập đàn", tone: "done" };
   if (state === "error") return { label: "Có lỗi", tone: "error" };
@@ -67,8 +67,8 @@ export function CompositionPlayerCard({
         <div className="cmp-empty-player">
           <strong>Chưa chọn tác phẩm nào</strong>
           <p>
-            Nhập chủ đề ở Bước 1 để <b>Qwen 3</b> viết lời theo đúng số câu bạn muốn, sau đó bấm{" "}
-            <b>Sinh bản nhạc &amp; Giai điệu</b> với <b>ACE-Step 1.5</b>. Bản nhạc hoàn tất có thể
+            Nhập chủ đề ở Bước 1 để AI viết lời theo đúng số câu bạn muốn, sau đó bấm{" "}
+            <b>Sinh bản nhạc &amp; Giai điệu</b>. Bản nhạc hoàn tất có thể
             mở thẳng sang <b>Đàn Piano 88 phím</b> và <b>Phòng thu Studio</b>.
           </p>
         </div>
@@ -109,7 +109,6 @@ export function CompositionPlayerCard({
             {item.instrumental
               ? "Nhạc không lời"
               : `${item.line_count} câu lời · Ngôn ngữ: ${item.language.toUpperCase()}`}
-            {item.music_model ? ` · ${item.music_model}` : ""}
           </p>
         </div>
         <span className={`cmp-status-badge tone-${badge.tone}`}>{badge.label}</span>
@@ -129,7 +128,7 @@ export function CompositionPlayerCard({
       {isBusy && (
         <div className="cmp-progress-box" role="status">
           <div className="cmp-progress-top">
-            <span>{item.job?.message || "Đang xử lý trên Modal GPU L4…"}</span>
+            <span>Đang xử lý tác phẩm…</span>
             <span>{pct}%</span>
           </div>
           <div className="cmp-progress-track">
