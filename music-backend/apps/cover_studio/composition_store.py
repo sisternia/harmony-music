@@ -293,12 +293,12 @@ class CompositionStore:
             shutil.rmtree(d, ignore_errors=True)
 
     def recover(self, *, active_ids: set[str] | None = None) -> None:
-        """Mark interrupted queued/running compositions as error on cold boot."""
+        """Mark interrupted queued/running/writing_lyrics compositions as error on cold boot."""
         active = active_ids or set()
         now = _utc_now()
         with self._lock, self.db.connect() as conn:
             rows = conn.execute(
-                "SELECT id FROM compositions WHERE state IN ('queued', 'running')"
+                "SELECT id FROM compositions WHERE state IN ('queued', 'running', 'writing_lyrics')"
             ).fetchall()
             for r in rows:
                 cid = str(r["id"])
@@ -306,6 +306,6 @@ class CompositionStore:
                     continue
                 conn.execute(
                     "UPDATE compositions SET state = 'error', error = ?, updated_at = ? WHERE id = ?",
-                    ("Máy chủ khởi động lại khi đang sinh nhạc. Vui lòng bấm Sinh lại.", now, cid),
+                    ("Máy chủ khởi động lại khi đang xử lý tác phẩm. Vui lòng thử lại.", now, cid),
                 )
 

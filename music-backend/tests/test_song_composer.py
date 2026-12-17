@@ -298,6 +298,94 @@ class SongComposerTests(unittest.TestCase):
             self.assertEqual(client.delete(f"/api/compositions/{cid}", headers=hdr_alice).status_code, 204)
             self.assertEqual(client.get(f"/api/compositions/{cid}", headers=hdr_alice).status_code, 404)
 
+    def test_async_modal_lyrics_job_and_symusic_free_import(self):
+        import builtins
+        import importlib
+        import sys
+
+        # Verify song_composer can be imported inside Modal lyrics_image where symusic is not installed
+        real_import = builtins.__import__
+
+        def _block_symusic(name, *args, **kwargs):
+            if name == "symusic" or name.startswith("symusic."):
+                raise ModuleNotFoundError("No module named 'symusic'")
+            return real_import(name, *args, **kwargs)
+
+        saved_mod = sys.modules.pop("cover_studio.song_composer", None)
+        try:
+            with patch.object(builtins, "__import__", side_effect=_block_symusic):
+                mod = importlib.import_module("cover_studio.song_composer")
+                msgs = mod.build_lyricist_messages(topic="Sakura", language="ja", line_count=8)
+                self.assertEqual(len(msgs), 2)
+        finally:
+            if saved_mod is not None:
+                sys.modules["cover_studio.song_composer"] = saved_mod
+
+        # Verify async Modal compose_lyrics job runs non-blocking & returns exact lyrics
+        secret = "song-composer-async-test-secret-32chars"
+        env_patch = {
+            "SECRET_KEY": secret,
+            "COVER_STUDIO_REQUIRE_AUTH": "true",
+            "USE_MODAL_GPU": "true",
+            "LYRICS_LLM_PROVIDER": "modal",
+            "STORAGE_BACKEND": "local",
+        }
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, env_patch, clear=False):
+            root = Path(tmp)
+            app, client, _ = self._build_client(root, secret=secret)
+            with client:
+                tok = _make_jwt(303, "writer@harmony.test", "USER", secret)
+                hdr = {"Authorization": f"Bearer {tok}"}
+
+                def _fake_modal_lyrics(**kwargs):
+                    return generate_offline_draft_lyrics(
+                        topic=kwargs["topic"],
+                        language=kwargs["language"],
+                        line_count=kwargs["line_count"],
+                        genre=kwargs["genre"],
+                        mood=kwargs["mood"],
+                        vocal_style=kwargs["vocal_style"],
+                        instrumental=kwargs["instrumental"],
+                    )
+
+                with (
+                    patch("cover_studio.routers.compositions.is_modal_enabled", return_value=True),
+                    patch("cover_studio.modal_client.is_modal_enabled", return_value=True),
+                    patch("cover_studio.modal_client.modal_generate_lyrics", side_effect=_fake_modal_lyrics),
+                ):
+                    r = client.post(
+                        "/api/compositions/lyrics",
+                        headers=hdr,
+                        json={
+                            "topic": "Hoa anh đào tháng tư",
+                            "language": "ja",
+                            "line_count": 16,
+                            "genre": "anime",
+                            "mood": "emotional",
+                            "vocal_style": "female_warm",
+                            "instrumental": False,
+                            "duration_sec": 120,
+                        },
+                    )
+                    self.assertEqual(r.status_code, 200, r.text)
+                    body = r.json()
+                    self.assertTrue(body["pending"])
+                    cid = body["composition"]["id"]
+
+                    deadline = time.monotonic() + 10.0
+                    final_comp = None
+                    while time.monotonic() < deadline:
+                        cur = client.get(f"/api/compositions/{cid}", headers=hdr).json()
+                        if cur["state"] != "writing_lyrics":
+                            final_comp = cur
+                            break
+                        time.sleep(0.05)
+
+                self.assertIsNotNone(final_comp)
+                self.assertEqual(final_comp["state"], "draft", final_comp)
+                self.assertEqual(final_comp["line_count"], 16)
+                self.assertEqual(count_lyric_lines(final_comp["lyrics_text"]), 16)
+
 
 if __name__ == "__main__":
     unittest.main()

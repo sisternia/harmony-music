@@ -12,8 +12,6 @@ import re
 from pathlib import Path
 from typing import Any
 
-from symusic import Note, Pedal, Score, Tempo, TimeSignature, Track
-
 # ---------------------------------------------------------------------------
 # Presets & Constants
 # ---------------------------------------------------------------------------
@@ -686,6 +684,8 @@ def build_composition_piano_midi(
 ) -> dict[str, Any]:
     """Synthesize an expressive, playable two-hand Piano Guide MIDI matching the song's
     exact BPM, key, chord progression, and duration so users can practice immediately on Piano."""
+    from symusic import Note, Pedal, Score, Tempo, TimeSignature, Track
+
     eff_bpm = max(50, min(200, int(bpm or 90)))
     beat = 60.0 / float(eff_bpm)
     bar_sec = beat * 4.0

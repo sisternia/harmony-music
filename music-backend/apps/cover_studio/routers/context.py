@@ -144,7 +144,7 @@ class AppContext:
                 active_sids.add(j.takes[0])
             elif j.kind == "style" and j.takes:
                 active_style_ids.add(j.takes[0])
-            elif j.kind == "compose_song" and j.takes:
+            elif j.kind in ("compose_song", "compose_lyrics") and j.takes:
                 active_comp_ids.add(j.takes[0])
 
         for p in projects(self.root, metadata_store=self.metadata):
@@ -254,6 +254,57 @@ class AppContext:
     def _handle_job(self, job: Job) -> None:
         def progress(value: float | None, message: str) -> None:
             job.sync_progress(value, message)
+
+        if job.kind == "compose_lyrics":
+            from ..modal_client import ModalConfigurationError, is_modal_enabled, modal_generate_lyrics
+
+            cid = job.takes[0]
+            comp = self.compositions.update(cid, state="writing_lyrics", error=None)
+            progress(0.08, "Đang kết nối GPU đám mây Qwen 3…")
+            job.add_log(f"Bắt đầu viết {comp['line_count']} câu lời bằng Qwen 3 ({comp['language']}).")
+            if not is_modal_enabled():
+                raise ModalConfigurationError(
+                    "Tính năng viết lời AI (Qwen 3) cần bật Modal GPU (USE_MODAL_GPU=true và MODAL_TOKEN_ID/SECRET)."
+                )
+
+            def _on_lyrics_wait(elapsed: float) -> None:
+                if elapsed < 25:
+                    progress(0.22, f"Đang khởi động GPU Qwen 3 ({int(elapsed)}s)…")
+                elif elapsed < 90:
+                    progress(0.55, f"Đang tải/chạy Qwen 3 để sáng tác lời ({int(elapsed)}s)…")
+                else:
+                    progress(0.82, f"Qwen 3 đang hoàn thiện bố cục & số câu ({int(elapsed)}s)…")
+
+            lyrics_res = modal_generate_lyrics(
+                topic=comp.get("topic") or comp.get("title") or "Giai điệu bình yên",
+                language=str(comp.get("language") or "vi"),
+                line_count=int(comp.get("line_count") or 12),
+                genre=str(comp.get("genre") or "ballad"),
+                mood=str(comp.get("mood") or "emotional"),
+                vocal_style=str(comp.get("vocal_style") or "female_warm"),
+                instrumental=bool(comp.get("instrumental")),
+                duration_sec=int(comp.get("duration_sec") or 90),
+                should_stop=job._stop.is_set,
+                on_wait=_on_lyrics_wait,
+            )
+            next_state = "done" if comp.get("has_audio") else "draft"
+            self.compositions.update(
+                cid,
+                state=next_state,
+                error=None,
+                title=str(lyrics_res.get("title") or comp["title"]),
+                line_count=int(lyrics_res.get("line_count", 0)),
+                bpm=int(lyrics_res.get("bpm") or comp.get("bpm") or 90),
+                key_label=str(lyrics_res.get("key_label") or comp.get("key_label") or "C major"),
+                chords=list(lyrics_res.get("chords") or comp.get("chords") or []),
+                style_tags=str(lyrics_res.get("style_tags") or comp.get("style_tags") or ""),
+                lyrics_text=str(lyrics_res.get("lyrics_text") or ""),
+                sections=list(lyrics_res.get("sections") or []),
+                lyrics_model=str(lyrics_res.get("model_id") or "Qwen/Qwen3-8B"),
+            )
+            progress(1.0, "Hoàn tất viết lời bài hát!")
+            job.add_log(f"Hoàn tất viết {lyrics_res.get('line_count', 0)} câu lời bằng Qwen 3.")
+            return
 
         if job.kind == "compose_song":
             from ..modal_client import ModalConfigurationError, is_modal_enabled, modal_generate_song
@@ -452,12 +503,12 @@ class AppContext:
             )
         except Exception:
             job_log.exception("Failed to evaluate observability monitor for job %s", job.id)
-        if job.kind == "compose_song":
+        if job.kind in ("compose_song", "compose_lyrics"):
             try:
                 comp = self.compositions.get(job.takes[0])
             except KeyError:
                 return
-            if comp.get("state") in ("queued", "running"):
+            if comp.get("state") in ("queued", "running", "writing_lyrics"):
                 state = "cancelled" if job.state == "cancelled" else "error"
                 self.compositions.update(comp["id"], state=state, error=job.error)
             elif job.state == "done":

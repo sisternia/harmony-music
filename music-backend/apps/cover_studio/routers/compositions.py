@@ -19,7 +19,7 @@ from ..auth_guard import (
     is_production_env,
     resolve_request_user,
 )
-from ..modal_client import ModalConfigurationError, is_modal_enabled, modal_generate_lyrics
+from ..modal_client import ModalConfigurationError, is_modal_enabled
 from ..project import Project, safe_name
 from ..schemas import (
     ComposeLyricsIn,
@@ -69,20 +69,21 @@ def _infer_beats_from_bpm(duration_sec: float, bpm: int, meter_num: int = 4) -> 
 def _enrich_composition(ctx: AppContext, item: dict[str, Any]) -> dict[str, Any]:
     cid = item["id"]
     out = dict(item)
-    job = next(
-        (j for j in ctx.runner.jobs(f"composition:{cid}") if j.kind == "compose_song"),
-        None,
-    )
+    comp_jobs = [
+        j for j in ctx.runner.jobs(f"composition:{cid}") if j.kind in ("compose_song", "compose_lyrics")
+    ]
+    job = next((j for j in comp_jobs if j.active), None) or (comp_jobs[-1] if comp_jobs else None)
     if job is not None:
         out["job"] = {
             "id": job.id,
+            "kind": job.kind,
             "state": job.state,
             "progress": job.progress,
             "message": job.message,
             "log": job.log[-40:],
         }
         if job.active:
-            out["state"] = job.state
+            out["state"] = "writing_lyrics" if job.kind == "compose_lyrics" else job.state
     else:
         out["job"] = None
 
@@ -141,7 +142,11 @@ def build_compositions_router(ctx: AppContext) -> APIRouter:
 
     @router.post("/api/compositions/lyrics")
     def generate_composition_lyrics(body: ComposeLyricsIn, request: Request):
-        """Generate structured song lyrics with exact line count using Qwen3.5 on Modal L4."""
+        """Generate structured song lyrics with exact line count using Qwen3 on Modal L4.
+
+        Runs asynchronously via the durable Runner job queue in Modal GPU mode so long
+        cold-starts / first-time weight downloads never hit Cloudflare's 100s HTTP timeout.
+        """
         user = _require_compose_user(ctx, request)
         ctx.rate_limiter.check("gpu_jobs", client_identity(request, user))
 
@@ -157,122 +162,155 @@ def build_compositions_router(ctx: AppContext) -> APIRouter:
                 raise HTTPException(404, f"Không tìm thấy tác phẩm sáng tác: {body.composition_id}") from exc
             assert_resource_access(existing_comp.get("owner_id"), user, "tác phẩm sáng tác")
             if ctx.runner.active_for(f"composition:{existing_comp['id']}"):
-                raise HTTPException(409, "Tác phẩm đang sinh nhạc, hãy chờ hoàn tất trước khi đổi lời.")
+                raise HTTPException(409, "Tác phẩm đang được xử lý trên GPU, hãy chờ hoàn tất trước khi đổi lời.")
 
         provider = os.environ.get("LYRICS_LLM_PROVIDER", "").strip().lower()
-        backend = ctx.detect_compute_backend()
-        job_id = f"lyr_{uuid.uuid4().hex[:10]}"
+        genre_info = COMPOSE_GENRE_BY_ID.get(body.genre, COMPOSE_GENRE_BY_ID["ballad"])
 
-        ctx.usage.reserve_credits(
-            job_id=job_id,
-            user=user,
-            job_kind="compose_lyrics",
-            project_id=existing_comp["id"] if existing_comp else "compose",
-            compute_backend="local-cpu" if provider == "mock" else backend,
-            count=1,
-            audio_duration_sec=None,
-        )
-        ctx.usage.mark_started(job_id, compute_backend="local-cpu" if provider == "mock" else backend)
-        started = time.monotonic()
-
-        try:
-            if provider == "mock":
-                lyrics_res = generate_offline_draft_lyrics(
+        # Fast synchronous path only when explicitly running in local mock/test mode
+        if provider == "mock":
+            job_id = f"lyr_{uuid.uuid4().hex[:10]}"
+            ctx.usage.reserve_credits(
+                job_id=job_id,
+                user=user,
+                job_kind="compose_lyrics",
+                project_id=existing_comp["id"] if existing_comp else "compose",
+                compute_backend="local-cpu",
+                count=1,
+                audio_duration_sec=None,
+            )
+            ctx.usage.mark_started(job_id, compute_backend="local-cpu")
+            started = time.monotonic()
+            lyrics_res = generate_offline_draft_lyrics(
+                topic=topic,
+                language=body.language,
+                line_count=body.line_count,
+                genre=body.genre,
+                mood=body.mood,
+                vocal_style=body.vocal_style,
+                instrumental=body.instrumental,
+            )
+            ctx.usage.mark_finished(
+                job_id=job_id,
+                status="done",
+                duration_sec=time.monotonic() - started,
+                compute_backend="local-cpu",
+                error=None,
+            )
+            if existing_comp is not None:
+                comp = ctx.compositions.update(
+                    existing_comp["id"],
+                    title=lyrics_res["title"],
                     topic=topic,
                     language=body.language,
-                    line_count=body.line_count,
-                    genre=body.genre,
-                    mood=body.mood,
-                    vocal_style=body.vocal_style,
-                    instrumental=body.instrumental,
-                )
-            else:
-                if not is_modal_enabled():
-                    raise ModalConfigurationError(
-                        "Tính năng viết lời AI (Qwen 3) cần bật Modal GPU (USE_MODAL_GPU=true và MODAL_TOKEN_ID/SECRET)."
-                    )
-                lyrics_res = modal_generate_lyrics(
-                    topic=topic,
-                    language=body.language,
-                    line_count=body.line_count,
+                    line_count=int(lyrics_res.get("line_count", 0)),
                     genre=body.genre,
                     mood=body.mood,
                     vocal_style=body.vocal_style,
                     instrumental=body.instrumental,
                     duration_sec=body.duration_sec,
+                    bpm=int(lyrics_res.get("bpm") or 90),
+                    key_label=str(lyrics_res.get("key_label") or "C major"),
+                    chords=list(lyrics_res.get("chords") or []),
+                    style_tags=str(lyrics_res.get("style_tags") or ""),
+                    lyrics_text=str(lyrics_res.get("lyrics_text") or ""),
+                    sections=list(lyrics_res.get("sections") or []),
+                    lyrics_model=str(lyrics_res.get("model_id") or "Qwen/Qwen3-8B"),
                 )
+            else:
+                comp = ctx.compositions.create(
+                    user=user,
+                    title=lyrics_res["title"],
+                    topic=topic,
+                    language=body.language,
+                    line_count=int(lyrics_res.get("line_count", 0)),
+                    genre=body.genre,
+                    mood=body.mood,
+                    vocal_style=body.vocal_style,
+                    instrumental=body.instrumental,
+                    duration_sec=body.duration_sec,
+                    bpm=int(lyrics_res.get("bpm") or 90),
+                    key_label=str(lyrics_res.get("key_label") or "C major"),
+                    chords=list(lyrics_res.get("chords") or []),
+                    style_tags=str(lyrics_res.get("style_tags") or ""),
+                    lyrics_text=str(lyrics_res.get("lyrics_text") or ""),
+                    sections=list(lyrics_res.get("sections") or []),
+                    lyrics_model=str(lyrics_res.get("model_id") or "Qwen/Qwen3-8B"),
+                    state="draft",
+                )
+            return {
+                "pending": False,
+                "composition": _enrich_composition(ctx, comp),
+                "lyrics_result": lyrics_res,
+            }
+
+        # Real Modal GPU mode: enqueue non-blocking background job (immune to 100s Cloudflare timeout)
+        try:
+            modal_ready = is_modal_enabled()
         except ModalConfigurationError as exc:
-            ctx.usage.mark_finished(
-                job_id=job_id,
-                status="error",
-                duration_sec=time.monotonic() - started,
-                compute_backend=backend,
-                error=str(exc),
-            )
             raise HTTPException(503, str(exc)) from exc
-        except Exception as exc:  # noqa: BLE001
-            ctx.usage.mark_finished(
-                job_id=job_id,
-                status="error",
-                duration_sec=time.monotonic() - started,
-                compute_backend=backend,
-                error=str(exc),
+        if not modal_ready:
+            raise HTTPException(
+                503,
+                "Tính năng viết lời AI (Qwen 3) cần bật Modal GPU (USE_MODAL_GPU=true và MODAL_TOKEN_ID/SECRET).",
             )
-            raise HTTPException(502, f"Không thể tạo lời bài hát bằng Qwen 3: {exc}") from exc
 
-        ctx.usage.mark_finished(
-            job_id=job_id,
-            status="done",
-            duration_sec=time.monotonic() - started,
-            compute_backend="local-cpu" if provider == "mock" else backend,
-            error=None,
-        )
-
+        draft_title = (existing_comp["title"] if existing_comp else topic[:48].rstrip(".,;:")) or "Sáng tác mới"
         if existing_comp is not None:
             comp = ctx.compositions.update(
                 existing_comp["id"],
-                title=lyrics_res["title"],
                 topic=topic,
                 language=body.language,
-                line_count=int(lyrics_res.get("line_count", 0)),
+                line_count=0 if body.instrumental else int(body.line_count),
                 genre=body.genre,
                 mood=body.mood,
                 vocal_style=body.vocal_style,
                 instrumental=body.instrumental,
                 duration_sec=body.duration_sec,
-                bpm=int(lyrics_res.get("bpm") or 90),
-                key_label=str(lyrics_res.get("key_label") or "C major"),
-                chords=list(lyrics_res.get("chords") or []),
-                style_tags=str(lyrics_res.get("style_tags") or ""),
-                lyrics_text=str(lyrics_res.get("lyrics_text") or ""),
-                sections=list(lyrics_res.get("sections") or []),
-                lyrics_model=str(lyrics_res.get("model_id") or "Qwen/Qwen3-8B"),
+                state="writing_lyrics",
+                error=None,
             )
         else:
             comp = ctx.compositions.create(
                 user=user,
-                title=lyrics_res["title"],
+                title=draft_title,
                 topic=topic,
                 language=body.language,
-                line_count=int(lyrics_res.get("line_count", 0)),
+                line_count=0 if body.instrumental else int(body.line_count),
                 genre=body.genre,
                 mood=body.mood,
                 vocal_style=body.vocal_style,
                 instrumental=body.instrumental,
                 duration_sec=body.duration_sec,
-                bpm=int(lyrics_res.get("bpm") or 90),
-                key_label=str(lyrics_res.get("key_label") or "C major"),
-                chords=list(lyrics_res.get("chords") or []),
-                style_tags=str(lyrics_res.get("style_tags") or ""),
-                lyrics_text=str(lyrics_res.get("lyrics_text") or ""),
-                sections=list(lyrics_res.get("sections") or []),
-                lyrics_model=str(lyrics_res.get("model_id") or "Qwen/Qwen3-8B"),
-                state="draft",
+                bpm=int(genre_info["bpm"]),
+                key_label=str(genre_info["key"]),
+                chords=list(genre_info["chords"]),
+                style_tags=str(genre_info["tags"]),
+                lyrics_text="",
+                sections=[],
+                lyrics_model="Qwen/Qwen3-8B",
+                state="writing_lyrics",
             )
 
+        try:
+            job = ctx.submit_tracked_job(
+                "compose_lyrics",
+                f"composition:{comp['id']}",
+                [comp["id"]],
+                user=user,
+                request=request,
+            )
+        except HTTPException:
+            if existing_comp is None:
+                ctx.compositions.delete(comp["id"])
+            else:
+                ctx.compositions.update(comp["id"], state="done" if existing_comp.get("has_audio") else "draft")
+            raise
+
         return {
+            "pending": True,
+            "job": job.id,
             "composition": _enrich_composition(ctx, comp),
-            "lyrics_result": lyrics_res,
         }
 
     @router.post("/api/compositions")
