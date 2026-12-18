@@ -12,6 +12,31 @@ Thư mục `music-deploy/` nằm ngang hàng với `music-backend/` và `music-f
 
 ---
 
+## Giữ web chạy nền khi đóng Ubuntu trên Windows
+
+Trong PowerShell tại thư mục gốc dự án, cài bộ giám sát một lần:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\music-deploy\manage-wsl-keepalive.ps1 -Action install
+```
+
+Script đăng ký chạy khi tài khoản Windows đăng nhập và mở bộ giám sát ẩn ngay lập tức. Bộ giám sát giữ Ubuntu-22.04 chạy khi đóng các cửa sổ Ubuntu. Nếu `wsl --shutdown` hoặc `wsl --terminate` kết thúc tiến trình giữ WSL, bộ giám sát chờ 5 giây rồi mở lại Ubuntu; Docker và các container cần được cấu hình tự khởi động. Web có thể gián đoạn trong thời gian WSL và dịch vụ khởi động lại. Máy vẫn cần bật và có mạng; tự khởi động theo tài khoản chỉ chạy sau khi đăng nhập Windows.
+
+Kiểm tra trạng thái:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\music-deploy\manage-wsl-keepalive.ps1 -Action status
+```
+
+Để chủ động tắt WSL khi bảo trì, dừng bộ giám sát trước:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\music-deploy\manage-wsl-keepalive.ps1 -Action stop
+wsl --shutdown
+```
+
+Sau bảo trì, dùng `-Action start` để bật lại. Dùng `-Action uninstall` để dừng và bỏ tự khởi động. Nếu dùng bản phân phối khác, truyền cùng `-Distro TenBanPhanPhoi` cho các lệnh quản lý.
+
 ## 1. Chạy local / WSL bằng Docker Compose
 
 ```bash
