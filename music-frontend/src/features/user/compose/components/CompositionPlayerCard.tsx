@@ -67,9 +67,8 @@ export function CompositionPlayerCard({
         <div className="cmp-empty-player">
           <strong>Chưa chọn tác phẩm nào</strong>
           <p>
-            Nhập chủ đề ở Bước 1 để AI viết lời theo đúng số câu bạn muốn, sau đó bấm{" "}
-            <b>Sinh bản nhạc &amp; Giai điệu</b>. Bản nhạc hoàn tất có thể
-            mở thẳng sang <b>Đàn Piano 88 phím</b> và <b>Phòng thu Studio</b>.
+            Nhập ý tưởng hoặc lời có sẵn rồi bấm <b>Tạo bài hát</b>.
+            Bài hát sẽ xuất hiện tại đây để nghe và tải về.
           </p>
         </div>
       </section>

@@ -170,6 +170,36 @@
   min-width: 0;
 }
 
+.cmp-form-fields {
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+
+.cmp-submit-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-top: 16px;
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.cmp-submit-copy {
+  flex: 1;
+  min-width: 180px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+}
+
+.cmp-form-fields :disabled {
+  cursor: not-allowed;
+}
+
 .cmp-card {
   background: var(--panel);
   border: 1px solid var(--line);
@@ -186,17 +216,13 @@
   margin-bottom: 16px;
 }
 
-.cmp-step-tag {
-  display: inline-block;
-  font-size: 11px;
+.cmp-subsection-title {
+  margin: 18px 0 12px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  font-size: 15px;
   font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--accent);
-  background: var(--accent-soft);
-  padding: 3px 9px;
-  border-radius: 6px;
-  margin-bottom: 6px;
+  color: var(--text);
 }
 
 .cmp-card-head h2 {
@@ -327,6 +353,18 @@
   display: flex;
   align-items: center;
   gap: 12px;
+}
+
+.cmp-duration-control {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.cmp-duration-input {
+  width: 116px;
 }
 
 .cmp-range {
@@ -852,6 +890,10 @@
 }
 
 @media (max-width: 680px) {
+  .cmp-submit-row > .cmp-btn-primary {
+    width: 100%;
+  }
+
   .cmp-grid-2,
   .cmp-grid-3,
   .cmp-bridge-grid {

@@ -90,7 +90,7 @@ export function ComposeScreen({
   const keysList = presets?.keys?.length ? presets.keys : FALLBACK_KEYS;
   const topicIdeas = presets?.topic_ideas ?? [];
 
-  // Form state — Step 1 (Lyrics / Concept) & Step 2 (Audio / Melody)
+  // Shared settings for the whole song.
   const [activeId, setActiveId] = useState<string | null>(null);
   const [topic, setTopic] = useState("");
   const [language, setLanguage] = useState("vi");
@@ -103,6 +103,7 @@ export function ComposeScreen({
   const [title, setTitle] = useState("");
   const [lyricsText, setLyricsText] = useState("");
   const [durationSec, setDurationSec] = useState(90);
+  const [durationInput, setDurationInput] = useState("90");
   const [bpm, setBpm] = useState(76);
   const [keyLabel, setKeyLabel] = useState("C major");
   const [chordsInput, setChordsInput] = useState("C, G, Am, F");
@@ -114,6 +115,8 @@ export function ComposeScreen({
   const [writingLyrics, setWritingLyrics] = useState(false);
   const [lyricsStatusMsg, setLyricsStatusMsg] = useState("");
   const [lyricsJobId, setLyricsJobId] = useState<string | null>(null);
+  const submittingRef = useRef(false);
+  const cancelRequestedRef = useRef(false);
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
@@ -133,7 +136,7 @@ export function ComposeScreen({
 
   const compositions = useMemo(() => listQuery.data ?? [], [listQuery.data]);
   const selectedItem = useMemo(
-    () => compositions.find(c => c.id === activeId) ?? compositions[0] ?? null,
+    () => compositions.find(c => c.id === activeId) ?? null,
     [compositions, activeId],
   );
 
@@ -142,6 +145,16 @@ export function ComposeScreen({
   const baseLyricsCredit = presets?.credit_pricing?.costs?.compose_lyrics ?? 1;
   const estSongCredits = estimateSongCredits(durationSec, baseSongCredit);
   const creditsBalance = usageQuery.data?.wallet?.credits_balance;
+  const needsLyrics = !instrumental && actualLineCount === 0;
+  const totalCredits = estSongCredits + (needsLyrics ? baseLyricsCredit : 0);
+  const hasActiveJob = selectedItem != null && ["writing_lyrics", "queued", "running"].includes(selectedItem.state);
+  const composing = writingLyrics || startingSong;
+  const formBusy = composing || hasActiveJob;
+
+  const refreshCompositions = () => Promise.all([
+    qc.invalidateQueries({ queryKey: ["compositions"] }),
+    qc.invalidateQueries({ queryKey: ["usage-me"] }),
+  ]);
 
   const hydrateFromItem = (item: CompositionItem) => {
     setActiveId(item.id);
@@ -153,7 +166,9 @@ export function ComposeScreen({
     setMood(item.mood || "emotional");
     setVocalStyle(item.vocal_style || "female_warm");
     setInstrumental(Boolean(item.instrumental));
-    setDurationSec(Math.max(15, Math.min(300, item.duration_sec || 90)));
+    const duration = Math.max(15, Math.min(300, item.duration_sec || 90));
+    setDurationSec(duration);
+    setDurationInput(String(duration));
     setBpm(Math.max(50, Math.min(200, item.bpm || 90)));
     setKeyLabel(item.key_label || "C major");
     setChordsInput((item.chords || []).join(", "));
@@ -171,29 +186,37 @@ export function ComposeScreen({
     setOkMsg("");
   };
 
-  const handleGenreChange = (nextGenre: string) => {
+  const updateStyleTags = (nextGenre: string, nextMood: string, nextVocal: string, nextInstrumental: boolean) => {
+    const tags = [
+      genres.find(item => item.id === nextGenre)?.tags,
+      moods.find(item => item.id === nextMood)?.tags,
+      vocalStyles.find(item => item.id === (nextInstrumental ? "instrumental" : nextVocal))?.tags,
+    ].filter(Boolean);
+    if (tags.length) setStyleTags(tags.join(", "));
+  };
+
+  const handleGenreChange = (nextGenre: string, nextMood = mood) => {
     setGenre(nextGenre);
     const info = genres.find(g => g.id === nextGenre);
     if (info) {
       if (info.bpm) setBpm(info.bpm);
       if (info.key) setKeyLabel(info.key);
       if (info.chords?.length) setChordsInput(info.chords.join(", "));
-      const moodInfo = moods.find(m => m.id === mood);
-      const vocalInfo = vocalStyles.find(v => v.id === (instrumental ? "instrumental" : vocalStyle));
-      const tagParts = [info.tags, moodInfo?.tags, vocalInfo?.tags].filter(Boolean);
-      if (tagParts.length) setStyleTags(tagParts.join(", "));
+      updateStyleTags(nextGenre, nextMood, vocalStyle, instrumental);
     }
   };
 
   const applyIdea = (idea: ComposeTopicIdea) => {
     setActiveId(null);
     setTitle(idea.title);
+    setLyricsText("");
     setTopic(idea.topic);
     setLanguage(idea.language);
     setLineCount(idea.line_count);
     setDurationSec(idea.duration_sec);
+    setDurationInput(String(idea.duration_sec));
     setMood(idea.mood);
-    handleGenreChange(idea.genre);
+    handleGenreChange(idea.genre, idea.mood);
     setErrorMsg("");
     setOkMsg("");
   };
@@ -224,147 +247,116 @@ export function ComposeScreen({
       .filter(Boolean)
       .slice(0, 12);
 
-  const handleGenerateLyrics = async () => {
-    if (!topic.trim()) {
-      setErrorMsg("Vui lòng nhập chủ đề hoặc câu chuyện bài hát trước khi gọi AI viết lời.");
-      return;
-    }
+  // The API runs lyrics and audio as separate jobs; the form offers one action.
+  const writeLyrics = async (compositionId: string | null): Promise<CompositionItem | null> => {
     setWritingLyrics(true);
-    setLyricsStatusMsg("Đang viết lời bài hát…");
-    setLyricsJobId(null);
-    setErrorMsg("");
-    setOkMsg("");
-    try {
-      const res = await composeApi.generateLyrics({
-        topic: topic.trim(),
-        language,
-        line_count: lineCount,
-        genre,
-        mood,
-        vocal_style: instrumental ? "instrumental" : vocalStyle,
-        instrumental,
-        duration_sec: durationSec,
-        composition_id: activeId,
-      });
-      setActiveId(res.composition.id);
-      if (res.job) setLyricsJobId(res.job);
-      void qc.invalidateQueries({ queryKey: ["compositions"] });
-      void qc.invalidateQueries({ queryKey: ["usage-me"] });
+    setLyricsStatusMsg("Đang viết lời cho bài hát…");
+    const response = await composeApi.generateLyrics({
+      topic: topic.trim(), language, line_count: lineCount, genre, mood,
+      vocal_style: vocalStyle, instrumental: false, duration_sec: durationSec,
+      composition_id: compositionId,
+    });
+    let item = response.composition;
+    setActiveId(item.id);
+    setLyricsJobId(response.job ?? null);
+    void refreshCompositions();
 
-      let finalComp = res.composition;
-      if (res.pending || finalComp.state === "writing_lyrics") {
-        const deadline = Date.now() + 8 * 60 * 1000;
-        while (mountedRef.current && Date.now() < deadline) {
-          await new Promise(resolve => window.setTimeout(resolve, 2000));
-          if (!mountedRef.current) return;
-          try {
-            const latest = await composeApi.get(finalComp.id);
-            finalComp = latest;
-            if (latest.job?.id) setLyricsJobId(latest.job.id);
-            if (latest.state !== "writing_lyrics") break;
-          } catch {
-            // Transient poll error — keep retrying until deadline
-          }
-        }
-      }
-
-      if (!mountedRef.current) return;
-      if (finalComp.state === "error") {
-        setErrorMsg(finalComp.error || "Không thể viết lời bài hát (đã hoàn lại 1 credit).");
-      } else if (finalComp.state === "cancelled") {
-        setOkMsg("Đã hủy tác vụ viết lời và hoàn lại 1 credit.");
-      } else if (finalComp.state === "writing_lyrics") {
-        setOkMsg("Tác phẩm vẫn đang được xử lý — kết quả sẽ tự hiển thị trong danh sách khi hoàn tất.");
-      } else {
-        hydrateFromItem(finalComp);
-        setOkMsg(
-          instrumental
-            ? "Đã tạo ý tưởng hòa âm & bộ thẻ phong cách."
-            : `Đã tạo lời bài hát gồm đúng ${finalComp.line_count} câu! Bạn có thể chỉnh sửa tự do trước khi sinh nhạc.`,
-        );
-      }
-      await Promise.all([
-        qc.invalidateQueries({ queryKey: ["compositions"] }),
-        qc.invalidateQueries({ queryKey: ["usage-me"] }),
-      ]);
-    } catch (reason) {
-      if (mountedRef.current) {
-        setErrorMsg(reason instanceof Error ? reason.message : "Không thể viết lời bài hát lúc này.");
-      }
-    } finally {
-      if (mountedRef.current) {
-        setWritingLyrics(false);
-        setLyricsStatusMsg("");
-        setLyricsJobId(null);
+    const deadline = Date.now() + 8 * 60 * 1000;
+    while (item.state === "writing_lyrics" && Date.now() < deadline) {
+      await new Promise(resolve => window.setTimeout(resolve, 2000));
+      if (!mountedRef.current || cancelRequestedRef.current) return null;
+      try {
+        item = await composeApi.get(item.id);
+        if (item.job?.id) setLyricsJobId(item.job.id);
+      } catch {
+        // A temporary network failure must not submit another paid job.
+        continue;
       }
     }
+    if (!mountedRef.current || cancelRequestedRef.current) return null;
+    if (item.state === "error") throw new Error("Chưa tạo được lời bài hát. Bạn có thể thử lại.");
+    if (item.state === "cancelled") return null;
+    if (item.state === "writing_lyrics") {
+      setOkMsg("Lời vẫn đang được xử lý. Khi hoàn tất, chọn bản nháp trong danh sách và bấm Tạo bài hát để tiếp tục.");
+      return null;
+    }
+    if (!item.lyrics_text.trim()) throw new Error("Chưa nhận được lời bài hát. Bạn có thể thử lại.");
+    setLyricsText(item.lyrics_text);
+    setLyricsJobId(null);
+    setWritingLyrics(false);
+    return item;
   };
 
-  const handleGenerateSong = async () => {
-    if (!instrumental && !lyricsText.trim()) {
-      setErrorMsg("Hãy bấm 'Viết lời bằng AI' hoặc tự nhập lời bài hát trước khi sinh nhạc.");
+  const handleCreateSong = async () => {
+    if (submittingRef.current || hasActiveJob) return;
+    if (!authUser) {
+      onAuth();
       return;
     }
+    if (!topic.trim() && (instrumental || needsLyrics)) {
+      setErrorMsg("Hãy nhập ý tưởng hoặc lời bài hát của bạn.");
+      return;
+    }
+    if (creditsBalance != null && creditsBalance < totalCredits) {
+      setErrorMsg(`Bạn cần ${totalCredits} credit để tạo bài hát này.`);
+      return;
+    }
+    submittingRef.current = true;
+    cancelRequestedRef.current = false;
     setStartingSong(true);
     setErrorMsg("");
     setOkMsg("");
     try {
-      const chords = parseChords();
-      let cid = activeId;
-      if (!cid) {
-        const draft = await composeApi.create({
-          title: title.trim() || topic.trim().slice(0, 48) || "Sáng tác mới",
-          topic: topic.trim(),
-          language,
-          line_count: instrumental ? 0 : actualLineCount || lineCount,
-          genre,
-          mood,
-          vocal_style: instrumental ? "instrumental" : vocalStyle,
-          instrumental,
-          duration_sec: durationSec,
-          bpm,
-          key_label: keyLabel,
-          chords,
-          style_tags: styleTags.trim(),
-          lyrics_text: instrumental ? "[Instrumental]" : lyricsText.trim(),
-        });
-        cid = draft.id;
-        setActiveId(draft.id);
+      // Keep completed audio intact when creating another version.
+      let cid = selectedItem?.has_audio ? null : activeId;
+      let songLyrics = instrumental ? "[Instrumental]" : lyricsText.trim();
+      let songTitle = title.trim();
+      if (needsLyrics) {
+        const written = await writeLyrics(cid);
+        if (!written) return;
+        cid = written.id;
+        songLyrics = written.lyrics_text;
+        songTitle ||= written.title;
+        setTitle(songTitle);
       }
-
-      const res = await composeApi.generate(cid, {
-        title: title.trim() || topic.trim().slice(0, 48) || "Sáng tác mới",
-        lyrics_text: instrumental ? "[Instrumental]" : lyricsText.trim(),
-        style_tags: styleTags.trim(),
-        language,
-        genre,
-        mood,
+      if (!mountedRef.current || cancelRequestedRef.current) return;
+      const settings = {
+        title: songTitle || topic.trim().slice(0, 48) || "Sáng tác mới",
+        topic: topic.trim(), language, genre, mood,
+        line_count: instrumental ? 0 : countLyricsLines(songLyrics),
         vocal_style: instrumental ? "instrumental" : vocalStyle,
-        instrumental,
-        duration_sec: durationSec,
-        bpm,
-        key_label: keyLabel,
-        chords,
-        seed: -1,
-        inference_steps: 8,
-      });
-      setActiveId(res.composition.id);
-      setOkMsg(
-        `Đã gửi yêu cầu sinh bản nhạc ${formatDurationBadge(durationSec)}. Tiến trình hiển thị trực tiếp bên phải!`,
-      );
-      await Promise.all([
-        qc.invalidateQueries({ queryKey: ["compositions"] }),
-        qc.invalidateQueries({ queryKey: ["usage-me"] }),
-      ]);
+        instrumental, duration_sec: durationSec, bpm, key_label: keyLabel,
+        chords: parseChords(),
+        style_tags: (topic.trim() && !styleTags.includes(topic.trim())
+          ? `${topic.trim().slice(0, 300)}, ${styleTags.trim()}`
+          : styleTags.trim()).slice(0, 600),
+        lyrics_text: songLyrics,
+      };
+      if (!cid) {
+        const draft = await composeApi.create(settings);
+        cid = draft.id;
+        setActiveId(cid);
+      }
+      const result = await composeApi.generate(cid, { ...settings, seed: -1, inference_steps: 8 });
+      setActiveId(result.composition.id);
+      setOkMsg("Đang tạo bài hát. Bạn có thể theo dõi và nghe kết quả tại đây.");
     } catch (reason) {
-      setErrorMsg(reason instanceof Error ? reason.message : "Không thể bắt đầu sinh bản nhạc.");
+      if (mountedRef.current) setErrorMsg(reason instanceof Error ? reason.message : "Chưa tạo được bài hát. Hãy thử lại.");
     } finally {
-      setStartingSong(false);
+      submittingRef.current = false;
+      if (mountedRef.current) {
+        setStartingSong(false);
+        setWritingLyrics(false);
+        setLyricsJobId(null);
+        setLyricsStatusMsg("");
+        await refreshCompositions();
+      }
     }
   };
 
   const handleCancelJob = async (jobId: string) => {
     setCancelling(true);
+    cancelRequestedRef.current = true;
     setErrorMsg("");
     try {
       await api.cancelJob(jobId);
@@ -451,7 +443,7 @@ export function ComposeScreen({
             <span className="cmp-credit-pill">{creditsBalance} credit khả dụng</span>
           )}
           {activeId && (
-            <button type="button" className="cmp-btn-secondary" onClick={resetNewDraft}>
+            <button type="button" className="cmp-btn-secondary" disabled={composing} onClick={resetNewDraft}>
               ＋ Bài mới
             </button>
           )}
@@ -489,360 +481,332 @@ export function ComposeScreen({
       )}
 
       <div className="cmp-workspace">
-        {/* LEFT COLUMN: 2-Step AI Song Creation Controls */}
         <div className="cmp-col">
-          {/* STEP 1: Idea and lyrics */}
-          <section className="cmp-card" aria-label="Bước 1: Chủ đề và viết lời AI">
-            <div className="cmp-card-head">
-              <div>
-                <span className="cmp-step-tag">1 · Ý tưởng</span>
-                <h2>Bắt đầu từ một ý tưởng</h2>
-                <p>Mô tả câu chuyện hoặc cảm xúc bạn muốn gửi gắm.</p>
-              </div>
-            </div>
-
-            <div className="cmp-field">
-              <label className="cmp-label-row" htmlFor="cmp-topic">Ý tưởng bài hát</label>
-              <textarea
-                id="cmp-topic"
-                className="cmp-textarea"
-                placeholder="VD: Một chiều mưa nhẹ ở Đà Lạt, hai người ngồi nghe tiếng đàn piano bên quán cà phê nhỏ và nhớ về kỷ niệm đầu tiên…"
-                value={topic}
-                onChange={e => setTopic(e.target.value)}
-              />
-              {topicIdeas.length > 0 && (
-                <div className="cmp-chips">
-                  {topicIdeas.map(idea => (
-                    <button
-                      key={idea.title}
-                      type="button"
-                      className="cmp-chip"
-                      onClick={() => applyIdea(idea)}
-                    >
-                      ✦ {idea.title}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-              <details className="cmp-advanced">
-                <summary>Tùy chỉnh lời và phong cách</summary>
-              <div className="cmp-grid-3">
-              <div className="cmp-field">
-                <label className="cmp-label-row" htmlFor="cmp-lang">Ngôn ngữ lời</label>
-                <select
-                  id="cmp-lang"
-                  className="cmp-select"
-                  value={language}
-                  onChange={e => setLanguage(e.target.value)}
-                >
-                  {languages.map(item => (
-                    <option key={item.id} value={item.id}>
-                      {item.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="cmp-field">
-                <label className="cmp-label-row" htmlFor="cmp-genre">Thể loại nhạc</label>
-                <select
-                  id="cmp-genre"
-                  className="cmp-select"
-                  value={genre}
-                  onChange={e => handleGenreChange(e.target.value)}
-                >
-                  {genres.map(item => (
-                    <option key={item.id} value={item.id}>
-                      {item.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="cmp-field">
-                <label className="cmp-label-row" htmlFor="cmp-mood">Cảm xúc chủ đạo</label>
-                <select
-                  id="cmp-mood"
-                  className="cmp-select"
-                  value={mood}
-                  onChange={e => setMood(e.target.value)}
-                >
-                  {moods.map(item => (
-                    <option key={item.id} value={item.id}>
-                      {item.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div className="cmp-toggle-row">
-              <div className="cmp-toggle-copy">
-                <strong>Chế độ nhạc không lời (Instrumental)</strong>
-                <span>Bật nếu bạn chỉ muốn sinh giai điệu &amp; hòa âm nhạc cụ, không có giọng hát.</span>
-              </div>
-              <label className="cmp-switch">
-                <input
-                  type="checkbox"
-                  checked={instrumental}
-                  onChange={e => setInstrumental(e.target.checked)}
-                />
-                <span>{instrumental ? "Không lời" : "Có giọng hát"}</span>
-              </label>
-            </div>
-
-            {!instrumental && (
-              <div className="cmp-grid-2">
+          <section className="cmp-card" aria-label="Sáng tác bài hát">
+            <form onSubmit={event => { event.preventDefault(); void handleCreateSong(); }}>
+              <fieldset className="cmp-form-fields" disabled={formBusy}>
                 <div className="cmp-field">
-                  <div className="cmp-label-row">
-                    <label htmlFor="cmp-lines">Số câu lời mong muốn</label>
-                    <span className="cmp-label-hint">4 – 48 câu</span>
+                  <label className="cmp-label-row" htmlFor="cmp-title">Tên bài hát <span className="cmp-label-hint">Không bắt buộc</span></label>
+                  <input
+                    id="cmp-title"
+                    className="cmp-input"
+                    type="text"
+                    placeholder="VD: Mưa chiều Đà Lạt"
+                    value={title}
+                    onChange={e => setTitle(e.target.value)}
+                  />
+                </div>
+
+                <div className="cmp-field">
+                  <label className="cmp-label-row" htmlFor="cmp-topic">Ý tưởng bài hát</label>
+                  <textarea
+                    id="cmp-topic"
+                    className="cmp-textarea"
+                    placeholder="VD: Một chiều mưa nhẹ ở Đà Lạt, hai người ngồi nghe tiếng đàn piano bên quán cà phê nhỏ và nhớ về kỷ niệm đầu tiên…"
+                    value={topic}
+                    onChange={e => setTopic(e.target.value)}
+                  />
+                  {topicIdeas.length > 0 && (
+                    <div className="cmp-chips">
+                      {topicIdeas.map(idea => (
+                        <button
+                          key={idea.title}
+                          type="button"
+                          className="cmp-chip"
+                          onClick={() => applyIdea(idea)}
+                        >
+                          ✦ {idea.title}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="cmp-grid-3">
+                  <div className="cmp-field">
+                    <label className="cmp-label-row" htmlFor="cmp-lang">Ngôn ngữ lời</label>
+                    <select
+                      id="cmp-lang"
+                      className="cmp-select"
+                      value={language}
+                      onChange={e => setLanguage(e.target.value)}
+                    >
+                      {languages.map(item => (
+                        <option key={item.id} value={item.id}>
+                          {item.label}
+                        </option>
+                      ))}
+                    </select>
                   </div>
-                  <div className="cmp-slider-row">
+
+                  <div className="cmp-field">
+                    <label className="cmp-label-row" htmlFor="cmp-genre">Thể loại nhạc</label>
+                    <select
+                      id="cmp-genre"
+                      className="cmp-select"
+                      value={genre}
+                      onChange={e => handleGenreChange(e.target.value)}
+                    >
+                      {genres.map(item => (
+                        <option key={item.id} value={item.id}>
+                          {item.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="cmp-field">
+                    <label className="cmp-label-row" htmlFor="cmp-mood">Cảm xúc chủ đạo</label>
+                    <select
+                      id="cmp-mood"
+                      className="cmp-select"
+                      value={mood}
+                      onChange={e => {
+                        setMood(e.target.value);
+                        updateStyleTags(genre, e.target.value, vocalStyle, instrumental);
+                      }}
+                    >
+                      {moods.map(item => (
+                        <option key={item.id} value={item.id}>
+                          {item.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="cmp-field">
+                  <label className="cmp-label-row" htmlFor="cmp-duration">
+                    Thời lượng bản nhạc <span className="cmp-label-hint">15–300 giây</span>
+                  </label>
+                  <div className="cmp-duration-control">
                     <input
-                      id="cmp-lines"
-                      className="cmp-range"
-                      type="range"
-                      min={4}
-                      max={48}
+                      id="cmp-duration"
+                      className="cmp-input cmp-duration-input"
+                      type="number"
+                      min={15}
+                      max={300}
                       step={1}
-                      value={lineCount}
-                      onChange={e => setLineCount(Number(e.target.value))}
+                      value={durationInput}
+                      onChange={e => {
+                        const raw = e.target.value;
+                        setDurationInput(raw);
+                        const value = Number(raw);
+                        if (raw && Number.isFinite(value) && value >= 15 && value <= 300) setDurationSec(Math.round(value));
+                      }}
+                      onBlur={() => {
+                        const value = Number(durationInput);
+                        const normalized = Math.max(15, Math.min(300, Number.isFinite(value) ? Math.round(value) : durationSec));
+                        setDurationSec(normalized);
+                        setDurationInput(String(normalized));
+                      }}
+                      aria-describedby="cmp-duration-help"
                     />
-                    <span className="cmp-range-value">{lineCount} câu</span>
+                    <span>giây</span>
+                    <span className="cmp-label-hint" id="cmp-duration-help">{formatDurationBadge(durationSec)}</span>
                   </div>
                   <div className="cmp-chips">
-                    {LINE_PRESETS.map(n => (
+                    {DURATION_PRESETS.map(sec => (
                       <button
-                        key={n}
+                        key={sec}
                         type="button"
-                        className={`cmp-chip ${lineCount === n ? "is-active" : ""}`}
-                        onClick={() => setLineCount(n)}
+                        className={`cmp-chip ${durationSec === sec ? "is-active" : ""}`}
+                        onClick={() => {
+                          setDurationSec(sec);
+                          setDurationInput(String(sec));
+                        }}
                       >
-                        {n} câu
+                        {formatDurationBadge(sec)}
                       </button>
                     ))}
                   </div>
                 </div>
 
-                <div className="cmp-field">
-                  <label className="cmp-label-row" htmlFor="cmp-vocal">Chất giọng thể hiện</label>
-                  <select
-                    id="cmp-vocal"
-                    className="cmp-select"
-                    value={vocalStyle}
-                    onChange={e => setVocalStyle(e.target.value)}
-                  >
-                    {vocalStyles
-                      .filter(v => v.id !== "instrumental")
-                      .map(item => (
-                        <option key={item.id} value={item.id}>
-                          {item.label}
-                        </option>
-                      ))}
-                  </select>
+                <div className="cmp-toggle-row">
+                  <div className="cmp-toggle-copy">
+                    <strong>Nhạc không lời</strong>
+                    <span>Chỉ tạo giai điệu và hòa âm, không có giọng hát.</span>
+                  </div>
+                  <label className="cmp-switch">
+                    <input
+                      type="checkbox"
+                      checked={instrumental}
+                      onChange={e => {
+                        setInstrumental(e.target.checked);
+                        updateStyleTags(genre, mood, vocalStyle, e.target.checked);
+                      }}
+                    />
+                    <span>Bật nhạc không lời</span>
+                  </label>
                 </div>
-              </div>
-            )}
 
-              </details>
+                {!instrumental && (
+                  <div className="cmp-field">
+                    <div className="cmp-lyrics-toolbar">
+                      <label className="cmp-label-row" htmlFor="cmp-lyrics">
+                        Lời bài hát (không bắt buộc)
+                      </label>
+                      {actualLineCount > 0 && <span className="cmp-label-hint">{actualLineCount} câu</span>}
+                    </div>
+                    <details className="cmp-advanced cmp-section-tools">
+                      <summary>Chèn nhãn phân đoạn (Verse, Chorus…)</summary>
+                      <div className="cmp-chips">
+                        {SECTION_TAGS.map(tag => (
+                          <button
+                            key={tag}
+                            type="button"
+                            className="cmp-chip"
+                            onClick={() => insertSectionTag(tag)}
+                          >
+                            + {tag}
+                          </button>
+                        ))}
+                      </div>
+                    </details>
+                    <textarea
+                      ref={lyricsTextareaRef}
+                      id="cmp-lyrics"
+                      className="cmp-textarea cmp-lyrics-editor"
+                      placeholder="Dán lời có sẵn hoặc để trống để AI tự viết lời từ ý tưởng của bạn."
+                      value={lyricsText}
+                      onChange={e => setLyricsText(e.target.value)}
+                    />
+                  </div>
+                )}
 
-            <div className="cmp-actions-row">
-              <span className="cmp-label-hint">
-                {writingLyrics && lyricsStatusMsg ? (
-                  <strong>{lyricsStatusMsg}</strong>
-                ) : (
-                  <>Chi phí viết lời: <strong>{baseLyricsCredit} credit</strong></>
-                )}
-              </span>
-              <div className="cmp-header-meta">
-                {writingLyrics && lyricsJobId && (
-                  <button
-                    type="button"
-                    className="cmp-btn-danger"
-                    disabled={cancelling}
-                    onClick={() => void handleCancelJob(lyricsJobId)}
-                  >
-                    {cancelling ? "Đang hủy…" : "Hủy"}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="cmp-btn-primary"
-                  disabled={writingLyrics || !topic.trim()}
-                  onClick={() => void handleGenerateLyrics()}
-                >
-                  {writingLyrics
-                    ? "AI đang sáng tác lời…"
-                    : instrumental
-                      ? "Tạo ý tưởng hòa âm bằng AI"
-                      : `Viết ${lineCount} câu lời bằng AI (${baseLyricsCredit} credit)`}
+                <details className="cmp-advanced">
+                  <summary>Phong cách, giọng hát và tùy chỉnh khác</summary>
+                  {!instrumental && (
+                    <div className="cmp-grid-2">
+                      <div className="cmp-field">
+                        <div className="cmp-label-row">
+                          <label htmlFor="cmp-lines">Số câu khi AI viết lời</label>
+                          <span className="cmp-label-hint">4 – 48 câu</span>
+                        </div>
+                        <div className="cmp-slider-row">
+                          <input
+                            id="cmp-lines"
+                            className="cmp-range"
+                            type="range"
+                            min={4}
+                            max={48}
+                            step={1}
+                            value={lineCount}
+                            onChange={e => setLineCount(Number(e.target.value))}
+                          />
+                          <span className="cmp-range-value">{lineCount} câu</span>
+                        </div>
+                        <div className="cmp-chips">
+                          {LINE_PRESETS.map(n => (
+                            <button
+                              key={n}
+                              type="button"
+                              className={`cmp-chip ${lineCount === n ? "is-active" : ""}`}
+                              onClick={() => setLineCount(n)}
+                            >
+                              {n} câu
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="cmp-field">
+                        <label className="cmp-label-row" htmlFor="cmp-vocal">Chất giọng thể hiện</label>
+                        <select
+                          id="cmp-vocal"
+                          className="cmp-select"
+                          value={vocalStyle}
+                        onChange={e => {
+                          setVocalStyle(e.target.value);
+                          updateStyleTags(genre, mood, e.target.value, instrumental);
+                        }}
+                        >
+                          {vocalStyles
+                            .filter(v => v.id !== "instrumental")
+                            .map(item => (
+                              <option key={item.id} value={item.id}>
+                                {item.label}
+                              </option>
+                            ))}
+                        </select>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="cmp-grid-3">
+                    <div className="cmp-field">
+                      <div className="cmp-label-row">
+                        <label htmlFor="cmp-bpm">Nhịp độ (BPM)</label>
+                        <span className="cmp-label-hint">{bpm}</span>
+                      </div>
+                      <input
+                        id="cmp-bpm"
+                        className="cmp-range"
+                        type="range"
+                        min={55}
+                        max={190}
+                        step={1}
+                        value={bpm}
+                        onChange={e => setBpm(Number(e.target.value))}
+                      />
+                    </div>
+
+                    <div className="cmp-field">
+                      <label className="cmp-label-row" htmlFor="cmp-key">Giọng (Key)</label>
+                      <select
+                        id="cmp-key"
+                        className="cmp-select"
+                        value={keyLabel}
+                        onChange={e => setKeyLabel(e.target.value)}
+                      >
+                        {keysList.map(k => (
+                          <option key={k} value={k}>
+                            {k}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="cmp-field">
+                      <label className="cmp-label-row" htmlFor="cmp-chords">Vòng hợp âm</label>
+                      <input
+                        id="cmp-chords"
+                        className="cmp-input"
+                        type="text"
+                        placeholder="C, G, Am, F"
+                        value={chordsInput}
+                        onChange={e => setChordsInput(e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="cmp-field">
+                    <div className="cmp-label-row">
+                      <label htmlFor="cmp-style-tags">Mô tả nhạc cụ &amp; phong cách</label>
+                      <span className="cmp-label-hint">Tiếng Anh cho độ chính xác cao nhất</span>
+                    </div>
+                    <input
+                      id="cmp-style-tags"
+                      className="cmp-input"
+                      type="text"
+                      placeholder="emotional piano ballad, warm grand piano, soft strings, studio master"
+                      value={styleTags}
+                      onChange={e => setStyleTags(e.target.value)}
+                    />
+                  </div>
+                </details>
+              </fieldset>
+              <div className="cmp-submit-row">
+                <div className="cmp-submit-copy" aria-live="polite">
+                  <strong>{composing ? (writingLyrics ? lyricsStatusMsg : "Đang chuẩn bị bài hát…") : `Tổng: ${totalCredits} credit`}</strong>
+                  <span className="cmp-label-hint">{needsLyrics ? `Viết lời ${baseLyricsCredit} + tạo nhạc ${estSongCredits} credit` : instrumental ? "Tạo nhạc không lời" : "Tạo nhạc từ lời bạn đã nhập"}</span>
+                </div>
+                {writingLyrics && lyricsJobId && <button type="button" className="cmp-btn-danger" disabled={cancelling} onClick={() => void handleCancelJob(lyricsJobId)}>{cancelling ? "Đang hủy…" : "Hủy"}</button>}
+                <button type="submit" className="cmp-btn-primary" disabled={formBusy || (!topic.trim() && (instrumental || needsLyrics))}>
+                  {formBusy ? "Đang sáng tác…" : "Tạo bài hát"}
                 </button>
               </div>
-            </div>
-          </section>
-
-          {/* STEP 2: Lyrics and music */}
-          <section className="cmp-card" aria-label="Bước 2: Chỉnh lời và sinh bản nhạc">
-            <div className="cmp-card-head">
-              <div>
-                <span className="cmp-step-tag">2 · Hoàn thiện</span>
-                <h2>Lời bài hát và giai điệu</h2>
-                <p>Chỉnh lời nếu muốn, rồi chọn thời lượng để tạo bài hát.</p>
-              </div>
-            </div>
-
-            <div className="cmp-field">
-              <label className="cmp-label-row" htmlFor="cmp-title">Tiêu đề bài hát</label>
-              <input
-                id="cmp-title"
-                className="cmp-input"
-                type="text"
-                placeholder="VD: Mưa chiều Đà Lạt"
-                value={title}
-                onChange={e => setTitle(e.target.value)}
-              />
-            </div>
-
-            {!instrumental && (
-              <div className="cmp-field">
-                <div className="cmp-lyrics-toolbar">
-                  <label className="cmp-label-row" htmlFor="cmp-lyrics">
-                    Lời bài hát (có thể tự gõ hoặc sửa lại)
-                  </label>
-                  <span
-                    className={`cmp-line-counter ${actualLineCount === lineCount && actualLineCount > 0 ? "is-match" : ""}`}
-                  >
-                    Hiện có: {actualLineCount} câu{actualLineCount === lineCount ? " ✓" : ` / mục tiêu ${lineCount}`}
-                  </span>
-                </div>
-                <details className="cmp-advanced cmp-section-tools">
-                  <summary>Chèn nhãn phân đoạn (Verse, Chorus…)</summary>
-                <div className="cmp-chips">
-                  {SECTION_TAGS.map(tag => (
-                    <button
-                      key={tag}
-                      type="button"
-                      className="cmp-chip"
-                      onClick={() => insertSectionTag(tag)}
-                    >
-                      + {tag}
-                    </button>
-                  ))}
-                </div>
-                </details>
-                <textarea
-                  ref={lyricsTextareaRef}
-                  id="cmp-lyrics"
-                  className="cmp-textarea cmp-lyrics-editor"
-                  placeholder={`[Verse 1]\nNhập lời bài hát của bạn tại đây hoặc bấm "Viết lời bằng AI" ở Bước 1…\n\n[Chorus]\n…`}
-                  value={lyricsText}
-                  onChange={e => setLyricsText(e.target.value)}
-                />
-              </div>
-            )}
-
-            <div className="cmp-field">
-              <div className="cmp-label-row">
-                <span>Thời lượng bản nhạc</span>
-                <span className="cmp-label-hint">15 giây – 5 phút (300s)</span>
-              </div>
-              <div className="cmp-chips">
-                {DURATION_PRESETS.map(sec => (
-                  <button
-                    key={sec}
-                    type="button"
-                    className={`cmp-chip ${durationSec === sec ? "is-active" : ""}`}
-                    onClick={() => setDurationSec(sec)}
-                  >
-                    {formatDurationBadge(sec)}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <details className="cmp-advanced">
-              <summary>Tùy chỉnh nhịp, giọng và nhạc cụ</summary>
-            <div className="cmp-grid-3">
-              <div className="cmp-field">
-                <div className="cmp-label-row">
-                  <label htmlFor="cmp-bpm">Nhịp độ (BPM)</label>
-                  <span className="cmp-label-hint">{bpm}</span>
-                </div>
-                <input
-                  id="cmp-bpm"
-                  className="cmp-range"
-                  type="range"
-                  min={55}
-                  max={190}
-                  step={1}
-                  value={bpm}
-                  onChange={e => setBpm(Number(e.target.value))}
-                />
-              </div>
-
-              <div className="cmp-field">
-                <label className="cmp-label-row" htmlFor="cmp-key">Giọng (Key)</label>
-                <select
-                  id="cmp-key"
-                  className="cmp-select"
-                  value={keyLabel}
-                  onChange={e => setKeyLabel(e.target.value)}
-                >
-                  {keysList.map(k => (
-                    <option key={k} value={k}>
-                      {k}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="cmp-field">
-                <label className="cmp-label-row" htmlFor="cmp-chords">Vòng hợp âm</label>
-                <input
-                  id="cmp-chords"
-                  className="cmp-input"
-                  type="text"
-                  placeholder="C, G, Am, F"
-                  value={chordsInput}
-                  onChange={e => setChordsInput(e.target.value)}
-                />
-              </div>
-            </div>
-
-            <div className="cmp-field">
-              <div className="cmp-label-row">
-                <label htmlFor="cmp-style-tags">Mô tả nhạc cụ &amp; phong cách</label>
-                <span className="cmp-label-hint">Tiếng Anh cho độ chính xác cao nhất</span>
-              </div>
-              <input
-                id="cmp-style-tags"
-                className="cmp-input"
-                type="text"
-                placeholder="emotional piano ballad, warm grand piano, soft strings, studio master"
-                value={styleTags}
-                onChange={e => setStyleTags(e.target.value)}
-              />
-            </div>
-            </details>
-
-            <div className="cmp-actions-row">
-              <span className="cmp-label-hint">
-                Chi phí sinh nhạc: <strong>{estSongCredits} credit</strong> ({formatDurationBadge(durationSec)})
-              </span>
-              <button
-                type="button"
-                className="cmp-btn-primary"
-                disabled={startingSong || (!instrumental && !lyricsText.trim())}
-                onClick={() => void handleGenerateSong()}
-              >
-                {startingSong
-                  ? "Đang gửi yêu cầu…"
-                  : `Sinh bản nhạc & Giai điệu (${estSongCredits} credit)`}
-              </button>
-            </div>
+            </form>
           </section>
         </div>
 
@@ -871,7 +835,7 @@ export function ComposeScreen({
               <p className="cmp-label-hint">Đang tải danh sách tác phẩm…</p>
             ) : compositions.length === 0 ? (
               <p className="cmp-label-hint">
-                Chưa có tác phẩm nào. Hãy thử một gợi ý chủ đề ở Bước 1 để sáng tác bài hát đầu tiên!
+                Chưa có tác phẩm nào. Hãy nhập một ý tưởng để sáng tác bài hát đầu tiên!
               </p>
             ) : (
               <div className="cmp-list">
@@ -885,8 +849,9 @@ export function ComposeScreen({
                       role="button"
                       tabIndex={0}
                       className={`cmp-item ${isSel ? "is-selected" : ""}`}
-                      onClick={() => hydrateFromItem(item)}
+                      onClick={() => { if (!composing) hydrateFromItem(item); }}
                       onKeyDown={e => {
+                        if (composing) return;
                         if (e.key === "Enter" || e.key === " ") {
                           e.preventDefault();
                           hydrateFromItem(item);
@@ -897,15 +862,14 @@ export function ComposeScreen({
                         <div className="cmp-item-top">
                           <span className="cmp-item-title">{item.title}</span>
                           <span
-                            className={`cmp-status-badge tone-${
-                              isBusy
+                            className={`cmp-status-badge tone-${isBusy
                                 ? "running"
                                 : item.state === "done"
                                   ? "done"
                                   : item.state === "error"
                                     ? "error"
                                     : "draft"
-                            }`}
+                              }`}
                           >
                             {item.state === "writing_lyrics"
                               ? "Đang viết lời…"
