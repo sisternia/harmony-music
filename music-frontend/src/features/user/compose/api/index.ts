@@ -137,6 +137,7 @@ export type ComposePlayBundle = {
 
 export type ComposeLyricsInput = {
   topic: string;
+  section_tags?: string[];
   language: string;
   line_count: number;
   genre: string;

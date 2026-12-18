@@ -7,6 +7,7 @@ and instant playable two-hand Piano Guide MIDI synthesis for ACE-Step 1.5 songs.
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import re
 from pathlib import Path
@@ -284,9 +285,14 @@ def format_sections_to_lyrics(sections: list[dict[str, Any]], *, instrumental: b
     return "\n\n".join(blocks) if blocks else "[Instrumental]"
 
 
-def _plan_section_layout(total_lines: int) -> list[tuple[str, int]]:
+def _plan_section_layout(total_lines: int, section_tags: list[str] | None = None) -> list[tuple[str, int]]:
     """Distribute exact `total_lines` across musical sections naturally."""
     n = max(4, min(48, int(total_lines)))
+    if section_tags:
+        if len(section_tags) > n:
+            raise ValueError("Mỗi đoạn cần ít nhất một câu lời.")
+        per_section, extra = divmod(n, len(section_tags))
+        return [(tag, per_section + int(i < extra)) for i, tag in enumerate(section_tags)]
     if n <= 6:
         v = n // 2
         return [("[Verse 1]", v), ("[Chorus]", n - v)]
@@ -330,6 +336,7 @@ def build_lyricist_messages(
     vocal_style: str = "female_warm",
     instrumental: bool = False,
     duration_sec: int = 90,
+    section_tags: list[str] | None = None,
 ) -> list[dict[str, str]]:
     """Build chat messages for Qwen3.5 to return structured JSON lyrics & musical plan."""
     lang_info = COMPOSE_LANGUAGE_BY_ID.get(language, COMPOSE_LANGUAGE_BY_ID["vi"])
@@ -340,7 +347,7 @@ def build_lyricist_messages(
         COMPOSE_VOCAL_BY_ID["female_warm"],
     )
 
-    layout = _plan_section_layout(line_count)
+    layout = _plan_section_layout(line_count, section_tags if not instrumental else None)
     layout_desc = ", ".join(f"{tag}: {cnt} lines" for tag, cnt in layout)
 
     system_msg = (
@@ -369,16 +376,29 @@ def build_lyricist_messages(
             "}"
         )
     else:
+        if section_tags:
+            breakdown = (
+                f"Required sections in this exact order: {layout_desc}. "
+                "Keep every occurrence, including repeated tags. Write lyrics suited to each section. "
+                "Do not add, omit, rename, merge, or reorder sections."
+            )
+            example = [{"tag": tag, "lines": [f"line {i + 1}" for i in range(cnt)]} for tag, cnt in layout]
+        else:
+            breakdown = f"Recommended section breakdown: {layout_desc}"
+            example = [
+                {"tag": "[Verse 1]", "lines": ["line 1", "line 2"]},
+                {"tag": "[Chorus]", "lines": ["line 3", "line 4"]},
+            ]
         user_msg = (
             f"Write original song lyrics and musical arrangement metadata based on:\n"
-            f"- Topic / Story: {topic.strip()}\n"
+            f"- Topic / Story: {topic.strip() or 'Choose an original theme suited to the genre and mood.'}\n"
             f"- Lyrics language: {lang_info['native']} (ISO code: {lang_info['id']}) — write ALL lyric lines naturally in this exact language.\n"
             f"- Genre: {genre_info['label']} ({genre_info['tags']})\n"
             f"- Mood: {mood_info['label']} ({mood_info['tags']})\n"
             f"- Vocal style: {vocal_info['tags']}\n"
             f"- Target duration: {int(duration_sec)} seconds\n"
             f"- EXACT TOTAL LYRIC LINES REQUIRED: {int(line_count)} lines total across all sections.\n"
-            f"- Recommended section breakdown: {layout_desc}\n\n"
+            f"- {breakdown}\n\n"
             "Strict rules:\n"
             f"1. Count every lyric line carefully: sum(len(section['lines'])) MUST equal EXACTLY {int(line_count)}.\n"
             "2. Do NOT put section headers inside `lines` arrays, and do NOT number lines (no '1.', '2.').\n"
@@ -392,10 +412,7 @@ def build_lyricist_messages(
             f'  "bpm": {genre_info["bpm"]},\n'
             f'  "key_label": "{genre_info["key"]}",\n'
             '  "chords": ["C", "G", "Am", "F"],\n'
-            '  "sections": [\n'
-            '    {"tag": "[Verse 1]", "lines": ["line 1", "line 2"]},\n'
-            '    {"tag": "[Chorus]", "lines": ["line 3", "line 4"]}\n'
-            "  ]\n"
+            f'  "sections": {json.dumps(example, ensure_ascii=False)}\n'
             "}"
         )
     return [
@@ -422,6 +439,7 @@ def normalize_lyrics_payload(
     mood: str,
     vocal_style: str,
     instrumental: bool,
+    section_tags: list[str] | None = None,
 ) -> dict[str, Any]:
     """Sanitize LLM output and enforce exact target line count when requested."""
     genre_info = COMPOSE_GENRE_BY_ID.get(genre, COMPOSE_GENRE_BY_ID["ballad"])
@@ -478,7 +496,10 @@ def normalize_lyrics_payload(
             tag = str(sec.get("tag") or "[Verse]").strip()
             if not (tag.startswith("[") and tag.endswith("]")):
                 tag = f"[{tag.strip('[] ') or 'Verse'}]"
-            lines = [_clean_lyric_line(x) for x in (sec.get("lines") or [])]
+            raw_lines = sec.get("lines") or []
+            if isinstance(raw_lines, str):
+                raw_lines = [raw_lines]
+            lines = [_clean_lyric_line(line) for x in raw_lines for line in str(x or "").splitlines()]
             lines = [x for x in lines if x]
             if lines:
                 sections.append({"tag": tag, "lines": lines})
@@ -486,9 +507,26 @@ def normalize_lyrics_payload(
     if not sections and isinstance(payload.get("lyrics_text"), str):
         sections = parse_lyrics_to_sections(payload["lyrics_text"])
 
-    # Trim excess lines cleanly from the end while preserving section headers
+    # Never trim away a requested closing section. Keep lyrics with their original
+    # tag when the writer supplied all sections but returned them out of order.
     flat_total = sum(len(s["lines"]) for s in sections)
-    if flat_total > target_lines:
+    if section_tags and flat_total >= target_lines:
+        layout = _plan_section_layout(target_lines, section_tags)
+        available = list(sections)
+        ordered = []
+        for tag, size in layout:
+            match = next((s for s in available if s["tag"] == tag), None)
+            if match is None or len(match["lines"]) < size:
+                break
+            available.remove(match)
+            ordered.append({"tag": tag, "lines": match["lines"][:size]})
+        if len(ordered) == len(layout):
+            sections = ordered
+        else:
+            # Some responses omit headers or collapse repeated choruses.
+            lines = iter(line for section in sections for line in section["lines"])
+            sections = [{"tag": tag, "lines": [next(lines) for _ in range(size)]} for tag, size in layout]
+    elif flat_total > target_lines:
         trimmed: list[dict[str, Any]] = []
         remaining = target_lines
         for sec in sections:
@@ -523,6 +561,7 @@ def generate_offline_draft_lyrics(
     mood: str = "emotional",
     vocal_style: str = "female_warm",
     instrumental: bool = False,
+    section_tags: list[str] | None = None,
 ) -> dict[str, Any]:
     """Deterministic local/test lyric planner (used only in tests or explicit mock mode)."""
     genre_info = COMPOSE_GENRE_BY_ID.get(genre, COMPOSE_GENRE_BY_ID["ballad"])
@@ -584,7 +623,7 @@ def generate_offline_draft_lyrics(
         ],
     }
     pool = templates_by_lang.get(language, templates_by_lang["en"])
-    layout = _plan_section_layout(line_count)
+    layout = _plan_section_layout(line_count, section_tags)
     sections: list[dict[str, Any]] = []
     idx = 0
     for tag, cnt in layout:

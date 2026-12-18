@@ -207,7 +207,8 @@ class ExplorePublishIn(BaseModel):
 
 
 class ComposeLyricsIn(BaseModel):
-    topic: str = Field(min_length=1, max_length=1000)
+    topic: str = Field(max_length=1000)
+    section_tags: list[str] = Field(default_factory=list, max_length=48)
     language: str = "vi"
     line_count: int = Field(default=12, ge=4, le=48)
     genre: str = "ballad"

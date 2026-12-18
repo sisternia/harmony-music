@@ -418,7 +418,6 @@ export function Library({
                   onClick={() => navigate("/compose")}
                 >
                   <span>✦ Sáng tác bài hát AI</span>
-                  <small>Qwen 3 + ACE-Step</small>
                 </button>
                 {STARTER_CLASSICS.map(item => (
                   <button

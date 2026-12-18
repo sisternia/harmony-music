@@ -471,6 +471,7 @@ class LyricsGPUWorker:
         instrumental: bool = False,
         duration_sec: int = 90,
         model_id: str = DEFAULT_LYRICS_GEN_MODEL,
+        section_tags: list[str] | None = None,
     ) -> dict[str, Any]:
         from cover_studio.song_composer import (
             build_lyricist_messages,
@@ -480,6 +481,7 @@ class LyricsGPUWorker:
         tokenizer, model = self._ensure_lyrics_llm(model_id)
         messages = build_lyricist_messages(
             topic=topic,
+            section_tags=section_tags,
             language=language,
             line_count=line_count,
             genre=genre,
@@ -509,6 +511,7 @@ class LyricsGPUWorker:
 
         normalized = normalize_lyrics_payload(
             parsed,
+            section_tags=section_tags,
             topic=topic,
             language=language,
             target_lines=0 if instrumental else int(line_count),
@@ -536,6 +539,7 @@ class LyricsGPUWorker:
                 parsed_exp = _strip_thinking_and_extract_json(raw_exp)
                 cand = normalize_lyrics_payload(
                     parsed_exp,
+                    section_tags=section_tags,
                     topic=topic,
                     language=language,
                     target_lines=int(line_count),
@@ -549,6 +553,8 @@ class LyricsGPUWorker:
             except Exception:
                 pass
 
+        if section_tags and not instrumental and normalized["line_count"] != line_count:
+            raise ValueError("Chưa viết đủ lời cho các phân đoạn đã chọn. Vui lòng thử lại.")
         normalized["model_id"] = self._lyrics_llm_id or model_id
         return normalized
 

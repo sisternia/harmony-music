@@ -18,10 +18,12 @@ from fastapi.testclient import TestClient
 from cover_studio.app import create_app
 from cover_studio.song_composer import (
     build_composition_piano_midi,
+    build_lyricist_messages,
     count_lyric_lines,
     generate_offline_draft_lyrics,
     normalize_key_label,
     normalize_lyrics_payload,
+    parse_lyrics_to_sections,
 )
 from cover_studio.storage import MediaStorage, StorageConfig
 
@@ -59,6 +61,32 @@ class SongComposerTests(unittest.TestCase):
         app = create_app(root, fake_engine)
         client = TestClient(app)
         return app, client, secret
+
+    def test_lyrics_follow_custom_order_even_with_repeated_or_missing_headers(self):
+        tags = ["[Chorus]", "[Verse 2]", "[Chorus]", "[Outro]"]
+        prompt = build_lyricist_messages(topic="Mưa", line_count=9, section_tags=tags)[1]["content"]
+        example = json.loads(prompt[prompt.index("{\n"):])
+        self.assertEqual([s["tag"] for s in example["sections"]], tags)
+        self.assertEqual([len(s["lines"]) for s in example["sections"]], [3, 2, 2, 2])
+
+        for payload in (
+            {"lyrics_text": "\n".join(f"L{i}" for i in range(1, 10))},
+            {"sections": [
+                {"tag": "[Verse 2]", "lines": ["L4", "L5"]},
+                {"tag": "[Chorus]", "lines": ["L1", "L2", "L3", "extra"]},
+                {"tag": "[Outro]", "lines": ["L8", "L9"]},
+                {"tag": "[Chorus]", "lines": ["L6", "L7"]},
+            ]},
+        ):
+            result = normalize_lyrics_payload(
+                payload, topic="Mưa", language="vi", target_lines=9, genre="ballad",
+                mood="emotional", vocal_style="female_warm", instrumental=False, section_tags=tags,
+            )
+            blocks = parse_lyrics_to_sections(result["lyrics_text"])
+            self.assertEqual(blocks, result["sections"])
+            self.assertEqual([s["tag"] for s in blocks], tags)
+            self.assertEqual([len(s["lines"]) for s in blocks], [3, 2, 2, 2])
+            self.assertEqual([line for s in blocks for line in s["lines"]], [f"L{i}" for i in range(1, 10)])
 
     def test_lyrics_normalization_enforces_exact_line_count_and_key_format(self):
         self.assertEqual(normalize_key_label("a min"), "A minor")
@@ -170,11 +198,19 @@ class SongComposerTests(unittest.TestCase):
             self.assertIn("compose_song", pre["credit_pricing"]["duration_scaled_kinds"])
 
             # 2. Generate exact 12-line lyrics (1 credit)
+            tags = ["[Verse 1]", "[Pre-Chorus]", "[Chorus]", "[Verse 2]", "[Bridge]", "[Outro]"]
+            for invalid in (tags, ["[Verse 1]\n[Outro]"], ["Chorus"]):
+                rejected = client.post(
+                    "/api/compositions/lyrics", headers=hdr_alice,
+                    json={"topic": "Mưa", "line_count": 4, "section_tags": invalid},
+                )
+                self.assertEqual(rejected.status_code, 400)
             r_lyr = client.post(
                 "/api/compositions/lyrics",
                 headers=hdr_alice,
                 json={
                     "topic": "Chiều mưa Đà Lạt bên phím đàn piano",
+                    "section_tags": tags,
                     "language": "vi",
                     "line_count": 12,
                     "genre": "ballad",
@@ -189,6 +225,8 @@ class SongComposerTests(unittest.TestCase):
             cid = comp["id"]
             self.assertEqual(comp["line_count"], 12)
             self.assertEqual(count_lyric_lines(comp["lyrics_text"]), 12)
+            self.assertEqual([s["tag"] for s in comp["sections"]], tags)
+            self.assertEqual([len(s["lines"]) for s in comp["sections"]], [2] * 6)
 
             # Wallet deducted 1 credit (50 -> 49)
             w1 = client.get("/api/usage/me", headers=hdr_alice).json()["wallet"]
@@ -201,6 +239,7 @@ class SongComposerTests(unittest.TestCase):
             fake_mp3 = b"ID3\x03\x00\x00\x00\x00\x00\x00" + b"\xff\xfb\x90\x00" * 64
 
             def _fake_modal_song(**kwargs):
+                self.assertEqual(kwargs["lyrics"], comp["lyrics_text"])
                 self.assertEqual(kwargs["vocal_language"], "vi")
                 self.assertEqual(kwargs["duration_sec"], 60.0)
                 return {
@@ -337,9 +376,17 @@ class SongComposerTests(unittest.TestCase):
                 tok = _make_jwt(303, "writer@harmony.test", "USER", secret)
                 hdr = {"Authorization": f"Bearer {tok}"}
 
+                tags = ["[Chorus]", "[Verse 1]", "[Bridge]", "[Chorus]"]
+                draft = client.post(
+                    "/api/compositions", headers=hdr,
+                    json={"title": "Hoa anh đào", "lyrics_text": "[Verse 1]\n[Outro]"},
+                ).json()
+
                 def _fake_modal_lyrics(**kwargs):
+                    self.assertEqual(kwargs["section_tags"], tags)
                     return generate_offline_draft_lyrics(
                         topic=kwargs["topic"],
+                        section_tags=kwargs["section_tags"],
                         language=kwargs["language"],
                         line_count=kwargs["line_count"],
                         genre=kwargs["genre"],
@@ -357,7 +404,9 @@ class SongComposerTests(unittest.TestCase):
                         "/api/compositions/lyrics",
                         headers=hdr,
                         json={
-                            "topic": "Hoa anh đào tháng tư",
+                            "topic": "",
+                            "composition_id": draft["id"],
+                            "section_tags": tags,
                             "language": "ja",
                             "line_count": 16,
                             "genre": "anime",
@@ -385,6 +434,7 @@ class SongComposerTests(unittest.TestCase):
                 self.assertEqual(final_comp["state"], "draft", final_comp)
                 self.assertEqual(final_comp["line_count"], 16)
                 self.assertEqual(count_lyric_lines(final_comp["lyrics_text"]), 16)
+                self.assertEqual([s["tag"] for s in parse_lyrics_to_sections(final_comp["lyrics_text"])], tags)
 
 
 if __name__ == "__main__":

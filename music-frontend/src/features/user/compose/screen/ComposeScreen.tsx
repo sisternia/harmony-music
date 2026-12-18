@@ -18,22 +18,26 @@ import {
   type CompositionItem,
 } from "../api";
 import { CompositionPlayerCard } from "../components/CompositionPlayerCard";
+import { isConnectionError, SubmissionUnknownError, submitWithRecovery } from "../utils/jobRecovery";
 import "../styles/compose.css";
 
 const LINE_PRESETS = [8, 12, 16, 24] as const;
 const DURATION_PRESETS = [30, 60, 90, 120, 180, 240] as const;
 const SECTION_TAGS = ["[Verse 1]", "[Pre-Chorus]", "[Chorus]", "[Verse 2]", "[Bridge]", "[Outro]"] as const;
 
-function countLyricsLines(text: string): number {
-  let count = 0;
+function parseLyricsInput(text: string) {
+  const sectionTags: string[] = [];
+  let lineCount = 0;
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     if (!line) continue;
-    if (/^\[[^\]]{1,48}\]$/.test(line)) continue;
-    count += 1;
+    if (/^\[[^\[\]]{1,48}\]$/.test(line)) sectionTags.push(line);
+    else lineCount++;
   }
-  return count;
+  return { lineCount, sectionTags };
 }
+
+const countLyricsLines = (text: string) => parseLyricsInput(text).lineCount;
 
 function estimateSongCredits(durationSec: number, baseCost = 4): number {
   const tier = Math.min(10, Math.max(1, Math.ceil(Math.max(1, durationSec) / 240)));
@@ -57,6 +61,7 @@ export function ComposeScreen({
 }) {
   const qc = useQueryClient();
   const [authUser, setAuthUser] = useState<AuthUserSession | null>(() => loadAuthSession());
+  const pendingLyricsIdRef = useRef<string | null>(null);
   useEffect(() => subscribeAuthSession(() => setAuthUser(loadAuthSession())), []);
 
   const presetsQuery = useQuery({
@@ -77,7 +82,7 @@ export function ComposeScreen({
     queryKey: ["compositions", authUser?.user_id ?? "guest"],
     queryFn: composeApi.list,
     refetchInterval: q =>
-      q.state.data?.some(c => c.state === "queued" || c.state === "running" || c.state === "writing_lyrics")
+      pendingLyricsIdRef.current || q.state.data?.some(c => c.state === "queued" || c.state === "running" || c.state === "writing_lyrics")
         ? 2500
         : false,
   });
@@ -140,12 +145,33 @@ export function ComposeScreen({
     [compositions, activeId],
   );
 
-  const actualLineCount = useMemo(() => countLyricsLines(lyricsText), [lyricsText]);
+  // Background polling can recover lyrics even if the original POST response was lost.
+  useEffect(() => qc.getQueryCache().subscribe(event => {
+    if (event.type !== "updated" || event.query.queryKey[0] !== "compositions") return;
+    const items = event.query.state.data as CompositionItem[] | undefined;
+    const recovered = items?.find(item => item.id === pendingLyricsIdRef.current);
+    if (!recovered) return;
+    if (recovered.state === "error" || recovered.state === "cancelled") {
+      pendingLyricsIdRef.current = null;
+      return;
+    }
+    if (recovered.state === "writing_lyrics" || countLyricsLines(recovered.lyrics_text) === 0) return;
+    setLyricsText(recovered.lyrics_text);
+    setTitle(previous => previous.trim() ? previous : recovered.title);
+    pendingLyricsIdRef.current = null;
+  }), [qc]);
+
+  const { lineCount: actualLineCount, sectionTags } = useMemo(() => parseLyricsInput(lyricsText), [lyricsText]);
   const baseSongCredit = presets?.credit_pricing?.costs?.compose_song ?? 4;
   const baseLyricsCredit = presets?.credit_pricing?.costs?.compose_lyrics ?? 1;
   const estSongCredits = estimateSongCredits(durationSec, baseSongCredit);
   const creditsBalance = usageQuery.data?.wallet?.credits_balance;
   const needsLyrics = !instrumental && actualLineCount === 0;
+  const outline = needsLyrics ? sectionTags : [];
+  const tooManyTags = outline.length > 48;
+  const minLines = Math.min(48, Math.max(4, outline.length));
+  const targetLines = Math.max(minLines, lineCount);
+  const hasInput = Boolean(topic.trim() || (!instrumental && lyricsText.trim()));
   const totalCredits = estSongCredits + (needsLyrics ? baseLyricsCredit : 0);
   const hasActiveJob = selectedItem != null && ["writing_lyrics", "queued", "running"].includes(selectedItem.state);
   const composing = writingLyrics || startingSong;
@@ -157,6 +183,7 @@ export function ComposeScreen({
   ]);
 
   const hydrateFromItem = (item: CompositionItem) => {
+    if (pendingLyricsIdRef.current !== item.id) pendingLyricsIdRef.current = null;
     setActiveId(item.id);
     setTitle(item.title);
     setTopic(item.topic || "");
@@ -178,6 +205,7 @@ export function ComposeScreen({
   };
 
   const resetNewDraft = () => {
+    pendingLyricsIdRef.current = null;
     setActiveId(null);
     setTitle("");
     setTopic("");
@@ -207,9 +235,10 @@ export function ComposeScreen({
   };
 
   const applyIdea = (idea: ComposeTopicIdea) => {
+    pendingLyricsIdRef.current = null;
     setActiveId(null);
     setTitle(idea.title);
-    setLyricsText("");
+    if (actualLineCount > 0) setLyricsText("");
     setTopic(idea.topic);
     setLanguage(idea.language);
     setLineCount(idea.line_count);
@@ -222,6 +251,7 @@ export function ComposeScreen({
   };
 
   const insertSectionTag = (tag: string) => {
+    pendingLyricsIdRef.current = null;
     const el = lyricsTextareaRef.current;
     if (!el) {
       setLyricsText(prev => (prev.trim() ? `${prev.trim()}\n\n${tag}\n` : `${tag}\n`));
@@ -248,13 +278,22 @@ export function ComposeScreen({
       .slice(0, 12);
 
   // The API runs lyrics and audio as separate jobs; the form offers one action.
-  const writeLyrics = async (compositionId: string | null): Promise<CompositionItem | null> => {
+  const writeLyrics = async (draft: CompositionItem): Promise<CompositionItem | null> => {
     setWritingLyrics(true);
     setLyricsStatusMsg("Đang viết lời cho bài hát…");
-    const response = await composeApi.generateLyrics({
-      topic: topic.trim(), language, line_count: lineCount, genre, mood,
-      vocal_style: vocalStyle, instrumental: false, duration_sec: durationSec,
-      composition_id: compositionId,
+    pendingLyricsIdRef.current = draft.id;
+    const response = await submitWithRecovery({
+      submit: () => draft.state === "writing_lyrics"
+        ? Promise.resolve({ composition: draft, job: draft.job?.id })
+        : composeApi.generateLyrics({
+          topic: topic.trim() || title.trim(), language, line_count: targetLines, genre, mood,
+          section_tags: outline,
+          vocal_style: vocalStyle, instrumental: false, duration_sec: durationSec,
+          composition_id: draft.id,
+        }),
+      read: async () => ({ composition: await composeApi.get(draft.id), job: undefined as string | undefined }),
+      accepted: result => Boolean(result.composition.job?.id && result.composition.job.id !== draft.job?.id)
+        || (countLyricsLines(result.composition.lyrics_text) > 0 && result.composition.lyrics_text !== draft.lyrics_text),
     });
     let item = response.composition;
     setActiveId(item.id);
@@ -268,7 +307,8 @@ export function ComposeScreen({
       try {
         item = await composeApi.get(item.id);
         if (item.job?.id) setLyricsJobId(item.job.id);
-      } catch {
+      } catch (error) {
+        if (!isConnectionError(error)) throw error;
         // A temporary network failure must not submit another paid job.
         continue;
       }
@@ -280,8 +320,9 @@ export function ComposeScreen({
       setOkMsg("Lời vẫn đang được xử lý. Khi hoàn tất, chọn bản nháp trong danh sách và bấm Tạo bài hát để tiếp tục.");
       return null;
     }
-    if (!item.lyrics_text.trim()) throw new Error("Chưa nhận được lời bài hát. Bạn có thể thử lại.");
+    if (countLyricsLines(item.lyrics_text) === 0) throw new Error("Chưa nhận được lời bài hát. Bạn có thể thử lại.");
     setLyricsText(item.lyrics_text);
+    pendingLyricsIdRef.current = null;
     setLyricsJobId(null);
     setWritingLyrics(false);
     return item;
@@ -293,7 +334,8 @@ export function ComposeScreen({
       onAuth();
       return;
     }
-    if (!topic.trim() && (instrumental || needsLyrics)) {
+    if (tooManyTags) return;
+    if (!hasInput) {
       setErrorMsg("Hãy nhập ý tưởng hoặc lời bài hát của bạn.");
       return;
     }
@@ -307,23 +349,16 @@ export function ComposeScreen({
     setErrorMsg("");
     setOkMsg("");
     try {
-      // Keep completed audio intact when creating another version.
-      let cid = selectedItem?.has_audio ? null : activeId;
+      // Keep completed audio and previously written lyrics intact when starting over.
+      const rewritingLyrics = needsLyrics && selectedItem && pendingLyricsIdRef.current !== selectedItem.id
+        && countLyricsLines(selectedItem.lyrics_text) > 0;
+      let cid = selectedItem?.has_audio || rewritingLyrics ? null : activeId;
       let songLyrics = instrumental ? "[Instrumental]" : lyricsText.trim();
       let songTitle = title.trim();
-      if (needsLyrics) {
-        const written = await writeLyrics(cid);
-        if (!written) return;
-        cid = written.id;
-        songLyrics = written.lyrics_text;
-        songTitle ||= written.title;
-        setTitle(songTitle);
-      }
-      if (!mountedRef.current || cancelRequestedRef.current) return;
       const settings = {
         title: songTitle || topic.trim().slice(0, 48) || "Sáng tác mới",
         topic: topic.trim(), language, genre, mood,
-        line_count: instrumental ? 0 : countLyricsLines(songLyrics),
+        line_count: instrumental ? 0 : needsLyrics ? targetLines : actualLineCount,
         vocal_style: instrumental ? "instrumental" : vocalStyle,
         instrumental, duration_sec: durationSec, bpm, key_label: keyLabel,
         chords: parseChords(),
@@ -337,11 +372,45 @@ export function ComposeScreen({
         cid = draft.id;
         setActiveId(cid);
       }
-      const result = await composeApi.generate(cid, { ...settings, seed: -1, inference_steps: 8 });
+      // Obtain a known draft ID before any paid job, so a lost response can be recovered.
+      let draft = await composeApi.get(cid);
+      if (draft.job?.kind === "compose_song" && ["queued", "running", "done"].includes(draft.state)) {
+        if (!instrumental && countLyricsLines(draft.lyrics_text) > 0) setLyricsText(draft.lyrics_text);
+        setOkMsg(draft.has_audio ? "Bài hát đã hoàn tất. Bạn có thể nghe kết quả tại đây." : "Bài hát đang được xử lý, vui lòng chờ kết quả.");
+        return;
+      }
+      if (needsLyrics) {
+        const written = pendingLyricsIdRef.current === draft.id && countLyricsLines(draft.lyrics_text) > 0
+          ? draft : await writeLyrics(draft);
+        if (!written) return;
+        draft = written;
+        songLyrics = written.lyrics_text;
+        setLyricsText(songLyrics);
+        songTitle ||= written.title;
+        setTitle(songTitle);
+      }
+      if (!mountedRef.current || cancelRequestedRef.current) return;
+      const compositionId = cid;
+      const result = await submitWithRecovery({
+        submit: () => composeApi.generate(compositionId, {
+          ...settings,
+          title: songTitle || settings.title,
+          line_count: countLyricsLines(songLyrics),
+          lyrics_text: songLyrics,
+          seed: -1,
+          inference_steps: 8,
+        }),
+        read: async () => ({ composition: await composeApi.get(compositionId), job: "" }),
+        accepted: response => response.composition.job?.kind === "compose_song"
+          && response.composition.job.id !== draft.job?.id,
+      });
       setActiveId(result.composition.id);
       setOkMsg("Đang tạo bài hát. Bạn có thể theo dõi và nghe kết quả tại đây.");
     } catch (reason) {
-      if (mountedRef.current) setErrorMsg(reason instanceof Error ? reason.message : "Chưa tạo được bài hát. Hãy thử lại.");
+      if (!(reason instanceof SubmissionUnknownError) && !isConnectionError(reason)) pendingLyricsIdRef.current = null;
+      if (mountedRef.current) setErrorMsg(isConnectionError(reason)
+        ? "Không thể kết nối máy chủ sáng tác. Vui lòng kiểm tra kết nối hoặc thử lại khi dịch vụ hoạt động."
+        : reason instanceof Error ? reason.message : "Chưa tạo được bài hát. Hãy thử lại.");
     } finally {
       submittingRef.current = false;
       if (mountedRef.current) {
@@ -667,10 +736,20 @@ export function ComposeScreen({
                       ref={lyricsTextareaRef}
                       id="cmp-lyrics"
                       className="cmp-textarea cmp-lyrics-editor"
-                      placeholder="Dán lời có sẵn hoặc để trống để AI tự viết lời từ ý tưởng của bạn."
+                      placeholder="Dán lời có sẵn, chèn nhãn để AI viết theo từng đoạn hoặc để trống để AI tự chia đoạn."
                       value={lyricsText}
-                      onChange={e => setLyricsText(e.target.value)}
+                      onChange={e => {
+                        pendingLyricsIdRef.current = null;
+                        setLyricsText(e.target.value);
+                      }}
                     />
+                    {outline.length > 0 && (
+                      <span className="cmp-label-hint" role="status">
+                        {tooManyTags
+                          ? "Bạn có thể dùng tối đa 48 nhãn. Hãy bớt nhãn để tạo bài hát."
+                          : `AI sẽ viết ${targetLines} câu theo đúng thứ tự ${outline.length} đoạn ở trên.`}
+                      </span>
+                    )}
                   </div>
                 )}
 
@@ -681,27 +760,27 @@ export function ComposeScreen({
                       <div className="cmp-field">
                         <div className="cmp-label-row">
                           <label htmlFor="cmp-lines">Số câu khi AI viết lời</label>
-                          <span className="cmp-label-hint">4 – 48 câu</span>
+                          <span className="cmp-label-hint">{minLines} – 48 câu</span>
                         </div>
                         <div className="cmp-slider-row">
                           <input
                             id="cmp-lines"
                             className="cmp-range"
                             type="range"
-                            min={4}
+                            min={minLines}
                             max={48}
                             step={1}
-                            value={lineCount}
+                            value={targetLines}
                             onChange={e => setLineCount(Number(e.target.value))}
                           />
-                          <span className="cmp-range-value">{lineCount} câu</span>
+                          <span className="cmp-range-value">{targetLines} câu</span>
                         </div>
                         <div className="cmp-chips">
-                          {LINE_PRESETS.map(n => (
+                          {LINE_PRESETS.filter(n => n >= minLines).map(n => (
                             <button
                               key={n}
                               type="button"
-                              className={`cmp-chip ${lineCount === n ? "is-active" : ""}`}
+                              className={`cmp-chip ${targetLines === n ? "is-active" : ""}`}
                               onClick={() => setLineCount(n)}
                             >
                               {n} câu
@@ -802,7 +881,7 @@ export function ComposeScreen({
                   <span className="cmp-label-hint">{needsLyrics ? `Viết lời ${baseLyricsCredit} + tạo nhạc ${estSongCredits} credit` : instrumental ? "Tạo nhạc không lời" : "Tạo nhạc từ lời bạn đã nhập"}</span>
                 </div>
                 {writingLyrics && lyricsJobId && <button type="button" className="cmp-btn-danger" disabled={cancelling} onClick={() => void handleCancelJob(lyricsJobId)}>{cancelling ? "Đang hủy…" : "Hủy"}</button>}
-                <button type="submit" className="cmp-btn-primary" disabled={formBusy || (!topic.trim() && (instrumental || needsLyrics))}>
+                <button type="submit" className="cmp-btn-primary" disabled={formBusy || !hasInput || tooManyTags}>
                   {formBusy ? "Đang sáng tác…" : "Tạo bài hát"}
                 </button>
               </div>
@@ -827,7 +906,7 @@ export function ComposeScreen({
             <div className="cmp-card-head">
               <div>
                 <h2>Tác phẩm của tôi ({compositions.length})</h2>
-                <p>Chọn tác phẩm để nghe lại, chỉnh sửa lời, tập trên Piano hoặc mở trong Studio.</p>
+                <p>Chọn tác phẩm để nghe lại, chỉnh sửa lời hoặc mở trong Studio.</p>
               </div>
             </div>
 
@@ -900,15 +979,6 @@ export function ComposeScreen({
                       </div>
 
                       <div className="cmp-item-actions" onClick={e => e.stopPropagation()}>
-                        <button
-                          type="button"
-                          className="cmp-icon-btn"
-                          disabled={isBusy}
-                          title="Tập tác phẩm này trên đàn Piano 88 phím"
-                          onClick={() => handleOpenPiano(item)}
-                        >
-                          Piano
-                        </button>
                         {item.has_audio && (
                           <button
                             type="button"

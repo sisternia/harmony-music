@@ -257,6 +257,7 @@ class AppContext:
 
         if job.kind == "compose_lyrics":
             from ..modal_client import ModalConfigurationError, is_modal_enabled, modal_generate_lyrics
+            from ..song_composer import count_lyric_lines
 
             cid = job.takes[0]
             comp = self.compositions.update(cid, state="writing_lyrics", error=None)
@@ -275,8 +276,13 @@ class AppContext:
                 else:
                     progress(0.82, f"Qwen 3 đang hoàn thiện bố cục & số câu ({int(elapsed)}s)…")
 
+            outline = comp.get("lyrics_text") or ""
+            section_tags = []
+            if not comp.get("instrumental") and count_lyric_lines(outline) == 0:
+                section_tags = [line.strip() for line in outline.splitlines() if line.strip()]
             lyrics_res = modal_generate_lyrics(
-                topic=comp.get("topic") or comp.get("title") or "Giai điệu bình yên",
+                topic=comp.get("topic") or ("" if section_tags else comp.get("title") or "Giai điệu bình yên"),
+                section_tags=section_tags,
                 language=str(comp.get("language") or "vi"),
                 line_count=int(comp.get("line_count") or 12),
                 genre=str(comp.get("genre") or "ballad"),

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import time
 import uuid
 from pathlib import Path
@@ -72,7 +73,7 @@ def _enrich_composition(ctx: AppContext, item: dict[str, Any]) -> dict[str, Any]
     comp_jobs = [
         j for j in ctx.runner.jobs(f"composition:{cid}") if j.kind in ("compose_song", "compose_lyrics")
     ]
-    job = next((j for j in comp_jobs if j.active), None) or (comp_jobs[-1] if comp_jobs else None)
+    job = next((j for j in comp_jobs if j.active), None) or (comp_jobs[0] if comp_jobs else None)
     if job is not None:
         out["job"] = {
             "id": job.id,
@@ -151,7 +152,12 @@ def build_compositions_router(ctx: AppContext) -> APIRouter:
         ctx.rate_limiter.check("gpu_jobs", client_identity(request, user))
 
         topic = body.topic.strip()
-        if not topic:
+        section_tags = [] if body.instrumental else [tag.strip() for tag in body.section_tags]
+        if any(not re.fullmatch(r"\[[^\[\]\r\n]{1,48}\]", tag) or not tag[1:-1].strip() for tag in section_tags):
+            raise HTTPException(400, "Nhãn phân đoạn phải nằm trong dấu ngoặc vuông.")
+        if len(section_tags) > body.line_count:
+            raise HTTPException(400, "Mỗi đoạn cần ít nhất một câu lời.")
+        if not topic and not section_tags:
             raise HTTPException(400, "Vui lòng nhập chủ đề hoặc ý tưởng bài hát.")
 
         existing_comp: dict[str, Any] | None = None
@@ -183,6 +189,7 @@ def build_compositions_router(ctx: AppContext) -> APIRouter:
             started = time.monotonic()
             lyrics_res = generate_offline_draft_lyrics(
                 topic=topic,
+                section_tags=section_tags,
                 language=body.language,
                 line_count=body.line_count,
                 genre=body.genre,
@@ -256,7 +263,11 @@ def build_compositions_router(ctx: AppContext) -> APIRouter:
             )
 
         draft_title = (existing_comp["title"] if existing_comp else topic[:48].rstrip(".,;:")) or "Sáng tác mới"
+        # Persist the outline with the draft so a queued worker can read it after a restart.
+        outline = "\n".join(section_tags)
         if existing_comp is not None:
+            # An unstructured rewrite can keep its previous lyrics until the job succeeds.
+            replace_outline = bool(section_tags) or not count_lyric_lines(existing_comp["lyrics_text"])
             comp = ctx.compositions.update(
                 existing_comp["id"],
                 topic=topic,
@@ -267,6 +278,7 @@ def build_compositions_router(ctx: AppContext) -> APIRouter:
                 vocal_style=body.vocal_style,
                 instrumental=body.instrumental,
                 duration_sec=body.duration_sec,
+                **({"lyrics_text": outline, "sections": []} if replace_outline else {}),
                 state="writing_lyrics",
                 error=None,
             )
@@ -286,7 +298,7 @@ def build_compositions_router(ctx: AppContext) -> APIRouter:
                 key_label=str(genre_info["key"]),
                 chords=list(genre_info["chords"]),
                 style_tags=str(genre_info["tags"]),
-                lyrics_text="",
+                lyrics_text=outline,
                 sections=[],
                 lyrics_model="Qwen/Qwen3-8B",
                 state="writing_lyrics",
@@ -304,7 +316,12 @@ def build_compositions_router(ctx: AppContext) -> APIRouter:
             if existing_comp is None:
                 ctx.compositions.delete(comp["id"])
             else:
-                ctx.compositions.update(comp["id"], state="done" if existing_comp.get("has_audio") else "draft")
+                ctx.compositions.update(
+                    comp["id"],
+                    state=existing_comp["state"],
+                    lyrics_text=existing_comp["lyrics_text"],
+                    sections=existing_comp["sections"],
+                )
             raise
 
         return {
@@ -432,7 +449,9 @@ def build_compositions_router(ctx: AppContext) -> APIRouter:
             updates["lyrics_text"] = txt
             updates["sections"] = parse_lyrics_to_sections(txt)
             updates["line_count"] = count_lyric_lines(txt)
-        updates["seed"] = int(body.seed)
+        updates["seed"] = (
+            ctx.compositions.reserve_unique_seed(cid) if int(body.seed) < 0 else int(body.seed)
+        )
 
         item = ctx.compositions.update(cid, **updates)
 

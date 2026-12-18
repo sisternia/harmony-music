@@ -285,6 +285,34 @@ class CompositionStore:
         self._write_disk_meta(item)
         return item
 
+    def reserve_unique_seed(self, cid: str) -> int:
+        """Assign a random generation seed not used by this owner's compositions."""
+        with self._lock, self.db.connect() as conn:
+            if conn.backend == "sqlite":
+                conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT owner_id FROM compositions WHERE id = ?", (cid,)).fetchone()
+            if row is None:
+                raise KeyError(cid)
+            owner_id = row["owner_id"]
+            if conn.backend == "postgresql":
+                conn.execute(
+                    "SELECT pg_advisory_xact_lock(hashtext(COALESCE(owner_id, '__guest__'))) "
+                    "FROM compositions WHERE id = ?",
+                    (cid,),
+                )
+            if owner_id is None:
+                rows = conn.execute("SELECT seed FROM compositions WHERE owner_id IS NULL AND seed >= 0").fetchall()
+            else:
+                rows = conn.execute("SELECT seed FROM compositions WHERE owner_id = ? AND seed >= 0", (owner_id,)).fetchall()
+            used = {int(seed_row["seed"]) for seed_row in rows}
+            seed = secrets.randbelow(2**31)
+            while seed in used:
+                seed = secrets.randbelow(2**31)
+            conn.execute("UPDATE compositions SET seed = ?, updated_at = ? WHERE id = ?", (seed, _utc_now(), cid))
+            updated = conn.execute("SELECT * FROM compositions WHERE id = ?", (cid,)).fetchone()
+        self._write_disk_meta(self._row_to_dict(updated))
+        return seed
+
     def delete(self, cid: str) -> None:
         with self._lock, self.db.connect() as conn:
             conn.execute("DELETE FROM compositions WHERE id = ?", (cid,))
