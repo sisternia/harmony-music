@@ -37,5 +37,7 @@ export const overviewApi = {
     orderCode: string,
     payload: { admin_note?: string; refund_tx_ref?: string; force_if_insufficient_credits?: boolean },
   ) => api.adminDirectRefundOrder(orderCode, payload),
+  syncPayosOrders: () => api.adminSyncPayosOrders({ includeRecentExpired: true, limit: 20 }),
+  syncPayosOrder: (orderCode: string) => api.adminSyncPayosOrder(orderCode),
 };
 

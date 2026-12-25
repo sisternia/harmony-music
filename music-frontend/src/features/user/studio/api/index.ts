@@ -1482,6 +1482,27 @@ export const api = {
     ),
   adminRejectRefund: (refundId: number, body: { admin_note: string }) =>
     request<RefundRequestRecord>(`/api/admin/refunds/${refundId}/reject`, json("POST", body)),
+  adminSyncPayosOrders: (opts?: { includeRecentExpired?: boolean; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (opts?.includeRecentExpired !== undefined) {
+      qs.set("include_recent_expired", opts.includeRecentExpired ? "true" : "false");
+    }
+    if (opts?.limit !== undefined) qs.set("limit", String(opts.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return request<{
+      payos_configured: boolean;
+      checked: number;
+      paid: number;
+      expired: number;
+      cancelled: number;
+      unchanged: number;
+      orders: PaymentOrder[];
+    }>(`/api/admin/orders/sync-payos${suffix}`, { method: "POST" });
+  },
+  adminSyncPayosOrder: (orderCode: string) =>
+    request<PaymentOrder>(`/api/admin/orders/${encodeURIComponent(orderCode)}/sync-payos`, {
+      method: "POST",
+    }),
   adminDirectRefundOrder: (
     orderCode: string,
     body: { admin_note?: string; refund_tx_ref?: string; force_if_insufficient_credits?: boolean },

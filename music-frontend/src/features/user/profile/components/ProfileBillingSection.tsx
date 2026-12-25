@@ -186,6 +186,7 @@ export function ProfileBillingSection({
   const [refundError, setRefundError] = useState<string | null>(null);
   const autoOpenedSku = useRef<string | null>(null);
   const handledPayosReturn = useRef<number | null>(null);
+  const autoSyncedPending = useRef<Set<string>>(new Set());
 
   const catalogQuery = useQuery({
     queryKey: ["billing-catalog"],
@@ -501,6 +502,56 @@ export function ProfileBillingSection({
 
   const orders = ordersQuery.data?.orders ?? [];
   const pendingOrders = orders.filter((o) => o.status === "pending");
+
+  // Quietly verify any pending PayOS order once when returning to /profile?tab=billing
+  useEffect(() => {
+    if (activeOrderCode) return;
+    const pendingPayos = (ordersQuery.data?.orders ?? []).filter(
+      (o) => o.status === "pending" && o.provider === "payos" && !autoSyncedPending.current.has(o.order_code),
+    );
+    if (pendingPayos.length === 0) return;
+    const targets = pendingPayos.slice(0, 3);
+    for (const o of targets) autoSyncedPending.current.add(o.order_code);
+    let cancelled = false;
+    void (async () => {
+      let anySettled = false;
+      let anyChanged = false;
+      let settledOrder: PaymentOrder | null = null;
+      for (const ord of targets) {
+        try {
+          const latest = await api.getBillingOrder(ord.order_code);
+          if (latest.status !== ord.status) anyChanged = true;
+          if (latest.status === "paid") {
+            anySettled = true;
+            settledOrder = latest;
+          }
+        } catch {
+          // Ignore transient network errors
+        }
+      }
+      if (cancelled || !anyChanged) return;
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["usage-me"] }),
+        qc.invalidateQueries({ queryKey: ["storage-me"] }),
+        qc.invalidateQueries({ queryKey: ["shares-me"] }),
+        qc.invalidateQueries({ queryKey: ["songscriptions"] }),
+        qc.invalidateQueries({ queryKey: ["billing-orders"] }),
+        qc.invalidateQueries({ queryKey: ["billing-transactions"] }),
+      ]);
+      if (anySettled && settledOrder) {
+        const planNote =
+          settledOrder.item_kind === "plan" && settledOrder.plan_grant
+            ? ` Đã kích hoạt gói ${labelPlan(settledOrder.plan_grant, "marketing")}!`
+            : "";
+        onNotify(
+          `Đã xác nhận thanh toán đơn ${settledOrder.order_code}! Cộng +${settledOrder.credits_grant.toLocaleString("vi-VN")} credit.${planNote}`,
+        );
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [ordersQuery.data?.orders, activeOrderCode, qc, onNotify]);
   const activePlanName = entitlements?.label ?? labelPlan(currentPlan, "marketing");
   const expiryLabel = formatDateOnly(entitlements?.plan_expires_at ?? planExpiresAt);
   const queueLabel = entitlements?.queue_label ?? (currentPlan === "academy" ? "Ưu tiên cao nhất" : currentPlan === "pro" ? "Ưu tiên cao" : "Tiêu chuẩn");

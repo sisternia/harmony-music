@@ -1303,6 +1303,119 @@ class BillingAndDurationCreditsTests(unittest.TestCase):
         resub_ok = self.client.post("/api/billing/orders", json={"sku": "pro_monthly"}, headers=self.alice_headers)
         self.assertEqual(resub_ok.status_code, 200)
 
+    def test_payos_auto_reconcile_and_admin_sync_recovers_paid_even_after_local_expiry(self) -> None:
+        with patch.dict(
+            os.environ,
+            {
+                "PAYOS_CLIENT_ID": "cid-rec",
+                "PAYOS_API_KEY": "akey-rec",
+                "PAYOS_CHECKSUM_KEY": "checksum-rec-2026",
+                "PAYMENT_SANDBOX_ENABLED": "false",
+            },
+            clear=False,
+        ):
+            def _fake_create(_cfg, **kwargs):
+                return {
+                    "bin": "970418",
+                    "accountNumber": "8869273012",
+                    "accountName": "HARMONY",
+                    "amount": kwargs["amount_vnd"],
+                    "description": f"CS {kwargs['description']}",
+                    "orderCode": kwargs["payos_order_code"],
+                    "paymentLinkId": f"plink_{kwargs['payos_order_code']}",
+                    "checkoutUrl": f"https://pay.payos.vn/web/{kwargs['payos_order_code']}",
+                    "qrCode": "000201...",
+                    "status": "PENDING",
+                }
+
+            with patch("cover_studio.usage_store.create_payos_payment_link", side_effect=_fake_create):
+                ord_alice = self.client.post(
+                    "/api/billing/orders", json={"sku": "pro_monthly"}, headers=self.alice_headers
+                ).json()
+                ord_bob_paid = self.client.post(
+                    "/api/billing/orders", json={"sku": "pack_starter"}, headers=self.bob_headers
+                ).json()
+                ord_bob_exp = self.client.post(
+                    "/api/billing/orders", json={"sku": "pack_standard"}, headers=self.bob_headers
+                ).json()
+
+            # Simulate: Alice's pending order passed local expires_at (30m) BEFORE sync,
+            # AND Bob's paid order was already mistakenly marked 'expired' locally!
+            conn = sqlite3.connect(self.app.state.usage.db_path)
+            try:
+                with conn:
+                    conn.execute(
+                        "UPDATE payment_orders SET expires_at = ? WHERE order_code = ?",
+                        ("2020-01-01T00:00:00+00:00", ord_alice["order_code"]),
+                    )
+                    conn.execute(
+                        "UPDATE payment_orders SET status = 'expired' WHERE order_code = ?",
+                        (ord_bob_paid["order_code"],),
+                    )
+            finally:
+                conn.close()
+
+            # Non-admin users are rejected with 403 on admin PayOS sync endpoints
+            self.assertEqual(
+                self.client.post("/api/admin/orders/sync-payos", headers=self.alice_headers).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.post(
+                    f"/api/admin/orders/{ord_alice['order_code']}/sync-payos", headers=self.alice_headers
+                ).status_code,
+                403,
+            )
+
+            payos_states = {
+                int(ord_alice["payos_order_code"]): {
+                    "id": "payos-tx-alice",
+                    "status": "PAID",
+                    "amountPaid": 149000,
+                    "transactions": [{"reference": "REF-ALICE-001"}],
+                },
+                int(ord_bob_paid["payos_order_code"]): {
+                    "id": "payos-tx-bob",
+                    "status": "PAID",
+                    "amountPaid": 49000,
+                    "transactions": [{"reference": "REF-BOB-002"}],
+                },
+                int(ord_bob_exp["payos_order_code"]): {
+                    "id": "payos-tx-bob-exp",
+                    "status": "EXPIRED",
+                    "amountPaid": 0,
+                    "transactions": [],
+                },
+            }
+
+            with patch(
+                "cover_studio.usage_store.get_payos_payment_link",
+                side_effect=lambda _cfg, code: payos_states.get(int(code)),
+            ):
+                # Admin sync-all reconciles pending AND recently expired PayOS orders in one shot
+                res = self.client.post("/api/admin/orders/sync-payos", headers=self.admin_headers)
+                self.assertEqual(res.status_code, 200, res.text)
+                body = res.json()
+                self.assertTrue(body["payos_configured"])
+                self.assertEqual(body["checked"], 3)
+                self.assertEqual(body["paid"], 2)
+                self.assertEqual(body["expired"], 1)
+
+            # Verify Alice received Pro Studio + 200 cr even though expires_at had passed locally!
+            me_alice = self.client.get("/api/usage/me", headers=self.alice_headers).json()
+            self.assertEqual(me_alice["wallet"]["plan"], "pro")
+            self.assertEqual(me_alice["wallet"]["credits_balance"], 210)
+
+            # Verify Bob's previously-expired order recovered cleanly (+50 cr -> 60 cr)
+            me_bob = self.client.get("/api/usage/me", headers=self.bob_headers).json()
+            self.assertEqual(me_bob["wallet"]["credits_balance"], 60)
+
+            # Verify Bob's unpaid order became expired
+            bob_exp_ord = self.client.get(
+                f"/api/billing/orders/{ord_bob_exp['order_code']}?sync=false", headers=self.bob_headers
+            ).json()
+            self.assertEqual(bob_exp_ord["status"], "expired")
+
 
 if __name__ == "__main__":
     unittest.main()

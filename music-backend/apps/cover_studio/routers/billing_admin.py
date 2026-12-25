@@ -397,6 +397,19 @@ def build_billing_admin_router(ctx: AppContext) -> APIRouter:
             admin_note=body.admin_note,
         )
 
+    @router.post("/api/admin/orders/sync-payos")
+    def admin_sync_pending_payos_orders(request: Request, include_recent_expired: bool = True, limit: int = 20):
+        require_admin_user(request)
+        return ctx.usage.reconcile_pending_payos_orders(
+            max_orders=limit,
+            include_recent_expired=include_recent_expired,
+        )
+
+    @router.post("/api/admin/orders/{order_code}/sync-payos")
+    def admin_sync_single_payos_order(order_code: str, request: Request):
+        admin = require_admin_user(request)
+        return ctx.usage.sync_payment_order_with_gateway(order_code, user=admin, check_expired=True)
+
     @router.post("/api/admin/orders/{order_code}/refund")
     def admin_direct_refund_order(order_code: str, body: AdminRefundApproveIn, request: Request):
         admin = require_admin_user(request)

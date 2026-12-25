@@ -14,6 +14,7 @@ from contextlib import contextmanager
 import hashlib
 import hmac
 import json
+import logging
 import math
 import os
 import re
@@ -40,6 +41,8 @@ from .payos_client import (
     get_payos_payment_link,
     read_billing_env,
 )
+
+log = logging.getLogger(__name__)
 
 # Default starting credits for new accounts (controlled onboarding bonus)
 DEFAULT_INITIAL_CREDITS = 10
@@ -1269,20 +1272,26 @@ class UsageStore:
         self,
         order_code: str,
         user: AuthUser | None = None,
+        *,
+        check_expired: bool = False,
     ) -> dict[str, Any]:
-        """For pending PayOS orders, query PayOS API v2 directly so localhost & delayed webhooks still settle instantly."""
-        current = self.get_payment_order(order_code, user=user)
-        if current.get("status") != "pending":
+        """For pending (and optionally expired) PayOS orders, query PayOS API v2 directly BEFORE local expiry
+        so delayed/missing webhooks or closed browser tabs never leave a paid order stuck or wrongly expired.
+        """
+        current = self.get_payment_order(order_code, user=user, expire_if_overdue=False)
+        status = str(current.get("status") or "")
+        eligible_statuses = ("pending", "expired") if check_expired else ("pending",)
+        if status not in eligible_statuses:
             return current
         if current.get("provider") != "payos" or not current.get("payos_order_code"):
-            return current
+            return self.get_payment_order(order_code, user=user, expire_if_overdue=True) if status == "pending" else current
         payos_cfg = get_payos_config()
         if not payos_cfg.configured:
-            return current
+            return self.get_payment_order(order_code, user=user, expire_if_overdue=True) if status == "pending" else current
 
         remote = get_payos_payment_link(payos_cfg, int(current["payos_order_code"]))
         if not isinstance(remote, dict):
-            return current
+            return self.get_payment_order(order_code, user=user, expire_if_overdue=True) if status == "pending" else current
 
         remote_status = str(remote.get("status") or "").upper()
         amount_paid = int(remote.get("amountPaid") or 0)
@@ -1300,10 +1309,11 @@ class UsageStore:
                 amount_vnd=amount_paid,
                 provider_tx_id=tx_ref,
                 provider="payos",
+                allow_expired=True,
             )
             return settled["order"]
 
-        if remote_status in ("CANCELLED", "EXPIRED"):
+        if status == "pending" and remote_status in ("CANCELLED", "EXPIRED"):
             next_status = "cancelled" if remote_status == "CANCELLED" else "expired"
             changed = False
             with self._lock, self._connect() as conn:
@@ -1315,7 +1325,7 @@ class UsageStore:
                 row = conn.execute(
                     "SELECT * FROM payment_orders WHERE order_code = ?", (current["order_code"],)
                 ).fetchone()
-                updated = self._serialize_order(dict(row))
+                updated = self._attach_refund_meta_conn(conn, self._serialize_order(dict(row)))
             if changed:
                 send_billing_notification(
                     next_status,
@@ -1324,7 +1334,94 @@ class UsageStore:
                 )
             return updated
 
+        if status == "pending":
+            return self.get_payment_order(order_code, user=user, expire_if_overdue=True)
         return current
+
+    def reconcile_pending_payos_orders(
+        self,
+        *,
+        max_orders: int = 15,
+        include_recent_expired: bool = False,
+        recent_expired_hours: int = 24,
+    ) -> dict[str, Any]:
+        """Reconcile pending (and optionally recently expired) PayOS orders against PayOS API v2."""
+        payos_cfg = get_payos_config()
+        if not payos_cfg.configured:
+            return {
+                "payos_configured": False,
+                "checked": 0,
+                "paid": 0,
+                "expired": 0,
+                "cancelled": 0,
+                "unchanged": 0,
+                "orders": [],
+            }
+        lim = max(1, min(50, int(max_orders)))
+        candidates: list[tuple[str, str]] = []
+        with self._lock, self._connect() as conn:
+            pending_rows = conn.execute(
+                """
+                SELECT order_code, status FROM payment_orders
+                WHERE provider = 'payos' AND payos_order_code IS NOT NULL AND status = 'pending'
+                ORDER BY created_at DESC
+                LIMIT ?
+                """,
+                (lim,),
+            ).fetchall()
+            candidates.extend((str(r["order_code"]), str(r["status"])) for r in pending_rows)
+            if include_recent_expired and len(candidates) < lim:
+                cutoff = (datetime.now(timezone.utc) - timedelta(hours=max(1, int(recent_expired_hours)))).isoformat(
+                    timespec="seconds"
+                )
+                rem = lim - len(candidates)
+                exp_rows = conn.execute(
+                    """
+                    SELECT order_code, status FROM payment_orders
+                    WHERE provider = 'payos' AND payos_order_code IS NOT NULL
+                      AND status = 'expired' AND created_at >= ?
+                    ORDER BY created_at DESC
+                    LIMIT ?
+                    """,
+                    (cutoff, rem),
+                ).fetchall()
+                candidates.extend((str(r["order_code"]), str(r["status"])) for r in exp_rows)
+
+        paid = 0
+        expired = 0
+        cancelled = 0
+        unchanged = 0
+        updated_orders: list[dict[str, Any]] = []
+        for code, prev_status in candidates:
+            try:
+                res = self.sync_payment_order_with_gateway(
+                    code,
+                    check_expired=(prev_status == "expired"),
+                )
+            except Exception as exc:  # noqa: BLE001
+                log.warning("PayOS reconcile failed for order=%s: %s", code, exc)
+                continue
+            new_status = str(res.get("status") or prev_status)
+            if new_status != prev_status:
+                if new_status == "paid":
+                    paid += 1
+                elif new_status == "expired":
+                    expired += 1
+                elif new_status == "cancelled":
+                    cancelled += 1
+                updated_orders.append(res)
+            else:
+                unchanged += 1
+
+        return {
+            "payos_configured": True,
+            "checked": len(candidates),
+            "paid": paid,
+            "expired": expired,
+            "cancelled": cancelled,
+            "unchanged": unchanged,
+            "orders": updated_orders,
+        }
 
     def _expire_pending_order_conn(
         self, conn: sqlite3.Connection, row_dict: dict[str, Any]
@@ -1408,7 +1505,13 @@ class UsageStore:
             "refund_tx_ref": ref["refund_tx_ref"],
         }
 
-    def get_payment_order(self, order_code: str, user: AuthUser | None = None) -> dict[str, Any]:
+    def get_payment_order(
+        self,
+        order_code: str,
+        user: AuthUser | None = None,
+        *,
+        expire_if_overdue: bool = True,
+    ) -> dict[str, Any]:
         code = order_code.strip().upper()
         newly_expired: dict[str, Any] | None = None
         with self._lock, self._connect() as conn:
@@ -1417,7 +1520,10 @@ class UsageStore:
                 raise HTTPException(404, f"Không tìm thấy đơn hàng: {code}")
             if user is not None and not user.is_admin and int(row["user_id"]) != user.user_id:
                 raise HTTPException(403, "Bạn không có quyền xem đơn hàng này.")
-            row_dict, did_expire = self._expire_pending_order_conn(conn, dict(row))
+            if expire_if_overdue:
+                row_dict, did_expire = self._expire_pending_order_conn(conn, dict(row))
+            else:
+                row_dict, did_expire = dict(row), False
             serialized = self._attach_refund_meta_conn(conn, self._serialize_order(row_dict))
             if did_expire:
                 newly_expired = serialized
@@ -1501,6 +1607,7 @@ class UsageStore:
         provider_tx_id: str = "",
         provider: str = "webhook",
         expected_user_id: int | None = None,
+        allow_expired: bool = False,
     ) -> dict[str, Any]:
         """Atomically and idempotently settle a payment order, grant credits/plan, and append wallet ledger."""
         code = order_code.strip().upper()
@@ -1508,6 +1615,7 @@ class UsageStore:
         now = _utc_now()
         underpaid_notice: tuple[dict[str, Any], int, str] | None = None
         settled_payload: dict[str, Any] | None = None
+        can_recover_expired = bool(allow_expired or provider in ("payos", "sepay"))
         with self._lock, self._connect() as conn:
             row = conn.execute("SELECT * FROM payment_orders WHERE order_code = ?", (code,)).fetchone()
             if row is None:
@@ -1524,7 +1632,8 @@ class UsageStore:
                     "already_paid": True,
                 }
 
-            if row["status"] != "pending":
+            allowed_statuses = ("pending", "expired") if can_recover_expired else ("pending",)
+            if row["status"] not in allowed_statuses:
                 raise HTTPException(409, f"Đơn hàng đang ở trạng thái '{row['status']}', không thể xác nhận thanh toán.")
 
             if tx_ref:
@@ -1540,17 +1649,30 @@ class UsageStore:
                 shortfall_msg = f"Số tiền chuyển khoản chưa đủ ({int(amount_vnd):,}đ < {required_amount:,}đ)."
                 underpaid_notice = (self._serialize_order(dict(row)), int(amount_vnd), shortfall_msg)
             else:
-                cur = conn.execute(
-                    """
-                    UPDATE payment_orders
-                    SET status = 'paid',
-                        paid_at = ?,
-                        provider = ?,
-                        provider_tx_id = COALESCE(NULLIF(?, ''), provider_tx_id)
-                    WHERE order_code = ? AND status = 'pending'
-                    """,
-                    (now, provider[:40], tx_ref, code),
-                )
+                if can_recover_expired:
+                    cur = conn.execute(
+                        """
+                        UPDATE payment_orders
+                        SET status = 'paid',
+                            paid_at = ?,
+                            provider = ?,
+                            provider_tx_id = COALESCE(NULLIF(?, ''), provider_tx_id)
+                        WHERE order_code = ? AND status IN ('pending', 'expired')
+                        """,
+                        (now, provider[:40], tx_ref, code),
+                    )
+                else:
+                    cur = conn.execute(
+                        """
+                        UPDATE payment_orders
+                        SET status = 'paid',
+                            paid_at = ?,
+                            provider = ?,
+                            provider_tx_id = COALESCE(NULLIF(?, ''), provider_tx_id)
+                        WHERE order_code = ? AND status = 'pending'
+                        """,
+                        (now, provider[:40], tx_ref, code),
+                    )
                 if cur.rowcount == 0:
                     refreshed = conn.execute("SELECT * FROM payment_orders WHERE order_code = ?", (code,)).fetchone()
                     wallet = conn.execute("SELECT * FROM user_wallets WHERE user_id = ?", (row["user_id"],)).fetchone()

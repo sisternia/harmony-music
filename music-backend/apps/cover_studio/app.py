@@ -11,7 +11,9 @@ Routes are modularized by domain under `cover_studio.routers`:
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
+import logging
 import os
 from pathlib import Path
 import time
@@ -106,8 +108,49 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        yield
-        ctx.close()
+        reconcile_task: asyncio.Task[None] | None = None
+        env_name = os.environ.get("ENVIRONMENT", "").strip().lower()
+        try:
+            interval_sec = float(os.environ.get("PAYOS_AUTO_RECONCILE_INTERVAL_SEC", "30") or "30")
+        except ValueError:
+            interval_sec = 30.0
+        if env_name != "test" and interval_sec > 0:
+            reconcile_log = logging.getLogger("cover_studio.payos_reconciler")
+
+            async def _payos_reconcile_loop() -> None:
+                await asyncio.sleep(5.0)
+                while True:
+                    try:
+                        summary = await asyncio.to_thread(
+                            ctx.usage.reconcile_pending_payos_orders,
+                            max_orders=15,
+                            include_recent_expired=False,
+                        )
+                        if summary.get("paid") or summary.get("expired") or summary.get("cancelled"):
+                            reconcile_log.info(
+                                "PayOS auto-reconcile updated orders: paid=%s expired=%s cancelled=%s checked=%s",
+                                summary.get("paid"),
+                                summary.get("expired"),
+                                summary.get("cancelled"),
+                                summary.get("checked"),
+                            )
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as exc:  # noqa: BLE001
+                        reconcile_log.warning("PayOS auto-reconcile error: %s", exc)
+                    await asyncio.sleep(max(10.0, interval_sec))
+
+            reconcile_task = asyncio.create_task(_payos_reconcile_loop())
+        try:
+            yield
+        finally:
+            if reconcile_task is not None:
+                reconcile_task.cancel()
+                try:
+                    await reconcile_task
+                except asyncio.CancelledError:
+                    pass
+            ctx.close()
 
     app = FastAPI(title="Harmony Auralis Cover Studio", lifespan=lifespan)
 

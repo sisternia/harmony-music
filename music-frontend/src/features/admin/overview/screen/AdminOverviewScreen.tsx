@@ -34,6 +34,8 @@ export function AdminOverviewScreen({
   const [serverToggleBusy, setServerToggleBusy] = useState(false);
   const [refundModal, setRefundModal] = useState<RefundModalState>(null);
   const [refundBusy, setRefundBusy] = useState(false);
+  const [syncingPayosAll, setSyncingPayosAll] = useState(false);
+  const [syncingOrderCode, setSyncingOrderCode] = useState<string | null>(null);
 
   const analyticsQuery = useQuery({
     queryKey: ["admin-usage", authUser?.user_id],
@@ -96,6 +98,58 @@ export function AdminOverviewScreen({
       showToast(`Đã sao chép ${label}.`);
     } catch {
       showToast(`${label}: ${text}`);
+    }
+  };
+
+  const handleSyncAllPayos = async () => {
+    if (syncingPayosAll) return;
+    setSyncingPayosAll(true);
+    try {
+      const res = await overviewApi.syncPayosOrders();
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["admin-usage"] }),
+        qc.invalidateQueries({ queryKey: ["usage-me"] }),
+        qc.invalidateQueries({ queryKey: ["billing-orders"] }),
+      ]);
+      if (!res.payos_configured) {
+        showToast("PayOS chưa được cấu hình trên server.", "error");
+      } else if (res.checked === 0) {
+        showToast("Không có đơn PayOS nào đang chờ đối soát.");
+      } else {
+        showToast(
+          `Đã đối soát ${res.checked} đơn PayOS: ${res.paid} đã thanh toán, ${res.expired} hết hạn, ${res.cancelled} đã hủy.`,
+        );
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Không thể đồng bộ đơn PayOS.", "error");
+    } finally {
+      setSyncingPayosAll(false);
+    }
+  };
+
+  const handleSyncSinglePayos = async (orderCode: string) => {
+    if (syncingOrderCode) return;
+    setSyncingOrderCode(orderCode);
+    try {
+      const updated = await overviewApi.syncPayosOrder(orderCode);
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["admin-usage"] }),
+        qc.invalidateQueries({ queryKey: ["usage-me"] }),
+        qc.invalidateQueries({ queryKey: ["billing-orders"] }),
+      ]);
+      if (updated.status === "paid") {
+        showToast(`Đơn ${orderCode} đã thanh toán trên PayOS — đã cộng credit & kích hoạt gói thành công!`);
+      } else if (updated.status === "expired") {
+        showToast(`Đơn ${orderCode} đã hết hạn trên PayOS (chưa nhận tiền).`);
+      } else if (updated.status === "cancelled") {
+        showToast(`Đơn ${orderCode} đã bị hủy trên PayOS.`);
+      } else {
+        showToast(`Đơn ${orderCode} hiện vẫn đang chờ chuyển khoản trên PayOS.`);
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : `Không thể kiểm tra đơn ${orderCode}.`, "error");
+    } finally {
+      setSyncingOrderCode(null);
     }
   };
 
@@ -485,9 +539,20 @@ export function AdminOverviewScreen({
               {formatVnd(revenue?.estimated_cogs_vnd ?? 0)})
             </p>
           </div>
-          <span className={`admin-badge ${(revenue?.gross_margin_pct ?? 0) >= 60 ? "ok" : "lavender"}`}>
-            {revenue?.gross_margin_pct != null ? `Biên gộp ${revenue.gross_margin_pct}%` : "Unit Economics"}
-          </span>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className="admin-btn admin-btn-sm"
+              disabled={syncingPayosAll}
+              onClick={() => void handleSyncAllPayos()}
+              title="Kiểm tra trực tiếp trạng thái các đơn Chờ CK / vừa hết hạn với cổng PayOS"
+            >
+              {syncingPayosAll ? "Đang đồng bộ…" : "Đồng bộ PayOS"}
+            </button>
+            <span className={`admin-badge ${(revenue?.gross_margin_pct ?? 0) >= 60 ? "ok" : "lavender"}`}>
+              {revenue?.gross_margin_pct != null ? `Biên gộp ${revenue.gross_margin_pct}%` : "Unit Economics"}
+            </span>
+          </div>
         </div>
 
         {analytics?.recent_orders?.length ? (
@@ -560,6 +625,15 @@ export function AdminOverviewScreen({
                             }
                           >
                             {matchedPendingRef ? "Duyệt hoàn" : "Hoàn tiền"}
+                          </button>
+                        ) : ord.provider === "payos" && (ord.status === "pending" || ord.status === "expired") ? (
+                          <button
+                            type="button"
+                            className="admin-btn admin-btn-sm"
+                            disabled={syncingOrderCode !== null}
+                            onClick={() => void handleSyncSinglePayos(ord.order_code)}
+                          >
+                            {syncingOrderCode === ord.order_code ? "Đang kiểm tra…" : "Kiểm tra PayOS"}
                           </button>
                         ) : (
                           <span className="admin-cell-sub">—</span>
