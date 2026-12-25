@@ -157,6 +157,7 @@ class ObservabilityAndMonitoringTests(unittest.TestCase):
     def test_gpu_slow_sla_adaptive_spike_error_spike_and_webhook_cooldown(self) -> None:
         store = UsageStore(self.root)
         user = AuthUser(user_id=7, email="pianist@example.com", role="USER")
+        store.topup_wallet(user.user_id, add_credits=20, email=user.email)
         sent_webhooks: list[tuple[str, dict]] = []
 
         dispatcher = AlertWebhookDispatcher(

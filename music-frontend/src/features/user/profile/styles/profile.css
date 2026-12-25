@@ -1522,6 +1522,15 @@
   color: var(--ok);
 }
 
+.pb-btn-current:disabled {
+  opacity: 1;
+  background: var(--ok-soft);
+  border-color: color-mix(in srgb, var(--ok) 35%, var(--line));
+  color: var(--ok);
+  font-weight: 600;
+  cursor: default;
+}
+
 .pb-plan-head p {
   margin: 4px 0 0;
   font-size: 12.5px;

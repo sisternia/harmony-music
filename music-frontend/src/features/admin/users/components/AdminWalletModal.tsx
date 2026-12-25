@@ -63,9 +63,9 @@ export function AdminWalletModal({
               value={plan}
               onChange={e => setPlan(e.target.value as WalletPlan)}
             >
-              <option value="free">Miễn phí (50 credit khởi tạo)</option>
-              <option value="pro">Pro (500 credit/tháng)</option>
-              <option value="academy">Học viện (3.000 credit/tháng)</option>
+              <option value="free">Miễn phí (10 credit khởi tạo)</option>
+              <option value="pro">Pro (200 credit/tháng)</option>
+              <option value="academy">Học viện (1.200 credit/tháng)</option>
             </select>
           </div>
 

@@ -42,7 +42,7 @@ from .payos_client import (
 )
 
 # Default starting credits for new accounts (controlled onboarding bonus)
-DEFAULT_INITIAL_CREDITS = 50
+DEFAULT_INITIAL_CREDITS = 10
 
 # Credit cost per AI job kind (base cost for <= 4 minutes)
 JOB_CREDIT_COSTS: dict[str, int] = {
@@ -71,9 +71,15 @@ COMPUTE_RATE_USD_PER_SEC: dict[str, float] = {
 }
 
 PLAN_MONTHLY_CREDITS: dict[str, int] = {
-    "free": 50,
-    "pro": 500,
-    "academy": 3000,
+    "free": 10,
+    "pro": 200,
+    "academy": 1200,
+}
+
+PLAN_RANK: dict[str, int] = {
+    "free": 0,
+    "pro": 1,
+    "academy": 2,
 }
 
 # Single source of truth for subscription plan entitlements (strictly separate from one-time credit packs!)
@@ -81,7 +87,7 @@ PLAN_ENTITLEMENTS: dict[str, dict[str, Any]] = {
     "free": {
         "plan": "free",
         "label": "Miễn phí",
-        "monthly_credits": 50,
+        "monthly_credits": 10,
         "queue_priority": 0,
         "queue_label": "Tiêu chuẩn",
         "priority_queue": False,
@@ -95,7 +101,7 @@ PLAN_ENTITLEMENTS: dict[str, dict[str, Any]] = {
     "pro": {
         "plan": "pro",
         "label": "Pro Studio",
-        "monthly_credits": 500,
+        "monthly_credits": 200,
         "queue_priority": 1,
         "queue_label": "Ưu tiên cao",
         "priority_queue": True,
@@ -109,7 +115,7 @@ PLAN_ENTITLEMENTS: dict[str, dict[str, Any]] = {
     "academy": {
         "plan": "academy",
         "label": "Học viện",
-        "monthly_credits": 3000,
+        "monthly_credits": 1200,
         "queue_priority": 2,
         "queue_label": "Ưu tiên cao nhất",
         "priority_queue": True,
@@ -137,8 +143,8 @@ BILLING_CATALOG: tuple[dict[str, Any], ...] = (
         "billing_cycle": "monthly",
         "duration_days": 30,
         "title": "Gói Pro Studio (1 tháng)",
-        "subtitle": "Mở khóa đầy đủ quyền lợi Pro (30 ngày) + tặng 500 credit",
-        "credits": 500,
+        "subtitle": "Mở khóa đầy đủ quyền lợi Pro (30 ngày) + tặng 200 credit",
+        "credits": 200,
         "amount_vnd": 149_000,
         "badge": None,
         "popular": True,
@@ -150,8 +156,8 @@ BILLING_CATALOG: tuple[dict[str, Any], ...] = (
         "billing_cycle": "yearly",
         "duration_days": 365,
         "title": "Gói Pro Studio (1 năm)",
-        "subtitle": "Mở khóa đầy đủ quyền lợi Pro (12 tháng) + tặng 6.000 credit · Tiết kiệm 20%",
-        "credits": 6000,
+        "subtitle": "Mở khóa đầy đủ quyền lợi Pro (12 tháng) + tặng 2.400 credit · Tiết kiệm 20%",
+        "credits": 2400,
         "amount_vnd": 1_428_000,
         "badge": "Tiết kiệm 20%",
         "popular": True,
@@ -163,8 +169,8 @@ BILLING_CATALOG: tuple[dict[str, Any], ...] = (
         "billing_cycle": "monthly",
         "duration_days": 30,
         "title": "Gói Học viện (1 tháng)",
-        "subtitle": "Mở khóa toàn bộ quyền lợi Học viện (30 ngày) + tặng 3.000 credit",
-        "credits": 3000,
+        "subtitle": "Mở khóa toàn bộ quyền lợi Học viện (30 ngày) + tặng 1.200 credit",
+        "credits": 1200,
         "amount_vnd": 690_000,
         "badge": None,
         "popular": False,
@@ -176,8 +182,8 @@ BILLING_CATALOG: tuple[dict[str, Any], ...] = (
         "billing_cycle": "yearly",
         "duration_days": 365,
         "title": "Gói Học viện (1 năm)",
-        "subtitle": "Mở khóa toàn bộ quyền lợi Học viện (12 tháng) + tặng 36.000 credit · Tiết kiệm 20%",
-        "credits": 36000,
+        "subtitle": "Mở khóa toàn bộ quyền lợi Học viện (12 tháng) + tặng 14.400 credit · Tiết kiệm 20%",
+        "credits": 14400,
         "amount_vnd": 6_600_000,
         "badge": "Tiết kiệm 20%",
         "popular": False,
@@ -188,9 +194,9 @@ BILLING_CATALOG: tuple[dict[str, Any], ...] = (
         "plan": None,
         "billing_cycle": "once",
         "duration_days": 0,
-        "title": "Gói nạp 150 Credit",
+        "title": "Gói nạp 50 Credit",
         "subtitle": "Chỉ nạp thêm credit (không đổi gói hiện tại) · Không hết hạn",
-        "credits": 150,
+        "credits": 50,
         "amount_vnd": 49_000,
         "badge": None,
         "popular": False,
@@ -201,9 +207,9 @@ BILLING_CATALOG: tuple[dict[str, Any], ...] = (
         "plan": None,
         "billing_cycle": "once",
         "duration_days": 0,
-        "title": "Gói nạp 400 Credit",
-        "subtitle": "Chỉ nạp thêm credit (tiết kiệm 10%) · Không đổi gói · Không hết hạn",
-        "credits": 400,
+        "title": "Gói nạp 140 Credit",
+        "subtitle": "Chỉ nạp thêm credit (tiết kiệm 13%) · Không đổi gói · Không hết hạn",
+        "credits": 140,
         "amount_vnd": 119_000,
         "badge": "Phổ biến",
         "popular": True,
@@ -214,9 +220,9 @@ BILLING_CATALOG: tuple[dict[str, Any], ...] = (
         "plan": None,
         "billing_cycle": "once",
         "duration_days": 0,
-        "title": "Gói nạp 1.200 Credit",
+        "title": "Gói nạp 400 Credit",
         "subtitle": "Chỉ nạp thêm credit (tiết kiệm 24%) · Không đổi gói · Không hết hạn",
-        "credits": 1200,
+        "credits": 400,
         "amount_vnd": 299_000,
         "badge": "Tiết kiệm 24%",
         "popular": False,
@@ -530,7 +536,7 @@ class UsageStore:
                     email TEXT NOT NULL DEFAULT '',
                     plan TEXT NOT NULL DEFAULT 'free',
                     plan_expires_at TEXT,
-                    credits_balance {bigint} NOT NULL DEFAULT 50,
+                    credits_balance {bigint} NOT NULL DEFAULT 10,
                     credits_used {bigint} NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
@@ -1136,9 +1142,28 @@ class UsageStore:
         expires_at = _utc_after(30)
 
         with self._lock, self._connect() as conn:
-            self._ensure_wallet_conn(conn, user)
+            wallet = self._ensure_wallet_conn(conn, user)
+            if item["kind"] == "plan":
+                target_plan = str(item.get("plan") or "").strip().lower()
+                cur_plan = "academy" if user.is_admin else str(wallet.get("plan") or "free").strip().lower()
+                cur_rank = PLAN_RANK.get(cur_plan, 0)
+                target_rank = PLAN_RANK.get(target_plan, 0)
+                if target_plan in PLAN_RANK and cur_plan in ("pro", "academy") and target_rank <= cur_rank:
+                    cur_label = get_plan_entitlements(cur_plan)["label"]
+                    target_label = get_plan_entitlements(target_plan)["label"]
+                    if target_plan == cur_plan:
+                        raise HTTPException(
+                            409,
+                            f"Bạn đang sử dụng gói {cur_label}, không thể đăng ký lại gói hiện tại. "
+                            "Nếu cần thêm lượt xử lý, hãy chọn Nạp lẻ Credit.",
+                        )
+                    raise HTTPException(
+                        409,
+                        f"Bạn đang sử dụng gói {cur_label} cao hơn gói {target_label}, không thể đăng ký xuống gói thấp hơn.",
+                    )
             order_code = self._generate_order_code(conn)
             payos_order_code = self._generate_payos_order_code(conn) if payos_cfg.configured else None
+        self._flush_notices()
 
         provider = "payos" if payos_cfg.configured else ("vietqr" if gw["vietqr_configured"] else "sandbox")
         transfer_content = order_code
@@ -1568,22 +1593,27 @@ class UsageStore:
                     next_expires = cur_exp_raw
 
                     if item_kind == "plan" and plan_grant in PLAN_MONTHLY_CREDITS:
-                        next_plan = str(plan_grant)
-                        base_dt = now_dt
-                        if cur_plan == next_plan and cur_exp_raw:
-                            try:
-                                parsed_exp = datetime.fromisoformat(str(cur_exp_raw))
-                                if parsed_exp.tzinfo is None:
-                                    parsed_exp = parsed_exp.replace(tzinfo=timezone.utc)
-                                if parsed_exp > now_dt:
-                                    base_dt = parsed_exp
-                            except ValueError:
-                                base_dt = now_dt
-                        next_expires = (
-                            (base_dt + timedelta(days=duration_days)).isoformat(timespec="seconds")
-                            if duration_days > 0
-                            else None
-                        )
+                        if PLAN_RANK.get(cur_plan, 0) > PLAN_RANK.get(str(plan_grant), 0):
+                            # Preserve active higher-tier plan if an older lower-tier pending order settles
+                            next_plan = cur_plan
+                            next_expires = cur_exp_raw
+                        else:
+                            next_plan = str(plan_grant)
+                            base_dt = now_dt
+                            if cur_plan == next_plan and cur_exp_raw:
+                                try:
+                                    parsed_exp = datetime.fromisoformat(str(cur_exp_raw))
+                                    if parsed_exp.tzinfo is None:
+                                        parsed_exp = parsed_exp.replace(tzinfo=timezone.utc)
+                                    if parsed_exp > now_dt:
+                                        base_dt = parsed_exp
+                                except ValueError:
+                                    base_dt = now_dt
+                            next_expires = (
+                                (base_dt + timedelta(days=duration_days)).isoformat(timespec="seconds")
+                                if duration_days > 0
+                                else None
+                            )
                     # Note: when item_kind == "pack" (one-time credit top-up), plan and plan_expires_at are NEVER changed!
 
                     next_balance = int(w_row["credits_balance"]) + credits_grant

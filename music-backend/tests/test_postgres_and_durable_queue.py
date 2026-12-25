@@ -384,11 +384,11 @@ class UnifiedDbAndDurableQueueTests(unittest.TestCase):
                 user = AuthUser(user_id=9001, email="pg-ci@example.com", role="USER")
                 admin = AuthUser(user_id=9002, email="pg-admin@example.com", role="ADMIN")
                 wallet = usage.get_user_summary(user)["wallet"]
-                self.assertEqual(wallet["credits_balance"], 50)
+                self.assertEqual(wallet["credits_balance"], 10)
                 order = usage.create_payment_order(user, "pro_monthly")
                 confirm = usage.confirm_payment_order(order["order_code"], provider="sandbox", provider_tx_id="PG-TX-1")
                 self.assertEqual(confirm["wallet"]["plan"], "pro")
-                self.assertEqual(confirm["wallet"]["credits_balance"], 550)
+                self.assertEqual(confirm["wallet"]["credits_balance"], 210)
                 usage.set_server_status(is_closed=True, message="PG Maintenance", updated_by=admin.email)
                 self.assertTrue(usage.get_server_status()["is_closed"])
                 usage.set_server_status(is_closed=False, updated_by=admin.email)

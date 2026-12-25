@@ -228,9 +228,9 @@ class SongComposerTests(unittest.TestCase):
             self.assertEqual([s["tag"] for s in comp["sections"]], tags)
             self.assertEqual([len(s["lines"]) for s in comp["sections"]], [2] * 6)
 
-            # Wallet deducted 1 credit (50 -> 49)
+            # Wallet deducted 1 credit (10 -> 9)
             w1 = client.get("/api/usage/me", headers=hdr_alice).json()["wallet"]
-            self.assertEqual(w1["credits_balance"], 49)
+            self.assertEqual(w1["credits_balance"], 9)
 
             # 3. Ownership isolation: Bob cannot read Alice's composition
             self.assertEqual(client.get(f"/api/compositions/{cid}", headers=hdr_bob).status_code, 403)
@@ -281,9 +281,9 @@ class SongComposerTests(unittest.TestCase):
             self.assertTrue(final_comp["has_piano_midi"])
             self.assertEqual(final_comp["seed"], 4242)
 
-            # Wallet deducted 4 credits for 60s compose_song (49 -> 45)
+            # Wallet deducted 4 credits for 60s compose_song (9 -> 5)
             w2 = client.get("/api/usage/me", headers=hdr_alice).json()["wallet"]
-            self.assertEqual(w2["credits_balance"], 45)
+            self.assertEqual(w2["credits_balance"], 5)
 
             # 5. Audio streaming endpoint works
             r_aud = client.get(f"/api/compositions/{cid}/audio", headers=hdr_alice)

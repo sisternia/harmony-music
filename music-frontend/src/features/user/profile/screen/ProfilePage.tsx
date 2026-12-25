@@ -495,6 +495,7 @@ export function ProfilePage({
         {!isAdminMode && view === "billing" ? (
           <ProfileBillingSection
             currentPlan={planKey}
+            planLoaded={Boolean(usageQuery.data?.wallet)}
             balance={balance}
             planExpiresAt={wallet?.plan_expires_at ?? null}
             entitlements={usageQuery.data?.entitlements}

@@ -129,12 +129,12 @@ class AuthAndUsageMeteringTests(unittest.TestCase):
         alice_headers = {"Authorization": f"Bearer {self.token_a}"}
         admin_headers = {"Authorization": f"Bearer {self.token_admin}"}
 
-        # Wallet initializes with 50 credits on free plan
+        # Wallet initializes with 10 credits on free plan
         me = self.client.get("/api/usage/me", headers=alice_headers)
         self.assertEqual(me.status_code, 200)
         self.assertTrue(me.json()["authenticated"])
         self.assertEqual(me.json()["wallet"]["plan"], "free")
-        self.assertEqual(me.json()["wallet"]["credits_balance"], 50)
+        self.assertEqual(me.json()["wallet"]["credits_balance"], 10)
 
         # Admin usage endpoint enforces RBAC (401 guest, 403 user, 200 admin)
         self.assertEqual(self.client.get("/api/admin/usage").status_code, 401)
@@ -147,7 +147,7 @@ class AuthAndUsageMeteringTests(unittest.TestCase):
         # Drain Alice's wallet via admin adjustment and verify 402 on GPU job reservation
         drain = self.client.post(
             "/api/admin/wallets/101/credits",
-            json={"add_credits": -50, "plan": "free"},
+            json={"add_credits": -10, "plan": "free"},
             headers=admin_headers,
         )
         self.assertEqual(drain.status_code, 200)
@@ -231,7 +231,7 @@ class AuthAndUsageMeteringTests(unittest.TestCase):
         self.assertEqual(created.status_code, 200)
         self.assertEqual(created.json()["email"], "charlie@harmony.vn")
         self.assertEqual(created.json()["plan"], "pro")
-        self.assertEqual(created.json()["credits_balance"], 525)
+        self.assertEqual(created.json()["credits_balance"], 225)
 
         # Record a practice session
         sess = self.client.post(

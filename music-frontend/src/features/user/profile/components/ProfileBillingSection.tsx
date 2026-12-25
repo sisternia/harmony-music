@@ -18,6 +18,7 @@ import { formatVnd } from "@/features/user/studio/utils/credits";
 
 type Props = {
   currentPlan: string;
+  planLoaded?: boolean;
   balance: number;
   planExpiresAt?: string | null;
   entitlements?: PlanEntitlements;
@@ -27,6 +28,12 @@ type Props = {
   payosReturnOrderCode?: number | null;
   onClearPayosReturn?: () => void;
   onNotify: (msg: string) => void;
+};
+
+const PLAN_RANK: Record<string, number> = {
+  free: 0,
+  pro: 1,
+  academy: 2,
 };
 
 type TxFilter = "all" | "credit" | "debit";
@@ -147,6 +154,7 @@ function SandboxQrGraphic({ code }: { code: string }) {
 
 export function ProfileBillingSection({
   currentPlan,
+  planLoaded = true,
   balance,
   planExpiresAt,
   entitlements,
@@ -234,8 +242,23 @@ export function ProfileBillingSection({
     prevOrderStatus.current = status;
   }, [liveOrderQuery.data, qc, onNotify]);
 
+  const currentPlanRank = PLAN_RANK[currentPlan] ?? 0;
+
   const startCheckout = useCallback(
     async (sku: string) => {
+      const targetItem = catalogQuery.data?.items.find((item) => item.sku === sku);
+      if (targetItem?.kind === "plan" && targetItem.plan) {
+        const targetRank = PLAN_RANK[targetItem.plan] ?? 0;
+        if (currentPlanRank > 0 && targetRank <= currentPlanRank) {
+          const activeLabel = entitlements?.label ?? labelPlan(currentPlan, "marketing");
+          onNotify(
+            targetRank === currentPlanRank
+              ? `Bạn đang sử dụng gói ${activeLabel}. Nếu cần thêm lượt xử lý, hãy chọn Nạp lẻ Credit.`
+              : `Bạn đang sử dụng gói ${activeLabel} cao hơn, không thể đăng ký xuống gói thấp hơn.`,
+          );
+          return;
+        }
+      }
       setOrderError(null);
       setCreatingSku(sku);
       try {
@@ -249,22 +272,45 @@ export function ProfileBillingSection({
         setCreatingSku(null);
       }
     },
-    [qc, onNotify],
+    [catalogQuery.data, currentPlan, currentPlanRank, entitlements?.label, qc, onNotify],
   );
 
   // Auto-start checkout if navigated from /landing with ?tab=billing&sku=...
   useEffect(() => {
     if (!initialSku || autoOpenedSku.current === initialSku) return;
-    if (!catalogQuery.data) return;
+    if (!catalogQuery.data || !planLoaded) return;
     const match = catalogQuery.data.items.find((item) => item.sku === initialSku);
     if (!match) return;
     autoOpenedSku.current = initialSku;
+    if (match.kind === "plan" && match.plan) {
+      const targetRank = PLAN_RANK[match.plan] ?? 0;
+      if (currentPlanRank > 0 && targetRank <= currentPlanRank) {
+        const activeLabel = entitlements?.label ?? labelPlan(currentPlan, "marketing");
+        onNotify(
+          targetRank === currentPlanRank
+            ? `Bạn đang sử dụng gói ${activeLabel}, không cần đăng ký lại.`
+            : `Bạn đang sử dụng gói ${activeLabel} cao hơn gói đã chọn.`,
+        );
+        onClearInitialSku?.();
+        return;
+      }
+    }
     const timer = window.setTimeout(() => {
       void startCheckout(initialSku);
       onClearInitialSku?.();
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [initialSku, catalogQuery.data, startCheckout, onClearInitialSku]);
+  }, [
+    initialSku,
+    catalogQuery.data,
+    planLoaded,
+    currentPlan,
+    currentPlanRank,
+    entitlements?.label,
+    startCheckout,
+    onClearInitialSku,
+    onNotify,
+  ]);
 
   // Handle redirect back from PayOS checkout page (?tab=billing&payos=return&orderCode=...)
   useEffect(() => {
@@ -473,14 +519,17 @@ export function ProfileBillingSection({
     item?: BillingCatalogItem,
     popular = false,
   ) => {
+    const cardRank = PLAN_RANK[planCode] ?? 0;
     const isCurrent = currentPlan === planCode;
+    const isIncluded = cardRank < currentPlanRank;
+    const showPopular = popular && !isCurrent && !isIncluded;
     return (
-      <article className={`pb-plan-card ${popular ? "is-popular" : ""} ${isCurrent ? "is-current" : ""}`}>
-        {popular && <span className="pb-badge-top">Phổ biến nhất</span>}
+      <article className={`pb-plan-card ${showPopular ? "is-popular" : ""} ${isCurrent ? "is-current" : ""}`}>
+        {showPopular && <span className="pb-badge-top">Phổ biến nhất</span>}
         <div className="pb-plan-head">
           <div className="pb-plan-title-row">
             <h3>{title}</h3>
-            {isCurrent && <span className="pb-current-pill">Đang sử dụng</span>}
+            {isCurrent && <span className="pb-current-pill">Gói hiện tại</span>}
           </div>
           <p>{desc}</p>
         </div>
@@ -500,22 +549,24 @@ export function ProfileBillingSection({
           ))}
         </ul>
 
-        {planCode === "free" ? (
+        {isCurrent ? (
+          <button type="button" className="profile-btn pb-btn-current" disabled>
+            Gói hiện tại
+          </button>
+        ) : isIncluded || planCode === "free" ? (
           <button type="button" className="profile-btn" disabled>
-            {isCurrent ? "Gói hiện tại" : "Gói cơ bản"}
+            {planCode === "free" ? "Đã bao gồm" : `Đã bao gồm trong ${activePlanName}`}
           </button>
         ) : (
           <button
             type="button"
-            className={`profile-btn ${popular ? "profile-btn-primary" : ""}`}
+            className={`profile-btn ${showPopular || currentPlan === "pro" ? "profile-btn-primary" : ""}`}
             disabled={!item || creatingSku !== null}
             onClick={() => item && void startCheckout(item.sku)}
           >
             {creatingSku === item?.sku
               ? "Đang tạo mã QR…"
-              : isCurrent
-                ? `Gia hạn ${title} (${item ? formatVnd(item.amount_vnd) : ""})`
-                : `Chọn ${title} (${item ? formatVnd(item.amount_vnd) : ""})`}
+              : `Nâng cấp ${title} (${item ? formatVnd(item.amount_vnd) : ""})`}
           </button>
         )}
       </article>
@@ -607,14 +658,14 @@ export function ProfileBillingSection({
             "Miễn phí",
             "Dành cho người mới làm quen và tự luyện Piano tại nhà.",
             "0đ",
-            "50 credit khởi đầu",
+            "10 credit khởi đầu",
           )}
           {renderPlanCard(
             "pro",
             "Pro Studio",
             "Dành cho người chơi thường xuyên, ca sĩ cover và người sáng tạo nhạc.",
             yearly ? "119.000đ" : "149.000đ",
-            yearly ? "6.000 credit / năm (500 credit/tháng)" : "500 credit mỗi tháng",
+            yearly ? "2.400 credit / năm (200 credit/tháng)" : "200 credit mỗi tháng",
             proItem,
             true,
           )}
@@ -623,7 +674,7 @@ export function ProfileBillingSection({
             "Học viện",
             "Dành cho trung tâm âm nhạc, giảng viên và lớp học Piano.",
             yearly ? "550.000đ" : "690.000đ",
-            yearly ? "36.000 credit / năm (3.000 credit/tháng)" : "3.000 credit mỗi tháng",
+            yearly ? "14.400 credit / năm (1.200 credit/tháng)" : "1.200 credit mỗi tháng",
             academyItem,
           )}
         </div>

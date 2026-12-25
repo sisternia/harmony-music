@@ -87,7 +87,7 @@ export function mergeAccountsAndWallets(
       is_locked: Boolean(acc.is_locked || acc.verify_status === "LOCKED"),
       create_time: acc.create_time,
       plan: normPlan,
-      credits_balance: w?.credits_balance ?? (normRole === "ADMIN" ? 3000 : 50),
+      credits_balance: w?.credits_balance ?? (normRole === "ADMIN" ? 1200 : 10),
       credits_used: w?.credits_used ?? 0,
       wallet_updated_at: w?.updated_at ?? null,
       has_django_account: true,

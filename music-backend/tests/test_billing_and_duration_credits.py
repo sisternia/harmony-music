@@ -149,6 +149,9 @@ class BillingAndDurationCreditsTests(unittest.TestCase):
 
         # Reserve duration-scaled credits -> logs duration_tier & ledger -> auto-refunds full amount on error
         alice = AuthUser(user_id=501, email="alice@harmony.vn", role="USER")
+        # Initialize Alice's starter wallet (10 cr signup_bonus) then top up +20 -> 30 cr for a 9-minute tier-3 job (15 cr)
+        self.app.state.usage.get_user_entitlements(alice)
+        self.app.state.usage.topup_wallet(501, add_credits=20, email="alice@harmony.vn")
         charged = self.app.state.usage.reserve_credits(
             job_id="job-long-song",
             user=alice,
@@ -160,7 +163,7 @@ class BillingAndDurationCreditsTests(unittest.TestCase):
         self.assertEqual(charged, 15)
 
         me_after = self.client.get("/api/usage/me", headers=self.alice_headers).json()
-        self.assertEqual(me_after["wallet"]["credits_balance"], 35)
+        self.assertEqual(me_after["wallet"]["credits_balance"], 15)
         self.assertEqual(me_after["recent_jobs"][0]["duration_tier"], 3)
         self.assertEqual(me_after["recent_jobs"][0]["audio_duration_sec"], 540.0)
         tx_types = [t["tx_type"] for t in me_after["recent_transactions"]]
@@ -174,7 +177,7 @@ class BillingAndDurationCreditsTests(unittest.TestCase):
             compute_backend="modal-l4",
         )
         me_refunded = self.client.get("/api/usage/me", headers=self.alice_headers).json()
-        self.assertEqual(me_refunded["wallet"]["credits_balance"], 50)
+        self.assertEqual(me_refunded["wallet"]["credits_balance"], 30)
         self.assertEqual(me_refunded["recent_transactions"][0]["tx_type"], "job_refund")
         self.assertEqual(me_refunded["recent_transactions"][0]["credits_delta"], 15)
 
@@ -216,7 +219,7 @@ class BillingAndDurationCreditsTests(unittest.TestCase):
             code = order["order_code"]
             self.assertTrue(code.startswith("HA"))
             self.assertEqual(order["amount_vnd"], 149_000)
-            self.assertEqual(order["credits_grant"], 500)
+            self.assertEqual(order["credits_grant"], 200)
             self.assertEqual(order["status"], "pending")
 
             # Bob cannot inspect, cancel, or simulate Alice's order
@@ -228,25 +231,25 @@ class BillingAndDurationCreditsTests(unittest.TestCase):
                 self.client.post(f"/api/billing/orders/{code}/simulate-paid", headers=self.bob_headers).status_code, 403
             )
 
-            # Alice simulates payment in Sandbox -> wallet upgraded to Pro +500 credits
+            # Alice simulates payment in Sandbox -> wallet upgraded to Pro +200 credits
             sim1 = self.client.post(f"/api/billing/orders/{code}/simulate-paid", headers=self.alice_headers)
             self.assertEqual(sim1.status_code, 200)
             sim1_body = sim1.json()
             self.assertFalse(sim1_body["already_paid"])
             self.assertEqual(sim1_body["order"]["status"], "paid")
             self.assertEqual(sim1_body["wallet"]["plan"], "pro")
-            self.assertEqual(sim1_body["wallet"]["credits_balance"], 550)
+            self.assertEqual(sim1_body["wallet"]["credits_balance"], 210)
 
             # Second confirmation is strictly idempotent (no double credit!)
             sim2 = self.client.post(f"/api/billing/orders/{code}/simulate-paid", headers=self.alice_headers)
             self.assertEqual(sim2.status_code, 200)
             self.assertTrue(sim2.json()["already_paid"])
-            self.assertEqual(sim2.json()["wallet"]["credits_balance"], 550)
+            self.assertEqual(sim2.json()["wallet"]["credits_balance"], 210)
 
             # Transaction ledger records purchase
             txs = self.client.get("/api/billing/transactions", headers=self.alice_headers).json()["transactions"]
             self.assertEqual(txs[0]["tx_type"], "purchase")
-            self.assertEqual(txs[0]["credits_delta"], 500)
+            self.assertEqual(txs[0]["credits_delta"], 200)
             self.assertEqual(txs[0]["amount_vnd"], 149_000)
             self.assertEqual(txs[0]["reference_id"], code)
 
@@ -328,9 +331,9 @@ class BillingAndDurationCreditsTests(unittest.TestCase):
             )
             self.assertEqual(wh1.status_code, 200)
             self.assertTrue(wh1.json()["ok"])
-            self.assertEqual(wh1.json()["wallet"]["credits_balance"], 450)  # 50 initial + 400 pack
+            self.assertEqual(wh1.json()["wallet"]["credits_balance"], 150)  # 10 initial + 140 pack
 
-            # Replay same SePay webhook -> idempotent, balance stays 450
+            # Replay same SePay webhook -> idempotent, balance stays 150
             wh1_dup = self.client.post(
                 "/api/billing/webhooks/payment",
                 json=sepay_payload,
@@ -338,7 +341,7 @@ class BillingAndDurationCreditsTests(unittest.TestCase):
             )
             self.assertEqual(wh1_dup.status_code, 200)
             self.assertTrue(wh1_dup.json()["already_paid"])
-            self.assertEqual(wh1_dup.json()["wallet"]["credits_balance"], 450)
+            self.assertEqual(wh1_dup.json()["wallet"]["credits_balance"], 150)
 
             # Valid HMAC-SHA256 webhook settles Academy order for Bob
             ord2 = self.client.post("/api/billing/orders", json={"sku": "academy_monthly"}, headers=self.bob_headers).json()
@@ -372,14 +375,14 @@ class BillingAndDurationCreditsTests(unittest.TestCase):
             )
             self.assertEqual(wh2.status_code, 200)
             self.assertEqual(wh2.json()["wallet"]["plan"], "academy")
-            self.assertEqual(wh2.json()["wallet"]["credits_balance"], 3050)
+            self.assertEqual(wh2.json()["wallet"]["credits_balance"], 1210)
 
             # Admin analytics reports revenue summary & gross margin
             admin_stats = self.client.get("/api/admin/usage", headers=self.admin_headers).json()
             rev = admin_stats["revenue_summary"]
             self.assertEqual(rev["paid_orders"], 2)
             self.assertEqual(rev["total_revenue_vnd"], 809_000)
-            self.assertEqual(rev["total_credits_sold"], 3400)
+            self.assertEqual(rev["total_credits_sold"], 1340)
             self.assertEqual(rev["gross_margin_pct"], 100.0)
             self.assertEqual(len(admin_stats["recent_orders"]), 2)
 
@@ -491,12 +494,12 @@ class BillingAndDurationCreditsTests(unittest.TestCase):
             self.assertEqual(wh_res.status_code, 200)
             self.assertFalse(wh_res.json()["already_paid"])
             self.assertEqual(wh_res.json()["wallet"]["plan"], "pro")
-            self.assertEqual(wh_res.json()["wallet"]["credits_balance"], 550)
+            self.assertEqual(wh_res.json()["wallet"]["credits_balance"], 210)
 
             wh_dup = self.client.post("/api/billing/webhooks/payos", json=paid_webhook)
             self.assertEqual(wh_dup.status_code, 200)
             self.assertTrue(wh_dup.json()["already_paid"])
-            self.assertEqual(wh_dup.json()["wallet"]["credits_balance"], 550)
+            self.assertEqual(wh_dup.json()["wallet"]["credits_balance"], 210)
 
             # 5. Live gateway polling sync (works on localhost without webhook tunnel!)
             with patch("cover_studio.usage_store.create_payos_payment_link", side_effect=_fake_create):
@@ -521,7 +524,7 @@ class BillingAndDurationCreditsTests(unittest.TestCase):
             self.assertEqual(synced.status_code, 200)
             self.assertEqual(synced.json()["status"], "paid")
             bob_me = self.client.get("/api/usage/me", headers=self.bob_headers).json()
-            self.assertEqual(bob_me["wallet"]["credits_balance"], 200)  # 50 initial + 150 pack
+            self.assertEqual(bob_me["wallet"]["credits_balance"], 60)  # 10 initial + 50 pack
 
             # 6. Cancel pending PayOS order calls cancel upstream
             with patch("cover_studio.usage_store.create_payos_payment_link", side_effect=_fake_create):
@@ -574,11 +577,11 @@ class BillingAndDurationCreditsTests(unittest.TestCase):
         self.assertEqual(cat["plan_entitlements"]["pro"]["max_takes_per_batch"], 3)
         self.assertTrue(cat["plan_entitlements"]["academy"]["batch_four_levels"])
 
-        # Alice buys the largest credit pack (1,200 cr) while on Free
+        # Alice buys the largest credit pack (400 cr) while on Free
         settled = self._buy_sandbox("pack_studio", self.alice_headers)
         self.assertEqual(settled["wallet"]["plan"], "free")
         self.assertIsNone(settled["wallet"]["plan_expires_at"])
-        self.assertEqual(settled["wallet"]["credits_balance"], 1250)  # 50 + 1200
+        self.assertEqual(settled["wallet"]["credits_balance"], 410)  # 10 + 400
 
         # Usage summary & storage quota remain strictly Free
         me = self.client.get("/api/usage/me", headers=self.alice_headers).json()
@@ -614,10 +617,10 @@ class BillingAndDurationCreditsTests(unittest.TestCase):
         self.assertIn("Học viện", batch_res.json()["detail"])
 
     def test_plan_subscription_unlocks_full_entitlements_stacks_expiry_and_academy_batch(self) -> None:
-        # 1. Subscribe Pro Monthly (+500 cr, 30 days)
+        # 1. Subscribe Pro Monthly (+200 cr, 30 days)
         pro1 = self._buy_sandbox("pro_monthly", self.alice_headers)
         self.assertEqual(pro1["wallet"]["plan"], "pro")
-        self.assertEqual(pro1["wallet"]["credits_balance"], 550)
+        self.assertEqual(pro1["wallet"]["credits_balance"], 210)
         exp1_str = pro1["wallet"]["plan_expires_at"]
         self.assertIsNotNone(exp1_str)
         exp1 = datetime.fromisoformat(exp1_str)
@@ -635,11 +638,12 @@ class BillingAndDurationCreditsTests(unittest.TestCase):
         self.assertFalse(me_pro["entitlements"]["batch_four_levels"])
         self.assertEqual(self.client.get("/api/storage/me", headers=self.alice_headers).json()["quota_mb"], 2048)
 
-        # 2. Renewing Pro Monthly stacks another +30 days (~60 days total) & adds credits
-        pro2 = self._buy_sandbox("pro_monthly", self.alice_headers)
-        exp2 = datetime.fromisoformat(pro2["wallet"]["plan_expires_at"])
-        self.assertGreater((exp2 - exp1).total_seconds(), 29.5 * 86400)
-        self.assertEqual(pro2["wallet"]["credits_balance"], 1050)
+        # 2. Active Pro user cannot re-subscribe to Pro (409), but can still top up one-time credit packs
+        dup_pro = self.client.post("/api/billing/orders", json={"sku": "pro_monthly"}, headers=self.alice_headers)
+        self.assertEqual(dup_pro.status_code, 409)
+        topup = self._buy_sandbox("pack_starter", self.alice_headers)
+        self.assertEqual(topup["wallet"]["plan"], "pro")
+        self.assertEqual(topup["wallet"]["credits_balance"], 260)
 
         # 3. Pro still cannot call Academy 4-level batch
         p, tids = self._create_midi_project_with_takes(501, "alice@harmony.vn", num_takes=1)
@@ -653,7 +657,7 @@ class BillingAndDurationCreditsTests(unittest.TestCase):
         # 4. Upgrade to Academy Monthly -> unlocks 10 GB, priority 2, commercial license, 4-level batch!
         acad = self._buy_sandbox("academy_monthly", self.alice_headers)
         self.assertEqual(acad["wallet"]["plan"], "academy")
-        self.assertEqual(acad["wallet"]["credits_balance"], 4050)
+        self.assertEqual(acad["wallet"]["credits_balance"], 1460)
         me_acad = self.client.get("/api/usage/me", headers=self.alice_headers).json()
         self.assertEqual(me_acad["entitlements"]["queue_priority"], 2)
         self.assertTrue(me_acad["entitlements"]["batch_four_levels"])
@@ -677,8 +681,8 @@ class BillingAndDurationCreditsTests(unittest.TestCase):
             self.assertTrue(p.take_midi(item["id"]).is_file())
 
     def test_expired_plan_auto_downgrades_while_preserving_all_credits(self) -> None:
-        self._buy_sandbox("pro_monthly", self.alice_headers)  # 550 cr, plan=pro
-        self._buy_sandbox("pack_starter", self.alice_headers)  # +150 cr -> 700 cr, still plan=pro
+        self._buy_sandbox("pro_monthly", self.alice_headers)  # 210 cr, plan=pro
+        self._buy_sandbox("pack_starter", self.alice_headers)  # +50 cr -> 260 cr, still plan=pro
 
         # Backdate plan_expires_at in SQLite to simulate expiry (explicitly close for Windows file lock)
         db_path = self.app.state.usage.db_path
@@ -696,7 +700,7 @@ class BillingAndDurationCreditsTests(unittest.TestCase):
         self.assertEqual(me["wallet"]["plan"], "free")
         self.assertIsNone(me["wallet"]["plan_expires_at"])
         # 100% of credits preserved even after subscription expires!
-        self.assertEqual(me["wallet"]["credits_balance"], 700)
+        self.assertEqual(me["wallet"]["credits_balance"], 260)
         self.assertEqual(me["entitlements"]["plan"], "free")
         self.assertEqual(me["entitlements"]["max_takes_per_batch"], 2)
         self.assertEqual(me["entitlements"]["storage_quota_mb"], 500)
@@ -1091,7 +1095,7 @@ class BillingAndDurationCreditsTests(unittest.TestCase):
                 403,
             )
 
-            # Admin reviews & approves refund -> order refunded, -500 cr, plan reverts to free, sends 'refund_approved' email
+            # Admin reviews & approves refund -> order refunded, -200 cr, plan reverts to free, sends 'refund_approved' email
             sent.clear()
             app_res = self.client.post(
                 f"/api/admin/refunds/{ref_id}/approve",
@@ -1101,14 +1105,14 @@ class BillingAndDurationCreditsTests(unittest.TestCase):
             self.assertEqual(app_res.status_code, 200, app_res.text)
             body = app_res.json()
             self.assertEqual(body["order"]["status"], "refunded")
-            self.assertEqual(body["wallet"]["credits_balance"], 50)
+            self.assertEqual(body["wallet"]["credits_balance"], 10)
             self.assertEqual(body["wallet"]["plan"], "free")
             self.assertIsNone(body["wallet"]["plan_expires_at"])
             self.assertEqual(body["refund"]["status"], "approved")
-            self.assertEqual(body["refund"]["credits_reclaimed"], 500)
+            self.assertEqual(body["refund"]["credits_reclaimed"], 200)
             self.assertEqual(body["refund"]["plan_reverted_to"], "free")
             self.assertEqual(body["transaction"]["tx_type"], "order_refund")
-            self.assertEqual(body["transaction"]["credits_delta"], -500)
+            self.assertEqual(body["transaction"]["credits_delta"], -200)
             self.assertEqual([e[0] for e in sent], ["refund_approved"])
             self.assertEqual(sent[0][1], "alice@harmony.vn")
 
@@ -1135,9 +1139,15 @@ class BillingAndDurationCreditsTests(unittest.TestCase):
             return True
 
         with patch("cover_studio.usage_store.send_billing_notification", side_effect=_capture):
-            # 1. Alice accidentally renews pro_monthly twice (~60 days total, 1,050 cr)
-            s1 = self._buy_sandbox("pro_monthly", self.alice_headers)
-            s2 = self._buy_sandbox("pro_monthly", self.alice_headers)
+            # 1. Alice opens two pending pro_monthly checkouts before paying (double-tab race) and settles both
+            o1 = self.client.post("/api/billing/orders", json={"sku": "pro_monthly"}, headers=self.alice_headers).json()
+            o2 = self.client.post("/api/billing/orders", json={"sku": "pro_monthly"}, headers=self.alice_headers).json()
+            s1 = self.client.post(
+                f"/api/billing/orders/{o1['order_code']}/simulate-paid", headers=self.alice_headers
+            ).json()
+            s2 = self.client.post(
+                f"/api/billing/orders/{o2['order_code']}/simulate-paid", headers=self.alice_headers
+            ).json()
             exp_before = datetime.fromisoformat(s2["wallet"]["plan_expires_at"])
             sent.clear()
 
@@ -1150,15 +1160,15 @@ class BillingAndDurationCreditsTests(unittest.TestCase):
             self.assertEqual(dir_res.status_code, 200, dir_res.text)
             w_after = dir_res.json()["wallet"]
             self.assertEqual(w_after["plan"], "pro")
-            self.assertEqual(w_after["credits_balance"], 550)
+            self.assertEqual(w_after["credits_balance"], 210)
             exp_after = datetime.fromisoformat(w_after["plan_expires_at"])
             self.assertAlmostEqual((exp_before - exp_after).total_seconds(), 30 * 86400, delta=60)
             self.assertEqual([e[0] for e in sent], ["refund_approved"])
 
-            # 2. Bob buys pack_starter (+150 cr -> 200 cr), spends 150 cr (leaves 50 cr < 150 cr)
+            # 2. Bob buys pack_starter (+50 cr -> 60 cr), spends 40 cr (leaves 20 cr < 50 cr)
             bob_s = self._buy_sandbox("pack_starter", self.bob_headers)
             bob_code = bob_s["order"]["order_code"]
-            self.app.state.usage.topup_wallet(502, add_credits=-150, email="bob@harmony.vn")
+            self.app.state.usage.topup_wallet(502, add_credits=-40, email="bob@harmony.vn")
             sent.clear()
 
             req = self.client.post(
@@ -1174,7 +1184,7 @@ class BillingAndDurationCreditsTests(unittest.TestCase):
             self.assertEqual(req.status_code, 200)
             bob_ref_id = req.json()["id"]
             self.assertFalse(req.json()["can_full_reclaim"])
-            self.assertEqual(req.json()["shortfall_credits"], 100)
+            self.assertEqual(req.json()["shortfall_credits"], 30)
 
             # Admin cannot accidentally approve without force flag (409)
             blocked = self.client.post(
@@ -1196,7 +1206,7 @@ class BillingAndDurationCreditsTests(unittest.TestCase):
             self.assertEqual([e[0] for e in sent], ["refund_rejected"])
             self.assertEqual(sent[0][1], "bob@harmony.vn")
 
-            # Admin CAN force-refund directly if overriding -> reclaims remaining 50 cr down to 0
+            # Admin CAN force-refund directly if overriding -> reclaims remaining 20 cr down to 0
             sent.clear()
             forced = self.client.post(
                 f"/api/admin/orders/{bob_code}/refund",
@@ -1204,7 +1214,7 @@ class BillingAndDurationCreditsTests(unittest.TestCase):
                 headers=self.admin_headers,
             )
             self.assertEqual(forced.status_code, 200, forced.text)
-            self.assertEqual(forced.json()["refund"]["credits_reclaimed"], 50)
+            self.assertEqual(forced.json()["refund"]["credits_reclaimed"], 20)
             self.assertEqual(forced.json()["wallet"]["credits_balance"], 0)
             self.assertEqual([e[0] for e in sent], ["refund_approved"])
 
@@ -1236,6 +1246,62 @@ class BillingAndDurationCreditsTests(unittest.TestCase):
 
             _, _, h_rej = build_billing_email("refund_rejected", to_email="alice@harmony.vn", order=sample_ord, wallet={"credits_balance": 50}, refund=sample_ref)
             self.assertIn("Yêu cầu hoàn tiền chưa được duyệt", h_rej)
+
+
+    def test_active_paid_plan_blocks_duplicate_or_downgrade_checkout(self) -> None:
+        # Prepare a stale pending pro_monthly order while Alice is still free
+        stale_pro = self.client.post(
+            "/api/billing/orders", json={"sku": "pro_monthly"}, headers=self.alice_headers
+        )
+        self.assertEqual(stale_pro.status_code, 200)
+        stale_pro_code = stale_pro.json()["order_code"]
+
+        # 1. Alice subscribes to Pro Studio -> active 'pro'
+        self._buy_sandbox("pro_monthly", self.alice_headers)
+
+        # Duplicate Pro checkouts (monthly & yearly) are blocked with 409
+        for sku in ("pro_monthly", "pro_yearly"):
+            dup = self.client.post("/api/billing/orders", json={"sku": sku}, headers=self.alice_headers)
+            self.assertEqual(dup.status_code, 409, f"Expected 409 for {sku}, got {dup.status_code}")
+            self.assertIn("gói Pro Studio", dup.json()["detail"])
+
+        # One-time credit top-up packs remain allowed while on Pro
+        pack_ok = self.client.post("/api/billing/orders", json={"sku": "pack_starter"}, headers=self.alice_headers)
+        self.assertEqual(pack_ok.status_code, 200)
+
+        # Upgrading from Pro -> Academy is allowed
+        self._buy_sandbox("academy_monthly", self.alice_headers)
+
+        # 2. Active Academy user cannot re-subscribe Academy OR downgrade to Pro
+        for sku in ("academy_monthly", "academy_yearly", "pro_monthly", "pro_yearly"):
+            blocked = self.client.post("/api/billing/orders", json={"sku": sku}, headers=self.alice_headers)
+            self.assertEqual(blocked.status_code, 409, f"Expected 409 for {sku}, got {blocked.status_code}")
+            self.assertIn("gói Học viện", blocked.json()["detail"])
+
+        # One-time credit packs still work on Academy
+        pack_acad = self.client.post("/api/billing/orders", json={"sku": "pack_standard"}, headers=self.alice_headers)
+        self.assertEqual(pack_acad.status_code, 200)
+
+        # 3. If an old pending Pro order settles after upgrading to Academy, plan stays Academy (no downgrade)
+        settled_stale = self.client.post(
+            f"/api/billing/orders/{stale_pro_code}/simulate-paid", headers=self.alice_headers
+        )
+        self.assertEqual(settled_stale.status_code, 200)
+        self.assertEqual(settled_stale.json()["wallet"]["plan"], "academy")
+        self.assertEqual(settled_stale.json()["wallet"]["credits_balance"], 1610)  # 10 + 200 + 1200 + 200
+
+        # 4. Once Academy expires, user automatically downgrades to free and can subscribe again
+        conn = sqlite3.connect(self.app.state.usage.db_path)
+        try:
+            with conn:
+                conn.execute(
+                    "UPDATE user_wallets SET plan_expires_at = ? WHERE user_id = ?",
+                    ("2020-01-01T00:00:00+00:00", 501),
+                )
+        finally:
+            conn.close()
+        resub_ok = self.client.post("/api/billing/orders", json={"sku": "pro_monthly"}, headers=self.alice_headers)
+        self.assertEqual(resub_ok.status_code, 200)
 
 
 if __name__ == "__main__":

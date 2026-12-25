@@ -38,9 +38,9 @@ export interface PlanDisplayMeta {
 }
 
 export const PLAN_CONFIG: Record<string, PlanDisplayMeta> = {
-  free: { shortLabel: "Miễn phí", label: "Gói Miễn phí", marketingLabel: "Miễn phí", monthly: 50 },
-  pro: { shortLabel: "Pro", label: "Gói Pro", marketingLabel: "Pro Studio", monthly: 500 },
-  academy: { shortLabel: "Học viện", label: "Gói Học viện", marketingLabel: "Học viện", monthly: 3000 },
+  free: { shortLabel: "Miễn phí", label: "Gói Miễn phí", marketingLabel: "Miễn phí", monthly: 10 },
+  pro: { shortLabel: "Pro", label: "Gói Pro", marketingLabel: "Pro Studio", monthly: 200 },
+  academy: { shortLabel: "Học viện", label: "Gói Học viện", marketingLabel: "Học viện", monthly: 1200 },
 };
 
 export function labelJobKind(kind: string): string {

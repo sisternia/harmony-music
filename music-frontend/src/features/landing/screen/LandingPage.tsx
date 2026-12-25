@@ -1,9 +1,17 @@
 import { useRouter, type Href } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { clearAuthSession, loadAuthSession, subscribeAuthSession, type AuthUserSession } from "../../auth/api";
+import { api } from "../../user/studio/api";
 import { LandingPianoCoachPreview } from "@/components/piano/LandingPianoCoachPreview";
 import { Icon } from "../../../components/ui/StudioIcon";
 import "../styles/landing.css";
+
+type PlanCode = "free" | "pro" | "academy";
+const LANDING_PLAN_RANK: Record<PlanCode, number> = {
+  free: 0,
+  pro: 1,
+  academy: 2,
+};
 
 type ShowcaseTab = "arrange" | "editor" | "piano" | "songscription";
 type DemoLevel = "beginner" | "intermediate" | "concert" | "vocal";
@@ -221,7 +229,7 @@ const FAQ_ITEMS = [
   },
   {
     q: "Hệ thống Credit hoạt động ra sao nếu quá trình xử lý bị lỗi hoặc tôi bấm dừng?",
-    a: "Tài khoản mới được tặng sẵn 50 credit để trải nghiệm. Nếu bạn bấm dừng giữa chừng hoặc quá trình xử lý gặp sự cố, hệ thống sẽ tự động hoàn lại toàn bộ credit đã tạm giữ cho lượt đó.",
+    a: "Tài khoản mới được tặng sẵn 10 credit để trải nghiệm. Nếu bạn bấm dừng giữa chừng hoặc quá trình xử lý gặp sự cố, hệ thống sẽ tự động hoàn lại toàn bộ credit đã tạm giữ cho lượt đó.",
   },
   {
     q: "Giáo viên và Trung tâm âm nhạc có thể dùng cho giảng dạy không?",
@@ -247,6 +255,14 @@ export function LandingPage() {
 
   const isLoggedIn = Boolean(authUser?.access);
   const isAdmin = (authUser?.role || "").toUpperCase() === "ADMIN";
+  const [fetchedPlan, setFetchedPlan] = useState<{ token: string; plan: PlanCode } | null>(null);
+  const currentPlan: PlanCode | null = !isLoggedIn
+    ? null
+    : isAdmin
+      ? "academy"
+      : fetchedPlan && fetchedPlan.token === authUser?.access
+        ? fetchedPlan.plan
+        : null;
   const workspaceHref = isAdmin ? "/admin" : "/studio";
   const accountHref = isAdmin ? "/admin/account" : "/profile";
   const userHandle = authUser?.email ? authUser.email.split("@")[0] : "";
@@ -255,6 +271,26 @@ export function LandingPage() {
   useEffect(() => {
     return subscribeAuthSession(() => setAuthUser(loadAuthSession()));
   }, []);
+
+  useEffect(() => {
+    const token = authUser?.access;
+    if (!token || isAdmin) return;
+    let cancelled = false;
+    api
+      .myUsage()
+      .then((res) => {
+        if (cancelled) return;
+        const raw = (res.wallet?.plan || "free").toLowerCase();
+        const normalized: PlanCode = raw === "pro" || raw === "academy" || raw === "free" ? raw : "free";
+        setFetchedPlan({ token, plan: normalized });
+      })
+      .catch(() => {
+        // Ignore offline/maintenance errors so landing page remains unaffected
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authUser?.access, isAdmin]);
 
   useEffect(() => {
     if (!mobileNavOpen) return;
@@ -332,11 +368,22 @@ export function LandingPage() {
   const handleLandingLogout = useCallback(() => {
     clearAuthSession();
     setAuthUser(null);
+    setFetchedPlan(null);
     setMobileNavOpen(false);
   }, []);
 
+  const currentPlanRank = currentPlan ? LANDING_PLAN_RANK[currentPlan] : -1;
+
   const startPlanCheckout = useCallback(
     (sku: string) => {
+      const targetPlan: PlanCode | null = sku.startsWith("academy_")
+        ? "academy"
+        : sku.startsWith("pro_")
+          ? "pro"
+          : null;
+      if (isLoggedIn && targetPlan && currentPlan && LANDING_PLAN_RANK[targetPlan] <= LANDING_PLAN_RANK[currentPlan]) {
+        return;
+      }
       const session = loadAuthSession();
       if (session?.access) {
         go(`/profile?tab=billing&sku=${encodeURIComponent(sku)}`);
@@ -344,7 +391,7 @@ export function LandingPage() {
         go("/auth?mode=register");
       }
     },
-    [go],
+    [go, isLoggedIn, currentPlan],
   );
 
   const scrollToSection = useCallback((id: string) => {
@@ -764,7 +811,7 @@ export function LandingPage() {
             <p className="lp-hero-footnote lp-enter lp-delay-4">
               {isLoggedIn
                 ? `Đang đăng nhập với ${authUser?.email} · Sẵn sàng tiếp tục không gian làm việc của bạn`
-                : "Tặng ngay 50 credit miễn phí khi tạo tài khoản · Không cần cài phần mềm · Hỗ trợ kết nối đàn Piano điện"}
+                : "Tặng ngay 10 credit miễn phí khi tạo tài khoản · Không cần cài phần mềm · Hỗ trợ kết nối đàn Piano điện"}
             </p>
           </div>
 
@@ -1246,113 +1293,164 @@ export function LandingPage() {
           </div>
 
           <div className="lp-pricing-ledger" data-reveal>
-            <article className="lp-price-col">
-              <div>
-                <div className="lp-price-head">
-                  <h3>Miễn phí</h3>
-                  <p>Dành cho người mới làm quen và tự luyện Piano tại nhà.</p>
-                </div>
-                <div className="lp-price-val">
-                  <strong>0đ</strong>
-                  <span>/ tháng</span>
-                </div>
-                <span className="lp-credit-tag">Tặng 50 credit dùng thử</span>
-                <ul className="lp-price-list">
-                  <li>
-                    <Icon name="check" size={15} /> Tập đàn Piano 88 phím, chỉnh nốt &amp; xuất bản nhạc tức thì
-                  </li>
-                  <li>
-                    <Icon name="check" size={15} /> Chuyển soạn từng trình độ (4 cấp) &amp; gợi ý số ngón (1–5)
-                  </li>
-                  <li>
-                    <Icon name="check" size={15} /> Tạo tối đa 2 phiên bản mỗi lượt · Hàng đợi tiêu chuẩn
-                  </li>
-                  <li>
-                    <Icon name="check" size={15} /> 500 MB lưu trữ · 3 link chia sẻ · 2 bài tách lời Songscription
-                  </li>
-                </ul>
-              </div>
-              <button
-                type="button"
-                className="lp-btn"
-                onClick={() => (isLoggedIn ? openWorkspace() : go("/auth?mode=register"))}
-              >
-                {isLoggedIn ? (isAdmin ? "Vào trang Quản trị" : "Mở Studio ngay") : "Tạo tài khoản miễn phí"}
-              </button>
-            </article>
+            {(() => {
+              const isFreeCurrent = isLoggedIn && currentPlan === "free";
+              const isFreeIncluded = isLoggedIn && currentPlanRank > 0;
+              const isProCurrent = isLoggedIn && currentPlan === "pro";
+              const isProIncluded = isLoggedIn && currentPlanRank > 1;
+              const isAcademyCurrent = isLoggedIn && currentPlan === "academy";
+              const showProPopular = !isProCurrent && !isProIncluded;
 
-            <article className="lp-price-col is-popular">
-              <div>
-                <div className="lp-price-head">
-                  <div className="lp-price-title-row">
-                    <h3>Pro Studio</h3>
-                    <span className="lp-popular-tag">Phổ biến</span>
-                  </div>
-                  <p>Dành cho người chơi thường xuyên, ca sĩ cover và người sáng tạo nhạc.</p>
-                </div>
-                <div className="lp-price-val">
-                  <strong>{yearlyBilling ? "119.000đ" : "149.000đ"}</strong>
-                  <span>/ tháng</span>
-                </div>
-                <span className="lp-credit-tag">500 credit mỗi tháng</span>
-                <ul className="lp-price-list">
-                  <li>
-                    <Icon name="check" size={15} /> Bao gồm toàn bộ tính năng của gói Miễn phí
-                  </li>
-                  <li>
-                    <Icon name="check" size={15} /> Ưu tiên hàng đợi xử lý cao &amp; tạo cùng lúc 3 phiên bản mỗi lượt
-                  </li>
-                  <li>
-                    <Icon name="check" size={15} /> Tách lời &amp; đồng bộ karaoke đa ngôn ngữ không giới hạn
-                  </li>
-                  <li>
-                    <Icon name="check" size={15} /> 2 GB lưu trữ thư viện &amp; chia sẻ link luyện tập không giới hạn
-                  </li>
-                </ul>
-              </div>
-              <button
-                type="button"
-                className="lp-btn lp-btn-primary"
-                onClick={() => startPlanCheckout(yearlyBilling ? "pro_yearly" : "pro_monthly")}
-              >
-                {isLoggedIn ? "Nâng cấp Pro Studio" : "Bắt đầu với Pro"}
-              </button>
-            </article>
+              return (
+                <>
+                  <article className={`lp-price-col ${isFreeCurrent ? "is-current" : ""}`}>
+                    <div>
+                      <div className="lp-price-head">
+                        <div className="lp-price-title-row">
+                          <h3>Miễn phí</h3>
+                          {isFreeCurrent && <span className="lp-current-tag">Gói hiện tại</span>}
+                        </div>
+                        <p>Dành cho người mới làm quen và tự luyện Piano tại nhà.</p>
+                      </div>
+                      <div className="lp-price-val">
+                        <strong>0đ</strong>
+                        <span>/ tháng</span>
+                      </div>
+                      <span className="lp-credit-tag">Tặng 10 credit dùng thử</span>
+                      <ul className="lp-price-list">
+                        <li>
+                          <Icon name="check" size={15} /> Tập đàn Piano 88 phím, chỉnh nốt &amp; xuất bản nhạc tức thì
+                        </li>
+                        <li>
+                          <Icon name="check" size={15} /> Chuyển soạn từng trình độ (4 cấp) &amp; gợi ý số ngón (1–5)
+                        </li>
+                        <li>
+                          <Icon name="check" size={15} /> Tạo tối đa 2 phiên bản mỗi lượt · Hàng đợi tiêu chuẩn
+                        </li>
+                        <li>
+                          <Icon name="check" size={15} /> 500 MB lưu trữ · 3 link chia sẻ · 2 bài tách lời Songscription
+                        </li>
+                      </ul>
+                    </div>
+                    {isFreeCurrent ? (
+                      <button type="button" className="lp-btn lp-btn-current" disabled>
+                        Gói hiện tại
+                      </button>
+                    ) : isFreeIncluded ? (
+                      <button type="button" className="lp-btn" disabled>
+                        Đã bao gồm
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="lp-btn"
+                        onClick={() => (isLoggedIn ? openWorkspace() : go("/auth?mode=register"))}
+                      >
+                        {isLoggedIn ? (isAdmin ? "Vào trang Quản trị" : "Mở Studio ngay") : "Tạo tài khoản miễn phí"}
+                      </button>
+                    )}
+                  </article>
 
-            <article className="lp-price-col">
-              <div>
-                <div className="lp-price-head">
-                  <h3>Học viện (Academy)</h3>
-                  <p>Dành cho trung tâm âm nhạc, giảng viên và lớp học Piano.</p>
-                </div>
-                <div className="lp-price-val">
-                  <strong>{yearlyBilling ? "550.000đ" : "690.000đ"}</strong>
-                  <span>/ tháng</span>
-                </div>
-                <span className="lp-credit-tag">3.000 credit mỗi tháng</span>
-                <ul className="lp-price-list">
-                  <li>
-                    <Icon name="check" size={15} /> Bao gồm toàn bộ tính năng của gói Pro Studio + ưu tiên cao nhất
-                  </li>
-                  <li>
-                    <Icon name="check" size={15} /> Tạo trọn bộ học liệu 4 trình độ &amp; 4 bản nhạc chỉ với 1 chạm
-                  </li>
-                  <li>
-                    <Icon name="check" size={15} /> 10 GB lưu trữ thư viện giảng dạy &amp; chia sẻ không giới hạn
-                  </li>
-                  <li>
-                    <Icon name="check" size={15} /> Đáp ứng chuẩn giảng dạy thương mại &amp; hỗ trợ kỹ thuật riêng
-                  </li>
-                </ul>
-              </div>
-              <button
-                type="button"
-                className="lp-btn"
-                onClick={() => startPlanCheckout(yearlyBilling ? "academy_yearly" : "academy_monthly")}
-              >
-                {isLoggedIn ? "Nâng cấp gói Học viện" : "Đăng ký gói Học viện"}
-              </button>
-            </article>
+                  <article
+                    className={`lp-price-col ${showProPopular ? "is-popular" : ""} ${isProCurrent ? "is-current" : ""}`}
+                  >
+                    <div>
+                      <div className="lp-price-head">
+                        <div className="lp-price-title-row">
+                          <h3>Pro Studio</h3>
+                          {isProCurrent ? (
+                            <span className="lp-current-tag">Gói hiện tại</span>
+                          ) : showProPopular ? (
+                            <span className="lp-popular-tag">Phổ biến</span>
+                          ) : null}
+                        </div>
+                        <p>Dành cho người chơi thường xuyên, ca sĩ cover và người sáng tạo nhạc.</p>
+                      </div>
+                      <div className="lp-price-val">
+                        <strong>{yearlyBilling ? "119.000đ" : "149.000đ"}</strong>
+                        <span>/ tháng</span>
+                      </div>
+                      <span className="lp-credit-tag">200 credit mỗi tháng</span>
+                      <ul className="lp-price-list">
+                        <li>
+                          <Icon name="check" size={15} /> Bao gồm toàn bộ tính năng của gói Miễn phí
+                        </li>
+                        <li>
+                          <Icon name="check" size={15} /> Ưu tiên hàng đợi xử lý cao &amp; tạo cùng lúc 3 phiên bản mỗi lượt
+                        </li>
+                        <li>
+                          <Icon name="check" size={15} /> Tách lời &amp; đồng bộ karaoke đa ngôn ngữ không giới hạn
+                        </li>
+                        <li>
+                          <Icon name="check" size={15} /> 2 GB lưu trữ thư viện &amp; chia sẻ link luyện tập không giới hạn
+                        </li>
+                      </ul>
+                    </div>
+                    {isProCurrent ? (
+                      <button type="button" className="lp-btn lp-btn-current" disabled>
+                        Gói hiện tại
+                      </button>
+                    ) : isProIncluded ? (
+                      <button type="button" className="lp-btn" disabled>
+                        Đã bao gồm trong Học viện
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="lp-btn lp-btn-primary"
+                        onClick={() => startPlanCheckout(yearlyBilling ? "pro_yearly" : "pro_monthly")}
+                      >
+                        {isLoggedIn ? "Nâng cấp Pro Studio" : "Bắt đầu với Pro"}
+                      </button>
+                    )}
+                  </article>
+
+                  <article className={`lp-price-col ${isAcademyCurrent ? "is-current" : ""}`}>
+                    <div>
+                      <div className="lp-price-head">
+                        <div className="lp-price-title-row">
+                          <h3>Học viện (Academy)</h3>
+                          {isAcademyCurrent && <span className="lp-current-tag">Gói hiện tại</span>}
+                        </div>
+                        <p>Dành cho trung tâm âm nhạc, giảng viên và lớp học Piano.</p>
+                      </div>
+                      <div className="lp-price-val">
+                        <strong>{yearlyBilling ? "550.000đ" : "690.000đ"}</strong>
+                        <span>/ tháng</span>
+                      </div>
+                      <span className="lp-credit-tag">1.200 credit mỗi tháng</span>
+                      <ul className="lp-price-list">
+                        <li>
+                          <Icon name="check" size={15} /> Bao gồm toàn bộ tính năng của gói Pro Studio + ưu tiên cao nhất
+                        </li>
+                        <li>
+                          <Icon name="check" size={15} /> Tạo trọn bộ học liệu 4 trình độ &amp; 4 bản nhạc chỉ với 1 chạm
+                        </li>
+                        <li>
+                          <Icon name="check" size={15} /> 10 GB lưu trữ thư viện giảng dạy &amp; chia sẻ không giới hạn
+                        </li>
+                        <li>
+                          <Icon name="check" size={15} /> Đáp ứng chuẩn giảng dạy thương mại &amp; hỗ trợ kỹ thuật riêng
+                        </li>
+                      </ul>
+                    </div>
+                    {isAcademyCurrent ? (
+                      <button type="button" className="lp-btn lp-btn-current" disabled>
+                        Gói hiện tại
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className={`lp-btn ${currentPlan === "pro" ? "lp-btn-primary" : ""}`}
+                        onClick={() => startPlanCheckout(yearlyBilling ? "academy_yearly" : "academy_monthly")}
+                      >
+                        {isLoggedIn ? "Nâng cấp gói Học viện" : "Đăng ký gói Học viện"}
+                      </button>
+                    )}
+                  </article>
+                </>
+              );
+            })()}
           </div>
 
           <p className="lp-pricing-note">
@@ -1426,7 +1524,7 @@ export function LandingPage() {
                 className="lp-btn lp-btn-dark-outline lp-btn-lg"
                 onClick={() => go("/auth?mode=register")}
               >
-                Đăng ký nhận 50 credit
+                Đăng ký nhận 10 credit
               </button>
             )}
           </div>

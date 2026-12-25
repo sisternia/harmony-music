@@ -523,7 +523,7 @@ export function ComposeScreen({
         <div className="cmp-auth-banner" role="region" aria-label="Đăng nhập để sáng tác AI">
           <div>
             <strong>Đăng nhập để sáng tác bài hát</strong>
-            <span>Tài khoản mới nhận sẵn 50 credit miễn phí để bắt đầu sáng tác.</span>
+            <span>Tài khoản mới nhận sẵn 10 credit miễn phí để bắt đầu sáng tác.</span>
           </div>
           <button type="button" className="cmp-btn-primary" onClick={onAuth}>
             Đăng nhập ngay
