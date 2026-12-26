@@ -105,7 +105,7 @@ export default function PianoImport({ open, embedded = false, onClose, onImporte
       imported.current(song);
       close.current();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Không mở được tác phẩm Sáng tác AI.');
+      setError(reason instanceof Error ? reason.message : 'Không mở được bài từ mục Viết nhạc.');
     } finally { setMidiBusy(false); }
   };
 
@@ -271,12 +271,12 @@ export default function PianoImport({ open, embedded = false, onClose, onImporte
           <div className="piano-midi-project">
             <div>
               <select
-                aria-label="Chọn tác phẩm Sáng tác AI"
+                aria-label="Chọn bài từ mục Viết nhạc"
                 disabled={midiBusy || busy}
                 onChange={event => setSelectedComposition(event.target.value)}
                 value={selectedComposition}
               >
-                <option value="">Chọn tác phẩm Sáng tác AI ({compositions.length})</option>
+                <option value="">Chọn bài từ mục Viết nhạc ({compositions.length})</option>
                 {compositions.map(comp => (
                   <option key={comp.id} value={comp.id}>
                     {comp.title} · {comp.bpm} BPM · {comp.key_label}
@@ -291,7 +291,7 @@ export default function PianoImport({ open, embedded = false, onClose, onImporte
                 disabled={midiBusy || busy}
                 onClick={() => void openCompositionPiano()}
               >
-                Mở tác phẩm Sáng tác AI
+                Mở bài trong Piano
               </button>
             )}
           </div>

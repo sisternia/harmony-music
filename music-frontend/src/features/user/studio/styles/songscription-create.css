@@ -39,6 +39,8 @@
   font-size: 20px;
 }
 .cover-home .ss-create-eyebrow {
+  display: block;
+  margin-right: 42px;
   color: var(--text-2);
   font-size: 10px;
   font-weight: 700;
@@ -367,17 +369,33 @@
 }
 @media (max-width: 680px), (max-height: 500px) and (orientation: landscape) {
   .cover-home .ss-create-backdrop {
-    padding: 10px;
+    padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
+      max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
     align-items: center;
   }
   .cover-home .ss-create-dialog {
     width: min(520px, 100%);
-    max-height: calc(100dvh - 20px);
+    max-height: 100%;
     overflow-y: auto;
     padding: 16px 14px 14px;
     -webkit-overflow-scrolling: touch;
   }
-  .cover-home .ss-create-dialog :is(input, select, textarea) {
+  .cover-home .ss-create-dialog .ss-create-dismiss {
+    width: 42px;
+    height: 42px;
+    font-size: 24px;
+    line-height: 1;
+  }
+  .cover-home .ss-create-eyebrow {
+    min-height: 30px;
+    letter-spacing: 1.2px;
+    text-wrap: balance;
+  }
+  .cover-home .ss-create-dialog h2 {
+    margin: 8px 0;
+  }
+  .cover-home .ss-create-dialog :is(input, select, textarea),
+  .cover-home .ss-create-dialog .ss-create-youtube input {
     font-size: 16px;
   }
 }

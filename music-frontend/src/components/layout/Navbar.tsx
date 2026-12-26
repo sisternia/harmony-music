@@ -144,7 +144,7 @@ export default function Navbar({ path, navigate, collapsed, onToggle, onAuth, pr
           : isExplore
             ? "Khám phá"
             : isCompose
-              ? "Sáng tác AI"
+              ? "Viết nhạc"
               : path === "/projects"
               ? "Dự án"
               : path.startsWith("/p/")
@@ -155,7 +155,7 @@ export default function Navbar({ path, navigate, collapsed, onToggle, onAuth, pr
 
   return (
     <>
-      <header className="studio-mobile-bar">
+      <header className={`studio-mobile-bar ${mobileOpen ? "is-open" : ""}`}>
         <div className="studio-mobile-bar-center">
           <button
             type="button"
@@ -292,7 +292,7 @@ export default function Navbar({ path, navigate, collapsed, onToggle, onAuth, pr
               <button className={isStudioHome ? "active" : ""} aria-current={isStudioHome ? "page" : undefined} onClick={() => { closeMobile(); navigate("/studio"); }}><b>＋</b><span>Tạo bản nhạc mới</span></button>
               <button className={path === "/piano" ? "active" : ""} aria-current={path === "/piano" ? "page" : undefined} onClick={() => { closeMobile(); navigate("/piano"); }}><b><PianoMark /></b><span>Piano</span></button>
               <button className={isSongscription ? "active" : ""} aria-current={isSongscription ? "page" : undefined} onClick={() => { closeMobile(); navigate("/songscription"); }}><b><SongscriptionMark /></b><span>Songscription</span></button>
-              <button className={isCompose ? "active" : ""} aria-current={isCompose ? "page" : undefined} onClick={() => { closeMobile(); navigate("/compose"); }}><b><ComposeMark /></b><span>Sáng tác AI</span></button>
+              <button className={isCompose ? "active" : ""} aria-current={isCompose ? "page" : undefined} onClick={() => { closeMobile(); navigate("/compose"); }}><b><ComposeMark /></b><span>Viết nhạc</span></button>
               <button className={isExplore ? "active" : ""} aria-current={isExplore ? "page" : undefined} onClick={() => { closeMobile(); navigate("/explore"); }}><b><ExploreMark /></b><span>Khám phá</span></button>
               <div className="studio-nav-divider" />
               <button className={isProject ? "active" : ""} aria-current={isProject ? "page" : undefined} onClick={() => { closeMobile(); navigate("/projects"); }}><b>♫</b><span>Dự án</span><em>{projectList.length}</em></button>

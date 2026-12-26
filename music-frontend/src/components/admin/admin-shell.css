@@ -610,6 +610,30 @@
     width: 100%;
     gap: 6px;
   }
+  .admin-header-actions .admin-engine-pill,
+  .admin-header-actions .admin-btn,
+  .admin-notice .admin-btn {
+    min-height: var(--control-h);
+    height: auto;
+    padding: 5px 8px;
+    font-size: 12.5px;
+  }
+  .admin-header-actions .admin-engine-pill,
+  .admin-notice > span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .admin-header-actions .admin-btn,
+  .admin-notice .admin-btn {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+  .admin-header-actions .admin-btn-primary {
+    margin-left: auto;
+  }
+  .admin-modal-foot {
+    flex-wrap: wrap;
+  }
   .admin-toolbar-group {
     width: 100%;
   }

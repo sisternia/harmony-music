@@ -525,7 +525,7 @@ export function ProfilePage({
                         <span className="acct-badge">Gói hiện tại</span>
                       </div>
                       <p>
-                        Còn <b>{wallet ? balance.toLocaleString("vi-VN") : "—"} credit</b> · {projects.length} dự án
+                        Còn <b>{wallet ? balance.toLocaleString("vi-VN") : "—"} credit</b> · {projects.length}&nbsp;dự&nbsp;án
                         {wallet?.plan_expires_at ? ` · Hết hạn ${formatDateOnly(wallet.plan_expires_at)}` : ""}
                       </p>
                     </div>
@@ -534,7 +534,8 @@ export function ProfilePage({
                       className="acct-btn"
                       onClick={() => goView("billing")}
                     >
-                      Xem gói &amp; Nạp credit
+                      <span className="acct-plan-action">Xem gói &amp; nạp credit</span>
+                      <span className="acct-plan-action-short">Gói &amp; credit</span>
                     </button>
                   </div>
 
@@ -647,13 +648,14 @@ export function ProfilePage({
                 <div className="acct-card">
                   <div className="acct-row">
                     <div className="acct-row-copy">
-                      <strong>
-                        Lưu trữ đám mây · {storage ? `${storage.total_mb} MB` : "0 MB"} / {storage?.quota_mb ?? 500} MB
+                      <strong className="acct-storage-title">
+                        Lưu trữ đám mây
+                        <span>{storage?.total_mb ?? 0} MB / {storage?.quota_mb ?? 500} MB</span>
                       </strong>
                       <div className="acct-progress-track" aria-label="Dung lượng đã dùng">
                         <div className="acct-progress-fill" style={{ width: `${Math.max(storagePct, storage?.total_mb ? 3 : 0)}%` }} />
                       </div>
-                      <p>Tự động dọn tệp cũ khi bạn xóa dự án · {storage?.total_files ?? 0} tệp đang lưu.</p>
+                      <p>Đang lưu {storage?.total_files ?? 0} tệp. Tệp cũ tự động được dọn khi bạn xóa dự án.</p>
                     </div>
                     <button
                       type="button"

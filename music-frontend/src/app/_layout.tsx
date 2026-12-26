@@ -67,7 +67,7 @@ export default function RootLayout() {
       : path === "/piano" ? "Đàn Piano"
       : path.startsWith("/songscription") ? "Songscription"
       : path === "/explore" || path.startsWith("/explore/") ? "Khám phá"
-      : path === "/compose" || path.startsWith("/compose/") ? "Sáng tác AI"
+      : path === "/compose" || path.startsWith("/compose/") ? "Viết nhạc"
       : path === "/projects" ? "Dự án"
       : path === "/profile" || path.startsWith("/profile/") ? "Hồ sơ & Cài đặt"
       : path === "/admin/users" ? "Quản trị · Người dùng"

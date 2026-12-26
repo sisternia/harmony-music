@@ -118,8 +118,14 @@ export function SongscriptionLibraryView({
           </p>
         </div>
 
-        <button type="button" className="ss-primary-btn ss-lib-create-btn" onClick={onCreateNew}>
-          ＋ Tạo Songscription
+        <button
+          type="button"
+          className="ss-primary-btn ss-lib-create-btn"
+          aria-label="Tạo Songscription"
+          onClick={onCreateNew}
+        >
+          ＋ Tạo <span className="ss-lib-create-detail">Songscription</span>
+          <span className="ss-lib-create-short">mới</span>
         </button>
       </header>
 
@@ -136,7 +142,8 @@ export function SongscriptionLibraryView({
                 type="search"
                 value={search}
                 onChange={e => setSearch(e.target.value)}
-                placeholder="Tìm theo tên bài hát, dự án liên kết hoặc ngôn ngữ…"
+                aria-label="Tìm theo tên bài hát, dự án liên kết hoặc ngôn ngữ"
+                placeholder="Tìm bài hát, dự án…"
               />
             </label>
 

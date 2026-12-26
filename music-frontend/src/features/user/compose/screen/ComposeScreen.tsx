@@ -501,11 +501,11 @@ export function ComposeScreen({
     <div className="cmp-page">
       <header className="cmp-header">
         <div className="cmp-header-copy">
-          <span className="cmp-eyebrow">HARMONY AURALIS · SÁNG TÁC AI</span>
+          <span className="cmp-eyebrow">HARMONY AURALIS · VIẾT NHẠC</span>
           <h1>
-            Sáng tác AI — <em>Lời bài hát &amp; Giai điệu</em>
+            Lời bài hát <em>&amp; giai điệu</em>
           </h1>
-          <p>Tạo lời bài hát và giai điệu từ ý tưởng của bạn.</p>
+          <p>Biến ý tưởng của bạn thành bài hát cùng AI.</p>
         </div>
         <div className="cmp-header-meta">
           {creditsBalance != null && (
@@ -520,13 +520,13 @@ export function ComposeScreen({
       </header>
 
       {!authUser && (
-        <div className="cmp-auth-banner" role="region" aria-label="Đăng nhập để sáng tác AI">
+        <div className="cmp-auth-banner" role="region" aria-label="Đăng nhập để viết nhạc">
           <div>
-            <strong>Đăng nhập để sáng tác bài hát</strong>
-            <span>Tài khoản mới nhận sẵn 10 credit miễn phí để bắt đầu sáng tác.</span>
+            <strong>Đăng nhập để viết nhạc</strong>
+            <span>Tài khoản mới nhận 10 credit miễn phí.</span>
           </div>
           <button type="button" className="cmp-btn-primary" onClick={onAuth}>
-            Đăng nhập ngay
+            Đăng nhập
           </button>
         </div>
       )}
@@ -699,13 +699,14 @@ export function ComposeScreen({
                   <label className="cmp-switch">
                     <input
                       type="checkbox"
+                      aria-label="Bật nhạc không lời"
                       checked={instrumental}
                       onChange={e => {
                         setInstrumental(e.target.checked);
                         updateStyleTags(genre, mood, vocalStyle, e.target.checked);
                       }}
                     />
-                    <span>Bật nhạc không lời</span>
+                    <span>Bật</span>
                   </label>
                 </div>
 
@@ -880,10 +881,16 @@ export function ComposeScreen({
                   <strong>{composing ? (writingLyrics ? lyricsStatusMsg : "Đang chuẩn bị bài hát…") : `Tổng: ${totalCredits} credit`}</strong>
                   <span className="cmp-label-hint">{needsLyrics ? `Viết lời ${baseLyricsCredit} + tạo nhạc ${estSongCredits} credit` : instrumental ? "Tạo nhạc không lời" : "Tạo nhạc từ lời bạn đã nhập"}</span>
                 </div>
-                {writingLyrics && lyricsJobId && <button type="button" className="cmp-btn-danger" disabled={cancelling} onClick={() => void handleCancelJob(lyricsJobId)}>{cancelling ? "Đang hủy…" : "Hủy"}</button>}
-                <button type="submit" className="cmp-btn-primary" disabled={formBusy || !hasInput || tooManyTags}>
-                  {formBusy ? "Đang sáng tác…" : "Tạo bài hát"}
-                </button>
+                <div className="cmp-submit-actions">
+                  {writingLyrics && lyricsJobId && (
+                    <button type="button" className="cmp-btn-danger" disabled={cancelling} onClick={() => void handleCancelJob(lyricsJobId)}>
+                      {cancelling ? "Đang hủy…" : "Hủy"}
+                    </button>
+                  )}
+                  <button type="submit" className="cmp-btn-primary" disabled={formBusy || !hasInput || tooManyTags}>
+                    {formBusy ? "Đang sáng tác…" : "Tạo bài hát"}
+                  </button>
+                </div>
               </div>
             </form>
           </section>

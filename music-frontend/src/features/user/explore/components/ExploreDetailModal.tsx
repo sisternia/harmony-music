@@ -176,16 +176,18 @@ export function ExploreDetailModal({
                 className="ex-btn ex-btn-sm"
                 disabled={cloning}
                 onClick={() => onClone(liveItem)}
+                title="Lưu về Studio với 4 trình độ"
               >
-                {cloning ? "Đang lưu…" : "Lưu về Studio (4 Trình độ)"}
+                {cloning ? "Đang lưu…" : "Lưu Studio"}
               </button>
             )}
             <button
               type="button"
               className="ex-btn ex-btn-primary ex-btn-sm"
               onClick={() => onPlay(liveItem, handSize)}
+              title="Luyện trên đàn 88 phím"
             >
-              ▶ Luyện trên Đàn 88 phím
+              ▶ Tập ngay
             </button>
           </div>
         </div>

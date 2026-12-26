@@ -828,31 +828,119 @@
 }
 
 @media (max-width: 680px) {
-  .ex-grid {
-    grid-template-columns: 1fr;
+  .ex-page,
+  .ex-modal {
+    overflow-wrap: anywhere;
   }
-  .ex-controls {
+
+  .ex-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 10px;
+  }
+
+  .ex-header-copy {
+    display: contents;
+  }
+
+  .ex-header-actions {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .ex-title,
+  .ex-subtitle {
+    grid-column: 1 / -1;
+  }
+
+  .ex-grid,
+  .ex-field-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ex-seg {
     width: 100%;
-    justify-content: stretch;
+    align-items: stretch;
   }
+
+  .ex-seg button {
+    flex: 1 1 auto;
+    height: auto;
+    min-height: var(--control-h);
+    padding: 4px 6px;
+    white-space: normal;
+  }
+
+  .ex-controls {
+    flex-basis: 100%;
+    min-width: 0;
+  }
+
   .ex-search {
     max-width: none;
     flex: 1 1 100%;
   }
+
   .ex-select {
-    flex: 1 1 calc(50% - 4px);
+    min-width: 0;
+    padding-inline: 6px;
   }
+
+  .ex-controls .ex-select {
+    flex: 1 1 0;
+  }
+
+  .ex-pill {
+    max-width: 100%;
+    white-space: normal;
+  }
+
+  .ex-btn,
+  .ex-chip {
+    min-height: var(--control-h);
+    padding-inline: 8px;
+  }
+
+  .ex-btn-icon {
+    min-width: var(--control-h);
+    padding-inline: 5px;
+  }
+
+  .ex-card-foot-right,
+  .ex-modal-foot-right {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    margin-left: auto;
+  }
+
+  .ex-modal-backdrop {
+    padding: 8px;
+  }
+
+  .ex-modal {
+    max-height: calc(100dvh - 16px);
+  }
+
+  .ex-modal-head,
+  .ex-modal-body,
+  .ex-modal-foot {
+    padding: 12px;
+  }
+
+  .ex-modal .ex-modal-close {
+    flex: 0 0 var(--control-h);
+    height: var(--control-h);
+    font-size: 20px;
+    line-height: 1;
+  }
+
+  .ex-card-foot .ex-btn {
+    padding-inline: 5px;
+    font-size: 12.5px;
+  }
+
   .ex-kpi-row {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .ex-field-grid {
-    grid-template-columns: 1fr;
-  }
-  .ex-header-actions {
-    width: 100%;
-  }
-  .ex-header-actions .ex-btn {
-    flex: 1 1 auto;
   }
 }
 

@@ -252,7 +252,7 @@
   font-weight: 500;
   color: var(--ok);
   padding-bottom: 10px;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 /* =========================================================
@@ -2376,6 +2376,7 @@
 }
 
 .acct-card {
+  min-width: 0;
   border-radius: var(--radius-lg);
   border: 1px solid var(--line);
   background: var(--panel);
@@ -2535,6 +2536,10 @@
   border-color: var(--control-border);
 }
 
+.acct-plan-action-short {
+  display: none;
+}
+
 .acct-btn:disabled {
   opacity: 0.55;
   cursor: not-allowed;
@@ -2640,6 +2645,17 @@
   border-radius: var(--radius-xs);
   background: var(--panel-2);
   overflow: hidden;
+}
+
+.acct-storage-title {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 8px;
+}
+
+.acct-storage-title span {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
 }
 
 .acct-progress-fill {
@@ -2774,38 +2790,101 @@
 
 @media (max-width: 860px) {
   .acct-section {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 10px;
   }
 }
 
 @media (max-width: 680px) {
+  .acct-shell.is-centered {
+    padding-top: var(--layout-page-pad-y);
+    gap: 12px;
+  }
   .acct-sections {
     gap: 20px;
   }
+  .acct-section-info p,
+  .acct-row-copy,
+  .acct-subitem-copy {
+    overflow-wrap: anywhere;
+    text-wrap: pretty;
+  }
+  /* Keep short actions beside the text. A wider control group can take the next line. */
   .acct-row {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 10px;
-    padding: 13px 14px;
+    flex-wrap: wrap;
+    gap: 8px 10px;
+    padding: 12px clamp(10px, 3vw, 14px);
+  }
+  .acct-row-copy {
+    flex: 1 1 8.5rem;
+  }
+  .acct-title-line {
+    gap: 4px 6px;
+  }
+  .profile-page .acct-btn {
+    min-height: var(--control-h);
+    height: auto;
+    padding: 5px clamp(8px, 2vw, 12px);
+    gap: 4px;
+    font-size: 12.5px;
+    font-weight: 600;
   }
   .acct-row-kv {
-    flex-direction: row;
-    align-items: center;
+    flex-wrap: nowrap;
     justify-content: space-between;
-    gap: 10px;
   }
   .acct-kv-label {
     flex: 0 0 auto;
   }
+  .acct-kv-val {
+    justify-content: flex-end;
+    text-align: right;
+    row-gap: 4px;
+  }
   .acct-subitem {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 6px;
-    padding: 10px 14px;
+    gap: 10px;
+    padding: 10px clamp(10px, 3vw, 14px);
+  }
+  .acct-subitem-copy strong {
+    white-space: normal;
+  }
+  .profile-page .profile-text-btn {
+    min-height: var(--control-h);
+    font-size: 12.5px;
+  }
+  .acct-inline-controls,
+  .acct-seg,
+  .acct-select {
+    max-width: 100%;
   }
   .acct-inline-controls {
-    width: 100%;
-    justify-content: flex-start;
+    gap: 6px;
+  }
+  .acct-select {
+    height: var(--control-h);
+    padding-inline: 6px;
+  }
+  .profile-page .acct-seg button {
+    min-height: 32px;
+    padding-inline: clamp(6px, 1.8vw, 10px);
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+  .acct-modal-foot .acct-inline-controls {
+    margin-left: auto;
+  }
+  .profile-page .acct-modal-close {
+    flex: 0 0 var(--control-h);
+    height: var(--control-h);
+    font-size: 20px;
+  }
+}
+
+@media (max-width: 359px) {
+  .acct-plan-action {
+    display: none;
+  }
+  .acct-plan-action-short {
+    display: inline;
   }
 }

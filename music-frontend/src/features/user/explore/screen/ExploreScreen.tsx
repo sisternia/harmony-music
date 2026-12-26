@@ -145,7 +145,7 @@ export function ExploreScreen({ projects, navigate, onAuth }: Props) {
               setPublishOpen(true);
             }}
           >
-            + Đăng bản phối của tôi
+            + Đăng bản phối
           </button>
         </div>
       </header>
@@ -183,7 +183,7 @@ export function ExploreScreen({ projects, navigate, onAuth }: Props) {
               className={source === "classic" ? "active" : ""}
               onClick={() => setSource("classic")}
             >
-              Bài mẫu Cổ điển{stats ? ` (${stats.classic_count})` : ""}
+              Cổ điển{stats ? ` (${stats.classic_count})` : ""}
             </button>
             <button
               type="button"

@@ -495,7 +495,7 @@ export function Songscription({
                 onClick={backToLibrary}
                 aria-label="Quay lại thư viện Songscription"
               >
-                ← Quay lại Songscription
+                ← Quay lại <span>Songscription</span>
               </button>
               <div className="ss-topbar-title">
                 <span className="studio-eyebrow">HARMONY AURALIS · LYRICS WORKSPACE</span>

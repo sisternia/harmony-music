@@ -417,7 +417,7 @@ export function Library({
                   className="studio-starter-chip"
                   onClick={() => navigate("/compose")}
                 >
-                  <span>✦ Sáng tác bài hát AI</span>
+                  <span>✦ Viết nhạc với AI</span>
                 </button>
                 {STARTER_CLASSICS.map(item => (
                   <button
@@ -470,9 +470,10 @@ export function Library({
               <button
                 type="button"
                 className="ss-primary-btn ss-lib-create-btn"
+                aria-label="Tạo bản nhạc mới"
                 onClick={() => navigate("/studio")}
               >
-                ＋ Tạo bản nhạc mới
+                ＋ Tạo <span className="ss-lib-create-detail">bản nhạc </span>mới
               </button>
             </header>
 
@@ -488,7 +489,8 @@ export function Library({
                       type="search"
                       value={search}
                       onChange={e => setSearch(e.target.value)}
-                      placeholder="Tìm theo tên bản nhạc…"
+                      aria-label="Tìm theo tên bản nhạc"
+                      placeholder="Tìm bản nhạc…"
                     />
                   </label>
 

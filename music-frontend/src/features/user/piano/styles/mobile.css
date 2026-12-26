@@ -10,6 +10,7 @@ html:has(.native-host), body:has(.native-host) { margin: 0; height: 100%; overfl
   .piano-page .main-content { min-height: 0; }
   .piano-page .info-row { min-height: 0; overflow: auto; }
   .piano-page .staff-paper { margin: 12px 8px; padding: 12px; max-width: calc(100% - 16px); }
+  .piano-page .chord-info { position: static; width: auto; padding: 0; justify-content: center; font-size: 16px; overflow-wrap: anywhere; }
   .piano-page.zoomed-keys .keyboard { height: clamp(120px, 24dvh, 210px); padding-bottom: 0; }
   .piano-page:not(.zoomed-keys) .keyboard { height: 0; padding-bottom: max(80px, 10%); }
   .piano-page:not(.zoomed-keys) .keyboard button > span { display: none; }
@@ -25,11 +26,13 @@ html:has(.native-host), body:has(.native-host) { margin: 0; height: 100%; overfl
   .piano-page .keyboard button { touch-action: none; }
   .piano-page .piano-import-backdrop { padding: 12px; align-items: center; }
   .piano-page .piano-import { max-height: calc(100dvh - 24px); padding: 26px 18px; -webkit-overflow-scrolling: touch; }
+  .piano-page .piano-import .piano-import-dismiss { width: 40px; height: 40px; font-size: 22px; line-height: 1; }
   .piano-page .piano-import h2 { font-size: 23px; }
   .piano-page .piano-upload-zone { padding: 18px 12px; }
-  .piano-page .piano-youtube-label input { min-width: 0; width: 100%; font-size: 16px; }
+  .piano-page .piano-youtube-inline input { font-size: 16px; }
   .piano-page.has-song .keyboard button > span { display: none; }
-  .piano-page .piano-song-heading { flex-shrink: 0; padding: 8px 10px 4px; }
+  .piano-page .piano-song-heading { flex-shrink: 0; padding: 8px 10px 4px; gap: 6px 10px; }
+  .piano-page .score-title-block { min-width: 0; overflow-wrap: anywhere; }
   .piano-page .piano-song-heading h2 { font-size: 14px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
   .piano-page .piano-score-navigation { flex-shrink: 0; gap: 5px; padding: 4px 8px; }
   .piano-page .piano-score-scroll { padding: 4px; -webkit-overflow-scrolling: touch; }
@@ -37,11 +40,35 @@ html:has(.native-host), body:has(.native-host) { margin: 0; height: 100%; overfl
   .piano-page .piano-song-transport { flex-shrink: 0; flex-wrap: wrap; gap: 6px; padding: 5px 8px; font-size: 10px; }
   .piano-page .piano-song-transport button { min-height: 32px; min-width: 32px; }
   .piano-page .piano-song-transport input[type=range] { min-width: 55px; }
+  .piano-page .piano-audio-status { order: 1; flex-basis: 100%; text-align: center; }
+
+  /* Move the MIDI player as a unit when it no longer fits beside the instruments. */
+  .piano-page.has-midi-song .bar.tool-bar { flex-wrap: wrap; justify-content: center; gap: 5px; }
+  .piano-page.has-midi-song .bar.tool-bar > .piano-midi-transport-slot { flex: 1 1 296px; }
+  .piano-page.has-midi-song .piano-midi-transport-slot .piano-song-transport { flex-wrap: wrap; padding: 4px; gap: 4px; }
+  .piano-page.has-midi-song .piano-midi-transport-slot input[type=range] { flex-basis: 40px; margin: 0; }
 }
-@media (max-width: 370px) {
-  .piano-page .bar.tool-bar > #recorder-app { display: none; }
+@media (max-width: 500px) {
+  .piano-page .piano-import { padding: 20px 14px 14px; overflow-wrap: anywhere; }
+  .piano-page .piano-import h2 { margin-right: 0; font-size: clamp(20px, 5.5vw, 23px); }
+  .piano-page .piano-import-tabs button { flex: 1 1 auto; padding-inline: 8px; }
+  .piano-page .piano-import-actions, .piano-page .piano-modal-actions { flex-wrap: wrap; gap: 6px; }
+  .piano-page .piano-import-actions button { padding-inline: 8px; font-size: 13px; }
+  .piano-page .piano-import-actions .piano-primary { width: auto; flex: 1 1 auto; }
+  .piano-page .piano-modal-backdrop { padding: 12px; }
+  .piano-page .piano-modal-card { padding: 14px; max-height: calc(100dvh - 24px); overflow-wrap: anywhere; }
+  .piano-page .coach-score-hero { gap: 10px; padding: 10px; }
+  .piano-page .coach-drill-item > div { flex: 1 1 96px; }
+  .piano-page .coach-mode-tabs button, .piano-page .score-header-actions button { padding: 6px 8px; min-height: 32px; font-size: 12px; }
+  .piano-page .piano-coach-strip { gap: 6px 10px; padding: 6px 10px; }
+  .piano-page .coach-strip-group { max-width: 100%; flex-wrap: wrap; }
+  .piano-page .coach-midi-pill { overflow-wrap: anywhere; }
+  .piano-page .coach-strip-right { justify-content: space-between; flex: 1 1 auto; flex-wrap: wrap; }
+  .piano-page .coach-live-score { flex: 1 1 135px; max-width: max-content; }
 }
 @media (max-height: 500px) and (orientation: landscape) {
+  .piano-page .staff-paper { margin: 4px 8px; padding: 4px 8px; }
+  .piano-page .piano-staff { max-height: clamp(56px, 26dvh, 120px); }
   .piano-page.zoomed-keys .keyboard { height: clamp(92px, 34dvh, 132px); }
   .piano-page:not(.zoomed-keys) .keyboard { height: 0; padding-bottom: max(76px, 11%); }
   .piano-page .piano-range-controls { padding: 2px 8px; gap: 6px; }
@@ -112,4 +139,13 @@ html:has(.native-host), body:has(.native-host) { margin: 0; height: 100%; overfl
 @media (max-width: 900px) {
   .piano-page .bar.tool-bar :is(button, label.volume-label) { width: 36px; min-width: 36px; height: 40px; min-height: 40px; }
   .piano-page .bar.tool-bar .iconify { width: 21px; height: 21px; }
+  .piano-page .bar.tool-bar button.piano-midi-rescan { width: 100%; }
+}
+@media (max-width: 500px) {
+  /* Keep all eight controls, including recording and replay, within one row. */
+  .piano-page:not(.has-midi-song) .bar.tool-bar { gap: 4px; padding-inline: 6px; }
+  .piano-page:not(.has-midi-song) .bar.tool-bar button:not(.piano-midi-rescan) {
+    width: clamp(32px, 10.5vw, 42px);
+    min-width: 32px;
+  }
 }

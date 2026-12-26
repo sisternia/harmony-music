@@ -196,6 +196,14 @@
   font-size: 13px;
 }
 
+.cmp-submit-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-left: auto;
+  gap: inherit;
+}
+
 .cmp-form-fields :disabled {
   cursor: not-allowed;
 }
@@ -890,23 +898,109 @@
 }
 
 @media (max-width: 680px) {
-  .cmp-submit-row > .cmp-btn-primary {
-    width: 100%;
+  .cmp-duration-control + .cmp-chips {
+    gap: 4px;
+  }
+
+  .cmp-duration-control + .cmp-chips .cmp-chip {
+    flex: 1 0 auto;
+    min-height: var(--control-h);
+    padding-inline: clamp(5px, 1.6vw, 10px);
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+
+  .cmp-page {
+    overflow-wrap: anywhere;
+  }
+
+  .cmp-header-meta:empty {
+    display: none;
+  }
+
+  .cmp-header-meta,
+  .cmp-submit-row,
+  .cmp-actions-row,
+  .cmp-auth-banner,
+  .cmp-item {
+    gap: 8px;
+  }
+
+  .cmp-auth-banner,
+  .cmp-item {
+    padding: 10px;
+  }
+
+  .cmp-auth-banner > div,
+  .cmp-submit-copy,
+  .cmp-actions-row > .cmp-label-hint {
+    flex: 1 1 8rem;
+    min-width: 0;
+  }
+
+  .cmp-btn-primary,
+  .cmp-btn-secondary,
+  .cmp-btn-danger {
+    padding-inline: 10px;
+  }
+
+  .cmp-switch,
+  .cmp-icon-btn {
+    flex-shrink: 0;
+    min-height: var(--control-h);
+    min-width: var(--control-h);
+  }
+
+  .cmp-label-row {
+    flex-wrap: wrap;
+    row-gap: 3px;
+  }
+
+  .cmp-select,
+  .cmp-range {
+    min-width: 0;
+  }
+
+  .cmp-select {
+    padding-inline: 8px;
   }
 
   .cmp-grid-2,
   .cmp-grid-3,
   .cmp-bridge-grid {
+    gap: 10px;
+  }
+
+  .cmp-page .cmp-grid-2 > .cmp-field,
+  .cmp-page .cmp-grid-3 > .cmp-field {
+    margin-bottom: 0;
+  }
+
+  .cmp-item-top,
+  .cmp-item-meta {
+    gap: 4px 6px;
+  }
+
+  .cmp-item-title {
+    max-width: 100%;
+    white-space: normal;
+  }
+}
+
+@media (max-width: 500px) {
+  .cmp-grid-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .cmp-grid-3 > :last-child {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 410px) {
+  .cmp-grid-2,
+  .cmp-bridge-grid {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .cmp-item {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .cmp-item-actions {
-    justify-content: flex-end;
   }
 }
 
